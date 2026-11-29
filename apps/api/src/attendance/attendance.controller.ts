@@ -41,6 +41,8 @@ class SettingsBody {
   @IsOptional() @IsInt() @Min(0) @Max(180) breakMin?: number;
   @IsOptional() @IsInt() @Min(0) @Max(240) overtimeMinMin?: number;
   @IsOptional() @IsBoolean() overtimeOn?: boolean;
+  @IsOptional() @IsBoolean() trackWorkHoursOnly?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(240) workHoursMarginMin?: number;
 }
 
 class SelfieQuery {

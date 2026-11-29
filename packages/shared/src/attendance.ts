@@ -65,6 +65,10 @@ export interface AttendanceSettingsDto {
   overtimeOn?: boolean;
   /** Less than this past the shift end is not overtime (default OVERTIME_MIN_MIN). */
   overtimeMinMin?: number;
+  /** Privacy hours: staff phones (Tracker 1.7+) send their location only during their shift ± workHoursMarginMin (default off). */
+  trackWorkHoursOnly?: boolean;
+  /** Minutes before the shift start and after its end that still count as work hours (default 60). */
+  workHoursMarginMin?: number;
   /** Management's choice: staff are asked for a selfie when they check in. It never decides the status by itself. */
   selfieRequired: boolean;
   /** What the check-in asks for when selfieRequired is on: a photo, a 10-second video, or both from one recording. */
@@ -213,6 +217,16 @@ export interface PhoneAttendanceDto {
   workedMin?: number;
 }
 
+/** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
+export interface PhoneAttendanceMonthDto {
+  enabled: boolean;
+  /** YYYY-MM (company time zone). */
+  month: string;
+  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number }[];
+  /** Half days are counted only in halfDay. */
+  totals: { present: number; late: number; halfDay: number; absent: number };
+}
+
 /** A notification the phone should show (in the answer to a position upload). The id says when it is a new one. */
 export interface PhoneAttention {
   id: string;
@@ -221,12 +235,29 @@ export interface PhoneAttention {
 }
 
 /** Which notification, if any, today's state calls for. */
-export function phoneAttention(a: PhoneAttendanceDto, day: string): PhoneAttention | null {
+/** For the evening summary: the time now (minutes after local midnight) and how to show an instant as HH:mm locally. */
+export interface PhoneSummaryClock {
+  nowMin: number;
+  hhmm: (iso: string) => string;
+}
+
+const hm = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = Math.round(min % 60);
+  return h ? `${h} h ${m} m` : `${m} m`;
+};
+
+export function phoneAttention(a: PhoneAttendanceDto, day: string, clock?: PhoneSummaryClock): PhoneAttention | null {
   if (!a.enabled) return null;
   if (a.selfieNeeded || a.videoNeeded) return { id: `selfie:${day}`, title: a.proof && a.proof !== 'PHOTO' ? 'Record your check-in video' : 'Take your check-in selfie', text: 'Open VeeTrax Tracker to take it.' };
   const out = a.outings[0];
-  if (!out) return null;
-  return { id: `outing:${out.leftAt}`, title: `You left ${out.site ?? 'the work site'}`, text: 'Tap to say if it is official duty or personal.' };
+  if (out) return { id: `outing:${out.leftAt}`, title: `You left ${out.site ?? 'the work site'}`, text: 'Tap to say if it is official duty or personal.' };
+  // Evening summary, once a day: left for the day after the shift end (day shifts only; a lunch exit is not the end).
+  const dayShift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined && a.shiftEndMin > a.shiftStartMin;
+  if (clock && dayShift && a.firstIn && a.lastOut && a.state !== 'INSIDE' && clock.nowMin >= a.shiftEndMin! && (a.workedMin ?? 0) > 0) {
+    return { id: `summary:${day}`, title: `Today: ${hm(a.workedMin!)} worked`, text: `In ${clock.hhmm(a.firstIn)} · out ${clock.hhmm(a.lastOut)}. Have a good evening.` };
+  }
+  return null;
 }
 
 export interface Visit {
@@ -467,6 +498,39 @@ export function shiftOf(s: AttendanceSettingsDto, objectId: string, branchId: st
   const breakMin = shift?.breakMin ?? s.breakMin ?? 0;
   const travelMaxMin = shift?.travelMaxMin ?? s.travelMaxMin ?? 0;
   return shift ? { name: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, breakMin, travelMaxMin } : { name: 'Default', days: s.days, startMin: s.startMin, endMin: s.endMin, breakMin, travelMaxMin };
+}
+
+/** A phone's work hours (company time): working days 0 = Sunday … 6 = Saturday and minutes after midnight; end < start = past midnight. */
+export interface WorkWindow {
+  days: number[];
+  startMin: number;
+  endMin: number;
+}
+
+/**
+ * Privacy hours for one person: their shift widened by the margin on both sides, or null when the company tracks all
+ * the time. A window that would cover the whole day is also null.
+ */
+export function workWindowFor(s: AttendanceSettingsDto, objectId: string, branchId: string | null): WorkWindow | null {
+  if (!s.enabled || !s.trackWorkHoursOnly) return null;
+  const shift = shiftOf(s, objectId, branchId);
+  if (!shift.days.length) return null;
+  const margin = Math.max(0, Math.min(240, s.workHoursMarginMin ?? 60));
+  const len = ((shift.endMin - shift.startMin + 1440) % 1440 || 1440) + 2 * margin;
+  if (len >= 1440) return null;
+  return { days: [...shift.days].sort(), startMin: (shift.startMin - margin + 1440) % 1440, endMin: (shift.endMin + margin) % 1440 };
+}
+
+/**
+ * Outside the work window at local weekday dow (0 = Sunday) and minute of day. A window past midnight belongs to the
+ * day it starts on (Monday 22:00–06:00 covers Tuesday 03:00).
+ */
+export function isOffDuty(w: WorkWindow | null | undefined, dow: number, minute: number): boolean {
+  if (!w) return false;
+  if (w.endMin > w.startMin) return !(w.days.includes(dow) && minute >= w.startMin && minute < w.endMin);
+  if (minute >= w.startMin) return !w.days.includes(dow);
+  if (minute < w.endMin) return !w.days.includes((dow + 6) % 7);
+  return true;
 }
 
 /** Whether a work site counts for a person: their own branch's, one without a branch, or any if allowed. */

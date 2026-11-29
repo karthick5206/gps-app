@@ -1,4 +1,4 @@
-import type { PhoneAttendanceDto, PhoneAttention } from '@veetracer/shared';
+import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention } from '@veetracer/shared';
 import { AttendanceService } from '../attendance/attendance.service';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { MobileTrackerStatusDto, sanitizeTrackerEvents, sanitizeTrackerHealth, TrackerEventKind, TrackerHealth } from '@veetracer/shared';
@@ -44,6 +44,9 @@ import {
   phoneReturnMessage,
   trackerServerUrl,
 } from './mobile-tracker.logic';
+
+/** How long a phone's privacy hours are reused before the attendance settings are read again. */
+const WORK_WINDOW_CACHE_MS = 10 * 60_000;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 /** Install ids are kept as an HMAC (keyed by the server secret), never in clear. */
@@ -98,6 +101,23 @@ export class MobileTrackerService {
 
   config(): TrackerConfig {
     return DEFAULT_TRACKER_CONFIG;
+  }
+
+  /** Privacy hours per phone: the attendance settings change rarely, uploads come every few seconds. */
+  private readonly workWindows = new Map<string, { at: number; value: TrackerConfig }>();
+
+  /**
+   * The config for one phone: the defaults plus its privacy hours. workDays is always sent (empty = all the time) so a
+   * phone forgets hours the company switched off. A failed lookup falls back to all the time.
+   */
+  async configFor(deviceId: string, now = Date.now()): Promise<TrackerConfig> {
+    const hit = this.workWindows.get(deviceId);
+    if (hit && now - hit.at < WORK_WINDOW_CACHE_MS) return hit.value;
+    const w = this.attendance ? await this.attendance.phoneWorkWindow(deviceId).catch(() => null) : null;
+    const value: TrackerConfig = w ? { ...DEFAULT_TRACKER_CONFIG, workDays: w.days, workStartMin: w.startMin, workEndMin: w.endMin } : { ...DEFAULT_TRACKER_CONFIG, workDays: [] };
+    this.workWindows.set(deviceId, { at: now, value });
+    if (this.workWindows.size > 20_000) this.workWindows.clear();
+    return value;
   }
 
   /**
@@ -515,7 +535,7 @@ export class MobileTrackerService {
     });
     // v1.18: the account's photo switches (the app hides Profile photo / Photo notes while off; read again on resume).
     const photoFeatures = device.company ? await trackerPhotoFeatures(this.prisma, device.company, device.uniqueId) : { personPhotos: false, photoNotes: false, canEdit: false };
-    return { ...this.describe(device), photoFeatures, config: this.config(), required: s.required, ...this.server() };
+    return { ...this.describe(device), photoFeatures, config: await this.configFor(s.deviceId), required: s.required, ...this.server() };
   }
 
   /** Validates the points and adds them to the positions stream (the gateway's path into the processor). */
@@ -530,7 +550,7 @@ export class MobileTrackerService {
       this.saveHealth(s.deviceId, sanitizeTrackerHealth(health), now);
       this.saveEvents(s, sanitizeTrackerEvents(health), now);
     }
-    const config = this.config();
+    const config = await this.configFor(s.deviceId, now);
     const parsed: NonNullable<ReturnType<typeof parsePoint>>[] = [];
     const rejected: { raw: unknown; reason: string }[] = [];
     for (const raw of points.slice(0, MAX_POINTS_PER_CALL)) {
@@ -622,6 +642,11 @@ export class MobileTrackerService {
   async attendanceStatus(authorization: string | undefined): Promise<PhoneAttendanceDto> {
     const s = await this.session(authorization);
     return this.requireAttendance().phoneStatus(s.deviceId);
+  }
+
+  async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {
+    const s = await this.session(authorization);
+    return this.requireAttendance().phoneMonth(s.deviceId, month);
   }
 
   async attendanceAnswer(authorization: string | undefined, b: { leftAt: string; kind: 'OFFICIAL' | 'PERSONAL'; note?: string }): Promise<PhoneAttendanceDto> {

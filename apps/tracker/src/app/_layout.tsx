@@ -96,13 +96,12 @@ export default function RootLayout() {
         }}
       >
         <Stack.Protected guard={signedIn}>
-          {/* Home draws its own brand band (logo, name, profile shortcut). */}
-          <Stack.Screen name="index" options={{ title: S.appName, headerShown: false }} />
+          {/* Bottom tabs (Home · Attendance · Notes · Me) with the SOS bar; each tab draws its own header. */}
+          <Stack.Screen name="(tabs)" options={{ title: S.appName, headerShown: false }} />
           <Stack.Screen name="disclosure" options={{ title: S.disclosureTitle, presentation: 'modal' }} />
-          <Stack.Screen name="details" options={{ title: S.detailsTitle }} />
+          <Stack.Screen name="details" options={{ title: S.phoneCheck }} />
           <Stack.Screen name="profile" options={{ title: S.profileTitle }} />
           <Stack.Screen name="checkin-camera" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
-          <Stack.Screen name="photo-note" options={{ title: S.photoNotesTitle }} />
           <Stack.Screen name="features" options={{ title: S.featuresTitle }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>

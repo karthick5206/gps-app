@@ -60,6 +60,10 @@ export interface TrackerConfig {
   /** Fixes with a larger accuracy radius are stored as invalid (not drawn as movement). */
   maxAccuracyM: number;
   batchMax: number;
+  /** Privacy hours (Tracker 1.7+; older apps ignore them): send fixes only on these days (0 = Sunday) between workStartMin and workEndMin (company time, end < start = past midnight). Empty = all the time. */
+  workDays?: number[];
+  workStartMin?: number;
+  workEndMin?: number;
 }
 
 // As many fixes as is sensible, the server filters: every 3 s while moving (phones met 10 s and 5 s exactly), no

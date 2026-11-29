@@ -41,7 +41,7 @@ export interface MobileTrackerStatusDto {
   events: TrackerEventDto[];
 }
 
-export const TRACKER_EVENT_KINDS = ['start', 'stop', 'refused', 'exit', 'boot', 'upload', 'discard', 'server'] as const;
+export const TRACKER_EVENT_KINDS = ['start', 'stop', 'refused', 'exit', 'boot', 'upload', 'discard', 'server', 'duty'] as const;
 export type TrackerEventKind = (typeof TRACKER_EVENT_KINDS)[number];
 
 /** start / stop / refused restart of tracking, the reason Android gives for ending the app (exit), a phone restart (boot), uploads recovering after failures (upload), points the server refused (discard), a move to another server address or a refused move (server, app 1.5.0+). */
@@ -101,9 +101,11 @@ export interface TrackerHealth {
   sdk?: number;
   /** Installed Tracker app version (app 1.4.3+). */
   app?: string;
+  /** Outside the company's privacy hours: the phone sends no fixes on purpose (app 1.7+). */
+  offDuty?: boolean;
 }
 
-const HEALTH_BOOLS = ['locOn', 'locFine', 'locBg', 'battOpt', 'powerSave', 'bgRestricted', 'notif', 'wanted', 'running'] as const;
+const HEALTH_BOOLS = ['locOn', 'locFine', 'locBg', 'battOpt', 'powerSave', 'bgRestricted', 'notif', 'wanted', 'running', 'offDuty'] as const;
 
 /** Keeps only the known keys with the right types (the payload comes from the phone). */
 export function sanitizeTrackerHealth(raw: unknown): TrackerHealth | null {

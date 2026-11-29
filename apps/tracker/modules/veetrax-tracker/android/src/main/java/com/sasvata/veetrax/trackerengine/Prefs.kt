@@ -16,13 +16,34 @@ data class TrackerConfig(
   val distanceM: Int = 10,
   val maxAccuracyM: Int = 100,
   val batchMax: Int = 100,
+  /** Privacy hours: working days as a bit mask (bit 0 = Sunday … bit 6 = Saturday); 0 = track all the time. */
+  val workDays: Int = 0,
+  /** Work hours, minutes after midnight (phone time); end < start = past midnight. */
+  val workStartMin: Int = 0,
+  val workEndMin: Int = 0,
 ) {
+  /** Outside the privacy hours at [now] (phone local time). A window past midnight belongs to the day it starts on. */
+  fun offDuty(now: Long = System.currentTimeMillis()): Boolean {
+    if (workDays == 0 || workStartMin == workEndMin) return false
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = now }
+    val dow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1 // 0 = Sunday
+    val min = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+    fun on(d: Int) = (workDays shr d) and 1 == 1
+    return if (workEndMin > workStartMin) !(on(dow) && min >= workStartMin && min < workEndMin)
+    else if (min >= workStartMin) !on(dow)
+    else if (min < workEndMin) !on((dow + 6) % 7)
+    else true
+  }
+
   fun toJson(): JSONObject = JSONObject()
     .put("intervalSec", intervalSec)
     .put("stoppedIntervalSec", stoppedIntervalSec)
     .put("distanceM", distanceM)
     .put("maxAccuracyM", maxAccuracyM)
     .put("batchMax", batchMax)
+    .put("workDays", workDays)
+    .put("workStartMin", workStartMin)
+    .put("workEndMin", workEndMin)
 
   /** Same values, clamped to sane ranges so a bad server value can't spin the GPS or the uploader. */
   fun clamped() = TrackerConfig(
@@ -31,10 +52,22 @@ data class TrackerConfig(
     distanceM = distanceM.coerceIn(0, 1000),
     maxAccuracyM = maxAccuracyM.coerceIn(1, 10_000),
     batchMax = batchMax.coerceIn(1, 500),
+    workDays = workDays and 0x7f,
+    workStartMin = workStartMin.coerceIn(0, 1439),
+    workEndMin = workEndMin.coerceIn(0, 1439),
   )
 
   companion object {
     private fun num(v: Any?): Int? = (v as? Number)?.toDouble()?.takeIf { !it.isNaN() }?.roundToInt()
+
+    /** Days from the server / JS: a list of 0–6 (empty = all the time) or an already-built mask; null = not sent. */
+    private fun days(v: Any?): Int? = when (v) {
+      null -> null
+      is Number -> v.toInt() and 0x7f
+      is JSONArray -> (0 until v.length()).fold(0) { m, i -> v.optInt(i, -1).let { d -> if (d in 0..6) m or (1 shl d) else m } }
+      is List<*> -> v.fold(0) { m, d -> (d as? Number)?.toInt()?.let { if (it in 0..6) m or (1 shl it) else m } ?: m }
+      else -> null
+    }
 
     /** Merges the keys present in [map] (from JS) over [base]. */
     fun merge(base: TrackerConfig, map: Map<String, Any?>?): TrackerConfig {
@@ -45,6 +78,9 @@ data class TrackerConfig(
         distanceM = num(map["distanceM"]) ?: base.distanceM,
         maxAccuracyM = num(map["maxAccuracyM"]) ?: base.maxAccuracyM,
         batchMax = num(map["batchMax"]) ?: base.batchMax,
+        workDays = days(map["workDays"]) ?: base.workDays,
+        workStartMin = num(map["workStartMin"]) ?: base.workStartMin,
+        workEndMin = num(map["workEndMin"]) ?: base.workEndMin,
       ).clamped()
     }
 
@@ -123,6 +159,11 @@ class Prefs(context: Context) {
   var required: Boolean
     get() = sp.getBoolean("required", false)
     set(v) { sp.edit().putBoolean("required", v).commit() }
+
+  /** Last privacy-hours state seen by the engine, so a change is reported once (event "duty"). */
+  var offDuty: Boolean
+    get() = sp.getBoolean("offDuty", false)
+    set(v) { sp.edit().putBoolean("offDuty", v).apply() }
 
   /** This number moved to another phone: tracking is off, the unsent points are still being delivered (then sign-out). */
   var revokedDraining: Boolean

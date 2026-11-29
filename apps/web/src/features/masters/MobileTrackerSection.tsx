@@ -146,6 +146,7 @@ const HISTORY_LABELS: Record<TrackerEventKind, string> = {
   upload: 'Uploads recovered',
   discard: 'Points rejected',
   server: 'Server address changed',
+  duty: 'Privacy hours (off / on duty)',
 };
 
 /** Why tracking stopped and started (Tracker app 1.3.4+): explains a gap in the track. */

@@ -9,7 +9,7 @@ import { useColors } from '@/lib/theme';
 
 const dateOnly = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
-/** Whose phone this is, the licence, the privacy policy and deleting the account. Sign out / deactivate are in the home screen menu; language is on the home screen. */
+/** Whose phone this is, the licence, the privacy policy and deleting the account. Sign out / deactivate and language are on the Me tab. */
 export default function ProfileScreen() {
   useStoreVersion();
   const c = useColors();

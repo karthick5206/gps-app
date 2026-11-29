@@ -38,6 +38,8 @@ export interface TrackerStatus {
   stopReason: StopReason;
   /** The administrator requires tracking: Stop is refused and any stop is undone. */
   required: boolean;
+  /** Outside the company's privacy hours: no fixes are kept or sent (app 1.7+; older engines: undefined). */
+  offDuty?: boolean;
   config: NativeTrackerConfig;
 }
 

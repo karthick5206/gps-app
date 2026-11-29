@@ -57,6 +57,12 @@ export class MobileTrackerController {
     return this.service.attendanceStatus(authorization);
   }
 
+  /** The employee's own month for the Tracker calendar (?month=YYYY-MM, this month or the 3 before). */
+  @Public() @Get('attendance/month') @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  attendanceMonth(@Headers('authorization') authorization?: string, @Query('month') month?: string) {
+    return this.service.attendanceMonth(authorization, month);
+  }
+
   @Public() @Put('attendance/outing') @Throttle({ default: { ttl: 60_000, limit: 20 } })
   attendanceOuting(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerOutingBody) {
     return this.service.attendanceAnswer(authorization, body);
