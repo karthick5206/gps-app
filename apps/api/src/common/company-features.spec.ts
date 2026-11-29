@@ -1,3 +1,4 @@
+import { COMPANY_FEATURES } from '@veetracer/shared';
 import { companyFeatures, withFeatures } from './company-features';
 
 describe('company add-ons', () => {
@@ -8,7 +9,7 @@ describe('company add-ons', () => {
   });
 
   it('the platform company has every add-on', () => {
-    expect(companyFeatures({ settings: {}, isPlatform: true })).toEqual(['attendanceInsightsPlus', 'etms', 'etmsProvider']);
+    expect(companyFeatures({ settings: {}, isPlatform: true })).toEqual([...COMPANY_FEATURES]);
   });
 
   it('replacing the add-ons keeps the other settings', () => {

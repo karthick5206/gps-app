@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { BATTERY_REPORT_MAX_DAYS, RAW_POSITION_REPORTS, ReportArchiveNotice, TIMED_REPORT_TYPES } from '@veetracer/shared';
+import { BATTERY_REPORT_MAX_DAYS, REPORT_FEATURE, RAW_POSITION_REPORTS, ReportArchiveNotice, TIMED_REPORT_TYPES } from '@veetracer/shared';
 import {
   AlertDto,
   DailySummaryDto,
@@ -48,6 +48,8 @@ import { fuelEventsReport, fuelReport } from './fuel-report';
 import { GEOFENCE_DISTANCE_MAX_DAYS, geofenceDistanceReport } from './geofence-distance-report';
 import { mileageReport } from './mileage-report';
 import { batteryHealthReport, idleCostRows, latestFuelPrices } from './vehicle-health-report';
+import { personalWindows, travelClaimReport, visitLogReport } from './field-reports';
+import { companyFeatures } from '../common/company-features';
 import { ioDailyReport, ioSessionsReport } from './io-report';
 import { plannedTripsReport, tripPerformanceReport } from './planned-trips-report';
 import { AddressEnricher, pointField } from './address-enricher';
@@ -228,7 +230,9 @@ export class ReportDataService {
 
   private async build(ctx: ScopeCtx, req: ReportRequest, maxRows: number, notBefore = 0): Promise<ReportData> {
     this.validate(req);
-    const company = await this.prisma.company.findUniqueOrThrow({ where: { id: ctx.companyId }, select: { name: true, timezone: true } });
+    const company = await this.prisma.company.findUniqueOrThrow({ where: { id: ctx.companyId }, select: { name: true, timezone: true, settings: true, isPlatform: true } });
+    const needs = REPORT_FEATURE[req.type];
+    if (needs && !companyFeatures(company).includes(needs)) throw new ForbiddenException('This report is an add-on that is not switched on for this company. Ask VeeTrax support.');
     const tz = company.timezone;
     const objects = await this.scopeObjects(ctx, req.scope ?? { branchIds: [], groupIds: [], objectIds: [] });
     const ids = [...objects.keys()];
@@ -330,6 +334,19 @@ export class ReportDataService {
         const [days, prices] = await Promise.all([this.loadDays(ctx.companyId, objects, req), latestFuelPrices(this.prisma, ctx.companyId, ids, range.lt)]);
         const r = idleCostRows(days, period, objects, prices, req.options ?? {});
         return { ...base, period, rows: r.rows.slice(0, maxRows), totals: r.totals, truncated: r.rows.length > maxRows, totalRows: r.rows.length };
+      }
+
+      case 'VISIT_LOG': {
+        const min = req.options?.minDurationMin ? req.options.minDurationMin * 60 : undefined;
+        const r = await visitLogReport(this.prisma, objects, range, maxRows, min);
+        return { ...base, rows: r.rows, totals: r.totals, truncated: r.totalRows > r.rows.length, totalRows: r.totalRows };
+      }
+
+      case 'TRAVEL_CLAIM': {
+        // Personal outings come from attendance (when it is on): trips that started during one are not claimed.
+        const att = this.attendance && ids.length ? await this.attendance.reportRows(ctx as AuthContext, req.from, req.to, new Set(ids)).catch(() => []) : [];
+        const r = await travelClaimReport(this.prisma, objects, range, tz, req.options?.ratePerKm ?? 0, personalWindows(att, Date.now()), maxRows);
+        return { ...base, rows: r.rows, totals: r.totals, truncated: r.totalRows > r.rows.length, totalRows: r.totalRows };
       }
 
       case 'BATTERY_HEALTH': {

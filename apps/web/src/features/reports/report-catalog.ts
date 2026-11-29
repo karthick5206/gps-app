@@ -15,6 +15,8 @@ export const REPORT_KEYWORDS: Record<string, string[]> = {
   SUMMARY: ['daily', 'weekly', 'monthly', 'utilisation', 'utilization', 'km', 'kilometres', 'running', 'idle', 'overview'],
   CONSOLIDATED: ['per vehicle', 'fleet', 'compare', 'whole period', 'alerts', 'geofence', 'overview'],
   DISTANCE: ['km', 'kilometres', 'mileage', 'odometer', 'travelled', 'offline'],
+  VISIT_LOG: ['visit', 'customer', 'field', 'sales', 'stop', 'met', 'order', 'beat'],
+  TRAVEL_CLAIM: ['ta', 'travel', 'allowance', 'claim', 'conveyance', 'reimbursement', 'km', 'petrol'],
   IDLE_COST: ['idle', 'idling', 'cost', 'rupees', 'money', 'fuel waste', 'wasted', 'ac', 'leak'],
   BATTERY_HEALTH: ['battery', 'voltage', 'alternator', 'charging', 'weak', 'replace', 'starting', 'power'],
   ENGINE_HOURS: ['engine', 'hours', 'idle', 'idling', 'usage', 'runtime', 'utilisation'],

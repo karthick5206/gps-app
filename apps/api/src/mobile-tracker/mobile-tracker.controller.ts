@@ -5,7 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
-import { TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
+import { TrackerCheckinBody, TrackerVisitBody, TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
 import { MobileTrackerService } from './mobile-tracker.service';
 
 /** VeeTrax Tracker app (docs/mobile-tracker/API.md): activation by OTP and position upload with the phone's token. */
@@ -61,6 +61,23 @@ export class MobileTrackerController {
   @Public() @Get('attendance/month') @Throttle({ default: { ttl: 60_000, limit: 20 } })
   attendanceMonth(@Headers('authorization') authorization?: string, @Query('month') month?: string) {
     return this.service.attendanceMonth(authorization, month);
+  }
+
+  /** Visit log (visitLog add-on): today's (or ?day=) stops of 10 min or more, and the employee's outcome for one. */
+  @Public() @Get('visits') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  visits(@Headers('authorization') authorization?: string, @Query('day') day?: string) {
+    return this.service.visits(authorization, day);
+  }
+
+  @Public() @Put('visits') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  saveVisit(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerVisitBody) {
+    return this.service.saveVisit(authorization, body);
+  }
+
+  /** "I'm safe" / "Reached home" (safeCheckin add-on): an INFO alert to the account with the phone's last position. */
+  @Public() @Post('checkin') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  checkin(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerCheckinBody) {
+    return this.service.safeCheckin(authorization, body.kind);
   }
 
   @Public() @Put('attendance/outing') @Throttle({ default: { ttl: 60_000, limit: 20 } })

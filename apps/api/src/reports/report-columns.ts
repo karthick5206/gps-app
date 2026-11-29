@@ -5,6 +5,9 @@ import {
   BATTERY_STATUS_META,
   BatteryHealthReportRow,
   IdleCostReportRow,
+  TravelClaimReportRow,
+  VISIT_OUTCOME_LABELS,
+  VisitLogReportRow,
   ConsolidatedReportRow,
   ContinuousDrivingReportRow,
   DeviceStatusReportRow,
@@ -57,6 +60,8 @@ export const REPORT_TITLES: Record<ReportType, string> = {
   DISTANCE: 'Distance report',
   ENGINE_HOURS: 'Engine hours report',
   IDLE_COST: 'Idle cost report',
+  VISIT_LOG: 'Visit log report',
+  TRAVEL_CLAIM: 'Travel claim report',
   BATTERY_HEALTH: 'Battery health report',
   TRIPS: 'Trips report',
   TRIP_SAFETY: 'Trip safety & violations report',
@@ -448,6 +453,27 @@ const ENGINE_HOURS: ReportColumn[] = [
   col<EngineHoursReportRow>({ header: 'Distance (km)', width: 12, numeric: true, value: (r) => num(r.distanceKm, 2), total: (t) => num(t.distanceKm ?? 0, 2) }),
 ];
 
+const VISIT_LOG: ReportColumn[] = [
+  ...vehicleCols<VisitLogReportRow>((t) => `Total (${t.visits ?? 0} visits)`),
+  col<VisitLogReportRow>({ header: 'Arrived', width: 17, value: (r, tz) => localTime(r.startTime, tz) }),
+  col<VisitLogReportRow>({ header: 'Left', width: 17, value: (r, tz) => localTime(r.endTime, tz) }),
+  col<VisitLogReportRow>({ header: 'Time spent', width: 10, value: (r) => hhmmss(r.durationSec), total: (t) => hhmmss(t.durationSec) }),
+  col<VisitLogReportRow>({ header: 'Place', width: 40, value: (r) => r.address ?? `${num(r.lat, 5)}, ${num(r.lng, 5)}` }),
+  col<VisitLogReportRow>({ header: 'Outcome', width: 14, value: (r) => (r.outcome ? VISIT_OUTCOME_LABELS[r.outcome] : 'Not marked'), total: (t) => `${t.met ?? 0} met, ${t.orders ?? 0} orders` }),
+  col<VisitLogReportRow>({ header: 'Note', width: 30, value: (r) => r.note ?? '' }),
+];
+
+const TRAVEL_CLAIM: ReportColumn[] = [
+  ...vehicleCols<TravelClaimReportRow>((t) => `Total (${t.vehicles ?? 0} people)`),
+  col<TravelClaimReportRow>({ header: 'Day', width: 11, value: (r) => r.day }),
+  col<TravelClaimReportRow>({ header: 'Trips', width: 7, numeric: true, value: (r) => r.trips, total: (t) => t.trips ?? 0 }),
+  col<TravelClaimReportRow>({ header: 'Travelled (km)', width: 12, numeric: true, value: (r) => num(r.distanceKm, 2), total: (t) => num(t.distanceKm ?? 0, 2) }),
+  col<TravelClaimReportRow>({ header: 'Personal (km)', width: 12, numeric: true, value: (r) => num(r.personalKm, 2), total: (t) => num(t.personalKm ?? 0, 2) }),
+  col<TravelClaimReportRow>({ header: 'Claim (km)', width: 11, numeric: true, value: (r) => num(r.claimKm, 2), total: (t) => num(t.claimKm ?? 0, 2) }),
+  col<TravelClaimReportRow>({ header: 'Rate / km', width: 9, numeric: true, value: (r) => num(r.ratePerKm, 2) }),
+  col<TravelClaimReportRow>({ header: 'Amount (Rs)', width: 11, numeric: true, value: (r) => r.amount, total: (t) => t.amount ?? 0 }),
+];
+
 const IDLE_COST: ReportColumn[] = [
   ...vehicleCols<IdleCostReportRow>((t) => `Total (${t.vehicles ?? 0} vehicles)`),
   col<IdleCostReportRow>({ header: 'Period', width: 11, value: (r) => r.period }),
@@ -679,6 +705,10 @@ export function columnsFor(type: ReportType, groupBy?: TripPerformanceGroupBy): 
       return ENGINE_HOURS;
     case 'IDLE_COST':
       return IDLE_COST;
+    case 'VISIT_LOG':
+      return VISIT_LOG;
+    case 'TRAVEL_CLAIM':
+      return TRAVEL_CLAIM;
     case 'BATTERY_HEALTH':
       return BATTERY_HEALTH;
     case 'TRIPS':

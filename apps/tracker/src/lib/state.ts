@@ -21,6 +21,8 @@ export interface SessionInfo {
   licenceEndsAt?: string | null;
   /** v1.18 photo switches of the account (absent = off). */
   photoFeatures?: PhotoFeatures;
+  /** Company add-ons from /me (visitLog, safeCheckin, …). */
+  features?: string[];
 }
 
 /** Session row from a /me or /activate/verify response. */
@@ -34,6 +36,7 @@ export function sessionFrom(r: {
   trialEndsAt?: string | null;
   licenceEndsAt?: string | null;
   photoFeatures?: PhotoFeatures;
+  features?: string[];
 }): SessionInfo {
   return {
     uniqueId: r.uniqueId,
@@ -45,6 +48,7 @@ export function sessionFrom(r: {
     trialEndsAt: r.trialEndsAt ?? null,
     licenceEndsAt: r.licenceEndsAt ?? null,
     photoFeatures: r.photoFeatures,
+    features: r.features ?? [],
   };
 }
 
@@ -66,6 +70,11 @@ export async function setToken(token: string | null): Promise<void> {
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token);
   else await SecureStore.deleteItemAsync(TOKEN_KEY);
   emit();
+}
+
+/** A company add-on is on for this phone's account (from the last /me). */
+export function hasFeature(f: 'visitLog' | 'safeCheckin'): boolean {
+  return !!store.session()?.features?.includes(f);
 }
 
 /** The account's photo switches from the last /me (off until known). */

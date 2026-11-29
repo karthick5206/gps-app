@@ -18,6 +18,7 @@ export class ReportOptionsDto implements ReportOptions {
   @IsOptional() @IsIn(TRIP_PERFORMANCE_GROUP_BY) groupBy?: TripPerformanceGroupBy;
   @IsOptional() @IsNumber() @Min(1) @Max(1000) fuelPricePerL?: number;
   @IsOptional() @IsNumber() @Min(0.05) @Max(20) idleLitresPerHour?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(1000) ratePerKm?: number;
 }
 
 export class ReportRequestDto implements ReportRequest {

@@ -72,8 +72,10 @@ export interface AuthTokens {
  * act for its customers (customer picker). Needs `etms` as well; switching it off removes its provider grants at once.
  * pricing: Customer pricing & billing (doc 19). Off by default; gates every /api/pricing route (404 while off) and its
  * menus; switching it on seeds the billing role templates (PRICING_ROLE_TEMPLATES).
+ * visitLog / travelClaim / safeCheckin: Tracker app field work (packages/shared field-work.ts): the visit log on staff
+ * phones + VISIT_LOG report, the TRAVEL_CLAIM report, and "I'm safe" / "Reached home" on personal / family phones.
  */
-export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing'] as const;
+export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing', 'visitLog', 'travelClaim', 'safeCheckin'] as const;
 export type CompanyFeature = (typeof COMPANY_FEATURES)[number];
 
 export interface CompanySummary {

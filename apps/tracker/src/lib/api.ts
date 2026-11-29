@@ -74,6 +74,16 @@ export interface MeResponse {
   licenceEndsAt?: string | null;
   /** v1.18: the account's photo switches (absent from older servers = off). */
   photoFeatures?: PhotoFeatures;
+  /** v1.35: company add-ons (visitLog, safeCheckin, …); absent from older servers = none. */
+  features?: string[];
+}
+
+export type VisitOutcome = 'MET' | 'NOT_AVAILABLE' | 'ORDER' | 'OTHER';
+/** GET /visits (packages/shared field-work.ts PhoneVisitsDto). */
+export interface PhoneVisits {
+  enabled: boolean;
+  day: string;
+  visits: { startTime: string; endTime: string; durationMin: number; address: string | null; lat: number; lng: number; outcome: VisitOutcome | null; note: string | null }[];
 }
 /** Photo feature switches of the phone's account; canEdit: this phone is the owner of a personal / family account. */
 export interface PhotoFeatures {
@@ -242,6 +252,9 @@ export const api = {
   me: (token: string) => request<MeResponse>('GET', '/me', undefined, token),
   attendance: (token: string) => request<PhoneAttendance>('GET', '/attendance', undefined, token),
   attendanceMonth: (token: string, month: string) => request<PhoneAttendanceMonth>('GET', `/attendance/month?month=${month}`, undefined, token),
+  visits: (token: string) => request<PhoneVisits>('GET', '/visits', undefined, token),
+  saveVisit: (token: string, body: { startTime: string; outcome: VisitOutcome; note?: string }) => request<PhoneVisits>('PUT', '/visits', body, token),
+  safeCheckin: (token: string, kind: 'SAFE' | 'HOME') => request<{ ok: true }>('POST', '/checkin', { kind }, token),
   answerOuting: (token: string, body: { leftAt: string; kind: 'OFFICIAL' | 'PERSONAL'; note?: string }) => request<PhoneAttendance>('PUT', '/attendance/outing', body, token),
   sendSelfie: (token: string, photo: { uri: string; mimeType?: string | null }) => {
     const type = photo.mimeType || 'image/jpeg';

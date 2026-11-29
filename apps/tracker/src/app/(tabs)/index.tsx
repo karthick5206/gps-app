@@ -3,6 +3,7 @@ import { CalendarCheck, Camera, ExternalLink, Play, Square, type LucideIcon } fr
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NeedsAttention, useChecks } from '@/components/ChecksCards';
+import { SafeCheckin } from '@/components/SafeCheckin';
 import { openVeetrax } from '@/components/HomeMenu';
 import { BlinkDot, StatusPulse, type LiveState } from '@/components/StatusPulse';
 import { TodayStrip, useTodayAttendance } from '@/components/TodayStrip';
@@ -164,6 +165,9 @@ export default function HomeScreen() {
 
         {/* One problem at a time, most serious first; "See all" opens Phone check. */}
         <NeedsAttention checks={checks} blocked={blocked} killed={killed} trialEnded={trialEnded} single />
+
+        {/* Personal / family phones: tell the family in one tap (safeCheckin add-on). */}
+        {personal ? <SafeCheckin /> : null}
 
         <View style={styles.actions}>
           {features.photoNotes ? (
