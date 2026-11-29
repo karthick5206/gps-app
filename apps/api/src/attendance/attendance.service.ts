@@ -22,6 +22,7 @@ import {
   type AttendanceWindow,
   type OutingKind,
   type PhoneAttendanceDto,
+  type PhoneAttendanceMonthDto,
   type PhoneAttention,
   type TimeSpan,
 } from '@veetracer/shared';
@@ -38,7 +39,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { pendingToDto } from '../processor/rules/rules-engine';
 import { RedisKeys } from '../redis/keys';
 import { RedisService } from '../redis/redis.service';
-import { addDays, isDayKey, localDayKey, localMidnight, zonedTimeToUtc } from '../summarizer/tz';
+import { addDays, isDayKey, localDayKey, localMidnight, localParts, zonedTimeToUtc } from '../summarizer/tz';
 import { APP_ROOT } from '../config/env';
 import { companyFeatures } from '../common/company-features';
 import { stampSelfie } from './selfie-stamp';
@@ -518,10 +519,47 @@ export class AttendanceService {
     };
   }
 
+  /**
+   * The employee's own month for the Tracker calendar: one row per day from the 1st to today (or the month end for a
+   * past month), from saved days where they exist. At most the current and the 3 months before.
+   */
+  async phoneMonth(deviceId: string, month?: string): Promise<PhoneAttendanceMonthDto> {
+    const c = await this.coveredPerson(deviceId);
+    const current = (c?.day ?? new Date().toISOString().slice(0, 10)).slice(0, 7);
+    const m = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : current;
+    const empty: PhoneAttendanceMonthDto = { enabled: false, month: m, days: [], totals: { present: 0, late: 0, halfDay: 0, absent: 0 } };
+    if (!c) return empty;
+    const [cy, cm] = current.split('-').map(Number);
+    const [y, mo] = m.split('-').map(Number);
+    const back = (cy - y) * 12 + (cm - mo);
+    if (back < 0 || back > 3) throw new BadRequestException('Choose this month or one of the 3 before it');
+    const last = `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`;
+    const end = last < c.day ? last : c.day;
+    const days: PhoneAttendanceMonthDto['days'] = [];
+    for (let d = `${m}-01`; d <= end; d = addDays(d, 1)) {
+      const r = (await this.compute(c.companyId, c.s, [c.p], d, c.tz, c.now))[0];
+      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin });
+    }
+    const totals = { present: 0, late: 0, halfDay: 0, absent: 0 };
+    for (const d of days) {
+      if (d.halfDay) totals.halfDay++;
+      else if (d.status === 'PRESENT') totals.present++;
+      else if (d.status === 'LATE') totals.late++;
+      else if (d.status === 'ABSENT') totals.absent++;
+    }
+    return { enabled: true, month: m, days, totals };
+  }
+
   /** The notification today's state calls for, for the answer to a position upload. */
   async phoneNotice(deviceId: string): Promise<PhoneAttention | null> {
     const c = await this.coveredPerson(deviceId);
-    return c ? phoneAttention(await this.phoneStatus(deviceId), c.day) : null;
+    if (!c) return null;
+    const p = localParts(c.now, c.tz);
+    const hhmm = (iso: string) => {
+      const q = localParts(Date.parse(iso), c.tz);
+      return `${String(q.hour).padStart(2, '0')}:${String(q.minute).padStart(2, '0')}`;
+    };
+    return phoneAttention(await this.phoneStatus(deviceId), c.day, { nowMin: p.hour * 60 + p.minute, hhmm });
   }
 
   /** The employee's answer about today's time outside. It counts until an admin decides otherwise. */

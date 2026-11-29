@@ -1,4 +1,4 @@
-import type { PhoneAttendanceDto, PhoneAttention } from '@veetracer/shared';
+import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention } from '@veetracer/shared';
 import { AttendanceService } from '../attendance/attendance.service';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { MobileTrackerStatusDto, sanitizeTrackerEvents, sanitizeTrackerHealth, TrackerEventKind, TrackerHealth } from '@veetracer/shared';
@@ -622,6 +622,11 @@ export class MobileTrackerService {
   async attendanceStatus(authorization: string | undefined): Promise<PhoneAttendanceDto> {
     const s = await this.session(authorization);
     return this.requireAttendance().phoneStatus(s.deviceId);
+  }
+
+  async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {
+    const s = await this.session(authorization);
+    return this.requireAttendance().phoneMonth(s.deviceId, month);
   }
 
   async attendanceAnswer(authorization: string | undefined, b: { leftAt: string; kind: 'OFFICIAL' | 'PERSONAL'; note?: string }): Promise<PhoneAttendanceDto> {

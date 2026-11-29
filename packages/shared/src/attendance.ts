@@ -213,6 +213,16 @@ export interface PhoneAttendanceDto {
   workedMin?: number;
 }
 
+/** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
+export interface PhoneAttendanceMonthDto {
+  enabled: boolean;
+  /** YYYY-MM (company time zone). */
+  month: string;
+  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number }[];
+  /** Half days are counted only in halfDay. */
+  totals: { present: number; late: number; halfDay: number; absent: number };
+}
+
 /** A notification the phone should show (in the answer to a position upload). The id says when it is a new one. */
 export interface PhoneAttention {
   id: string;
@@ -221,12 +231,29 @@ export interface PhoneAttention {
 }
 
 /** Which notification, if any, today's state calls for. */
-export function phoneAttention(a: PhoneAttendanceDto, day: string): PhoneAttention | null {
+/** For the evening summary: the time now (minutes after local midnight) and how to show an instant as HH:mm locally. */
+export interface PhoneSummaryClock {
+  nowMin: number;
+  hhmm: (iso: string) => string;
+}
+
+const hm = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = Math.round(min % 60);
+  return h ? `${h} h ${m} m` : `${m} m`;
+};
+
+export function phoneAttention(a: PhoneAttendanceDto, day: string, clock?: PhoneSummaryClock): PhoneAttention | null {
   if (!a.enabled) return null;
   if (a.selfieNeeded || a.videoNeeded) return { id: `selfie:${day}`, title: a.proof && a.proof !== 'PHOTO' ? 'Record your check-in video' : 'Take your check-in selfie', text: 'Open VeeTrax Tracker to take it.' };
   const out = a.outings[0];
-  if (!out) return null;
-  return { id: `outing:${out.leftAt}`, title: `You left ${out.site ?? 'the work site'}`, text: 'Tap to say if it is official duty or personal.' };
+  if (out) return { id: `outing:${out.leftAt}`, title: `You left ${out.site ?? 'the work site'}`, text: 'Tap to say if it is official duty or personal.' };
+  // Evening summary, once a day: left for the day after the shift end (day shifts only; a lunch exit is not the end).
+  const dayShift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined && a.shiftEndMin > a.shiftStartMin;
+  if (clock && dayShift && a.firstIn && a.lastOut && a.state !== 'INSIDE' && clock.nowMin >= a.shiftEndMin! && (a.workedMin ?? 0) > 0) {
+    return { id: `summary:${day}`, title: `Today: ${hm(a.workedMin!)} worked`, text: `In ${clock.hhmm(a.firstIn)} · out ${clock.hhmm(a.lastOut)}. Have a good evening.` };
+  }
+  return null;
 }
 
 export interface Visit {

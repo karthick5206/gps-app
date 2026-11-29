@@ -103,6 +103,14 @@ export interface PhoneAttendance {
   workedMin?: number;
 }
 
+/** GET /attendance/month (packages/shared PhoneAttendanceMonthDto): the employee's own month; older servers: 404. */
+export interface PhoneAttendanceMonth {
+  enabled: boolean;
+  month: string;
+  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number }[];
+  totals: { present: number; late: number; halfDay: number; absent: number };
+}
+
 /** Location photo note (packages/shared/src/photo-notes.ts PhotoNoteDto; the fields this app shows). */
 export type PhotoNoteCategory = 'BILL' | 'RECEIPT' | 'VISIT' | 'OTHER';
 export const PHOTO_NOTE_CATEGORIES: readonly PhotoNoteCategory[] = ['BILL', 'RECEIPT', 'VISIT', 'OTHER'];
@@ -229,6 +237,7 @@ export const api = {
   restore: (body: { installId: string; deviceName: string; appVersion: string; platform: string }) => request<VerifyResponse>('POST', '/activate/restore', body),
   me: (token: string) => request<MeResponse>('GET', '/me', undefined, token),
   attendance: (token: string) => request<PhoneAttendance>('GET', '/attendance', undefined, token),
+  attendanceMonth: (token: string, month: string) => request<PhoneAttendanceMonth>('GET', `/attendance/month?month=${month}`, undefined, token),
   answerOuting: (token: string, body: { leftAt: string; kind: 'OFFICIAL' | 'PERSONAL'; note?: string }) => request<PhoneAttendance>('PUT', '/attendance/outing', body, token),
   sendSelfie: (token: string, photo: { uri: string; mimeType?: string | null }) => {
     const type = photo.mimeType || 'image/jpeg';
