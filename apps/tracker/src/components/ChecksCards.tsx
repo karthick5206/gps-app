@@ -47,24 +47,36 @@ function Issue({ icon, title, body, danger, onFix }: { icon?: ReactNode; title: 
 }
 
 /** Everything stopping tracking or about to, most serious first. Hidden when all is well. */
-export function NeedsAttention({ checks, blocked, killed, trialEnded }: { checks: Checks; blocked: boolean; killed: boolean; trialEnded: boolean }) {
+export function NeedsAttention({ checks, blocked, killed, trialEnded, single }: { checks: Checks; blocked: boolean; killed: boolean; trialEnded: boolean; single?: boolean }) {
   useStoreVersion();
   const c = useColors();
   const p = checks.perms;
   const permsMissing = !!p && (!p.foreground || !p.precise || !p.background || !checks.notifications);
   const locationOff = !!p && !p.servicesOn;
   const oem = Platform.OS === 'android' && !store.oemDone();
-  if (!blocked && !killed && !trialEnded && !locationOff && !permsMissing && !checks.batteryOpt && !oem) return null;
+  // Most serious first.
+  const issues: ReactNode[] = [
+    blocked ? <Issue key="blocked" danger title={S.reasonInactive} /> : null,
+    killed ? <Issue key="killed" title={S.notRunningTitle} body={S.notRunningBody} /> : null,
+    locationOff ? <Issue key="loc" icon={<MapPinOff color={c.accent} size={22} />} title={S.locationOffShort} onFix={openAppSettings} /> : null,
+    permsMissing ? <Issue key="perm" icon={<ShieldAlert color={c.accent} size={22} />} title={p?.background ? S.permMissingTitle : S.permAllowAlways} onFix={openAppSettings} /> : null,
+    checks.batteryOpt ? <Issue key="battery" icon={<BatteryWarning color={c.accent} size={22} />} title={S.batteryTitle} onFix={() => openBatterySettings()} /> : null,
+    oem ? <Issue key="oem" icon={<Rocket color={c.accent} size={22} />} title={S.oemTitle} onFix={() => router.push('/details')} /> : null,
+    trialEnded ? <Issue key="trial" title={S.trialEnded} /> : null,
+  ].filter(Boolean);
+  if (!issues.length) return null;
+  // Home: only the most serious one, so status, shortcuts and SOS stay in view; the rest are on Phone check.
+  const shown = single ? issues.slice(0, 1) : issues;
+  const more = issues.length - shown.length;
   return (
     <Card tone={blocked ? 'danger' : 'warn'} style={{ gap: 14 }}>
-      <Title>{S.attentionTitle}</Title>
-      {blocked ? <Issue danger title={S.reasonInactive} /> : null}
-      {killed ? <Issue title={S.notRunningTitle} body={S.notRunningBody} /> : null}
-      {locationOff ? <Issue icon={<MapPinOff color={c.accent} size={22} />} title={S.locationOffShort} onFix={openAppSettings} /> : null}
-      {permsMissing ? <Issue icon={<ShieldAlert color={c.accent} size={22} />} title={p?.background ? S.permMissingTitle : S.permAllowAlways} onFix={openAppSettings} /> : null}
-      {checks.batteryOpt ? <Issue icon={<BatteryWarning color={c.accent} size={22} />} title={S.batteryTitle} onFix={() => openBatterySettings()} /> : null}
-      {oem ? <Issue icon={<Rocket color={c.accent} size={22} />} title={S.oemTitle} onFix={() => router.push('/details')} /> : null}
-      {trialEnded ? <Issue title={S.trialEnded} /> : null}
+      {single ? null : <Title>{S.attentionTitle}</Title>}
+      {shown}
+      {more > 0 ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/details')} hitSlop={6}>
+          <Text style={[styles.more, { color: c.accentText }]}>{S.attentionMore(more)}</Text>
+        </Pressable>
+      ) : null}
     </Card>
   );
 }
@@ -122,4 +134,5 @@ const styles = StyleSheet.create({
   issueTitle: { flex: 1, fontSize: 15, fontWeight: '700' },
   fix: { minHeight: 40, minWidth: 64, paddingHorizontal: 16, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   fixText: { color: '#1f1300', fontSize: 15, fontWeight: '800' },
+  more: { fontSize: 14, fontWeight: '700', textDecorationLine: 'underline' },
 });

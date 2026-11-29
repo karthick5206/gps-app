@@ -22,7 +22,7 @@ const hm = (min: number) => {
 const message = (e: unknown) => (e instanceof ApiError ? serverText(e.message) : e instanceof Error ? e.message : String(e));
 
 /** Today's attendance: check-in time, the questions about time outside, and the selfie if the employer asks for one. */
-export function AttendanceCard() {
+export function AttendanceCard({ offText }: { offText?: string } = {}) {
   const c = useColors();
   const [a, setA] = useState<PhoneAttendance | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +78,8 @@ export function AttendanceCard() {
     if (photo) await run((token) => api.sendSelfie(token, photo));
   };
 
-  if (!a?.enabled) return null;
+  // Attendance tab: says so when the company has not switched attendance on (home shows nothing).
+  if (!a?.enabled) return a && offText ? <Card><Body muted>{offText}</Body></Card> : null;
   const out = a.outings[0];
   const shift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? [clock(a.shiftStartMin), clock(a.shiftEndMin)] : null;
   // Left for the day: the right tile shows the check-out time instead of "Right now".
