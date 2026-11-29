@@ -1,3 +1,4 @@
+import { SAFE_CHECKIN_TEXT, type SafeCheckinKind } from '@veetracer/shared';
 import { Injectable, Logger } from '@nestjs/common';
 import { ackRequiredFor, LiveObject, MOBILE_TRACKER_PROTOCOL, sanitizeTrackerHealth, trackerHealthIssues } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
@@ -160,6 +161,13 @@ export class OfflineAlertService {
     await this.raiseTrackerAlert('TRACKER_REACTIVATED', change, change.message, { mobile: change.mobile, how: change.how, whatHappened: change.message.charAt(0).toLowerCase() + change.message.slice(1) }, now, null);
   }
 
+  /** "I'm safe" / "Reached home" from a personal / family phone, with where it last was. */
+  async safeCheckin(target: TrackerAlertTarget & { mobile: string }, kind: SafeCheckinKind, now: number): Promise<void> {
+    const position = await this.prisma.position.findFirst({ where: { deviceId: target.deviceId, valid: true }, orderBy: { fixTime: 'desc' }, select: { lat: true, lng: true } });
+    const message = `${target.object.name} ${SAFE_CHECKIN_TEXT[kind]}`;
+    await this.raiseTrackerAlert('SAFE_CHECKIN', target, message, { mobile: target.mobile, kind }, now, position);
+  }
+
   /** Tracking switched off or on at the phone. `at` is the phone's time, shown with where it last was. */
   async trackerSwitched(
     change: TrackerAlertTarget & { mobile: string; on: boolean; why: string },
@@ -176,7 +184,7 @@ export class OfflineAlertService {
 
   /** Raised at once (no offline episode or cooldown involved). */
   private async raiseTrackerAlert(
-    type: 'TRACKER_DEVICE_CHANGED' | 'TRACKER_REACTIVATED' | 'TRACKER_STOPPED' | 'TRACKER_STARTED',
+    type: 'TRACKER_DEVICE_CHANGED' | 'TRACKER_REACTIVATED' | 'TRACKER_STOPPED' | 'TRACKER_STARTED' | 'SAFE_CHECKIN',
     change: TrackerAlertTarget,
     message: string,
     data: Record<string, string | null>,

@@ -56,6 +56,16 @@ export class TrackerActivationEmailBody {
   @IsOptional() @IsEmail() @MaxLength(254) activationEmail?: string | null;
 }
 
+export class TrackerVisitBody {
+  @IsISO8601() startTime!: string;
+  @IsIn(['MET', 'NOT_AVAILABLE', 'ORDER', 'OTHER']) outcome!: 'MET' | 'NOT_AVAILABLE' | 'ORDER' | 'OTHER';
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+export class TrackerCheckinBody {
+  @IsIn(['SAFE', 'HOME']) kind!: 'SAFE' | 'HOME';
+}
+
 export class TrackerOutingBody {
   @IsISO8601() leftAt!: string;
   @IsIn(['OFFICIAL', 'PERSONAL']) kind!: 'OFFICIAL' | 'PERSONAL';

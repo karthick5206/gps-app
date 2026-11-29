@@ -1,6 +1,8 @@
 import {
   ALERT_TYPE_MAP,
   BATTERY_STATUS_META,
+  VISIT_OUTCOME_LABELS,
+  type VisitOutcome,
   batteryReasons,
   type BatteryHealthReportRow,
   type BatteryStatus,
@@ -19,6 +21,8 @@ import type { LucideIcon } from 'lucide-react';
 import {
   ActivityIcon,
   BatteryMediumIcon,
+  BriefcaseIcon,
+  CarFrontIcon,
   IndianRupeeIcon,
   BellIcon,
   CalendarCheckIcon,
@@ -646,6 +650,33 @@ const FUEL: ReportColumn[] = [
   { id: 'lPer100Km', header: 'L/100 km', value: num('lPer100Km'), numeric: true, format: (v) => v.toFixed(1) },
 ];
 
+const VISIT_LOG: ReportColumn[] = [
+  vehicle,
+  { id: 'startTime', header: 'Arrived', zoned: true, value: time('startTime'), render: timeCell('startTime') },
+  { id: 'endTime', header: 'Left', zoned: true, value: time('endTime'), render: timeCell('endTime') },
+  duration('durationSec', 'Time spent'),
+  { id: 'address', header: 'Place', value: place('address', 'lat', 'lng'), render: placeCell('address', 'lat', 'lng') },
+  {
+    id: 'outcome',
+    header: 'Outcome',
+    value: str('outcome'),
+    render: (r) =>
+      r.outcome ? <Badge variant={r.outcome === 'ORDER' || r.outcome === 'MET' ? 'success' : 'secondary'}>{i18n.t(VISIT_OUTCOME_LABELS[r.outcome as VisitOutcome])}</Badge> : <span className="text-muted-foreground">{i18n.t('Not marked')}</span>,
+  },
+  { id: 'note', header: 'Note', value: str('note'), render: text('note') },
+];
+
+const TRAVEL_CLAIM: ReportColumn[] = [
+  vehicle,
+  { id: 'day', header: 'Day', value: str('day'), render: (r) => <span className="tabular-nums">{periodLabel(r.day as string)}</span> },
+  count('trips', 'Trips'),
+  { id: 'distanceKm', header: 'Travelled (km)', value: num('distanceKm'), numeric: true, total: 'sum', format: km },
+  { id: 'personalKm', header: 'Personal (km)', value: num('personalKm'), numeric: true, total: 'sum', format: km },
+  { id: 'claimKm', header: 'Claim (km)', value: num('claimKm'), numeric: true, total: 'sum', format: km, className: 'font-semibold' },
+  { id: 'ratePerKm', header: 'Rate / km', value: num('ratePerKm'), numeric: true, format: (v) => `₹${v.toFixed(2)}` },
+  { id: 'amount', header: 'Amount', value: num('amount'), numeric: true, total: 'sum', format: (v) => `₹${Math.round(v).toLocaleString('en-IN')}`, className: 'font-semibold' },
+];
+
 const rupees = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const rupeeCol = (id: string, header: string, total?: Total): ReportColumn => ({ id, header, value: num(id), numeric: true, total, format: rupees });
 
@@ -915,6 +946,8 @@ export const REPORT_DEFS: ReportTypeDef[] = [
   { type: 'CONSOLIDATED', category: 'Activity', label: 'Consolidated', description: 'One line per vehicle for the whole period, with alerts and geofence visits.', icon: LayersIcon, columns: CONSOLIDATED },
   { type: 'DISTANCE', category: 'Activity', label: 'Distance', description: 'Kilometres per vehicle by day, week or month, with offline time.', icon: RulerIcon, columns: DISTANCE },
   { type: 'ENGINE_HOURS', category: 'Activity', label: 'Engine hours', description: 'Engine-on, running and idle hours with idle percentage.', icon: TimerIcon, columns: ENGINE_HOURS },
+  { type: 'VISIT_LOG', category: 'Activity', label: 'Visit log', description: 'Staff phone stops of 10 minutes or more with where, how long, and what the employee marked (met, not available, order taken).', icon: BriefcaseIcon, columns: VISIT_LOG },
+  { type: 'TRAVEL_CLAIM', category: 'Activity', label: 'Travel claim', description: 'Travel allowance per person per day: km travelled, personal trips left out, × rate per km.', icon: CarFrontIcon, columns: TRAVEL_CLAIM },
   { type: 'IDLE_COST', category: 'Fuel', label: 'Idle cost (₹)', description: 'Idle time (engine on, standing) turned into litres and rupees per vehicle: price from the latest fuel bill, else the default.', icon: IndianRupeeIcon, columns: IDLE_COST },
   { type: 'BATTERY_HEALTH', category: 'Devices', label: 'Battery health', description: 'Vehicle battery and charging check from the tracker voltage: weak, replace soon, not charging or overcharging (up to 31 days).', icon: BatteryMediumIcon, columns: BATTERY_HEALTH },
   { type: 'TRIPS', category: 'Activity', label: 'Trips', description: 'Every trip with start/end, duration, distance and speeds.', icon: RouteIcon, columns: TRIPS, drill: windowOf('startTime', 'endTime') },

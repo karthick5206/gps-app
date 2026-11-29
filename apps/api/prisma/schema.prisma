@@ -1208,6 +1208,20 @@ model Trip {
   @@index([companyId, startTime(sort: Desc)])
 }
 
+/// Visit log (visitLog add-on): what the employee marked for a stop of theirs (the stop is matched by its start).
+model VisitNote {
+  objectId    String   @db.Uuid
+  startTime   DateTime @db.Timestamptz(3)
+  companyId   String   @db.Uuid
+  /// MET | NOT_AVAILABLE | ORDER | OTHER
+  outcome     String
+  note        String?
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@id([objectId, startTime])
+  @@index([companyId, startTime])
+}
+
 model Stop {
   id          String   @id @default(uuid()) @db.Uuid
   companyId   String   @db.Uuid

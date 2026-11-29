@@ -6,6 +6,7 @@ import {
   REPORT_OPTION_KEYS,
   SINGLE_OBJECT_REPORT_TYPES,
   TIMED_REPORT_TYPES,
+  REPORT_FEATURE,
   type ReportFormat,
   type ReportOptions,
   type ReportPeriod,
@@ -61,7 +62,7 @@ const FORMATS: { format: ReportFormat; label: string; icon: typeof FileTextIcon 
 
 export function ReportsPage() {
   const { t } = useTranslation();
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const canExport = can('reports', 'export');
   // Batch 2 (export cover / filtered view / heatmap → Alerts) ships with the uiRefresh flag.
   const batch2 = isEnabled('uiRefresh');
@@ -69,9 +70,11 @@ export function ReportsPage() {
   const [link] = useState(() => parseReportLink(window.location.search, REPORT_DEFS.map((d) => d.type)));
   const [type, setType] = useState<ReportType>(() => (link ? (link.type as ReportType) : 'SUMMARY'));
   // Attendance and planned-trip reports need their module's view permission as well.
+  // Add-on reports (visit log, travel claim) only when the company has the add-on.
   const [visible] = useState(() => (d: ReportTypeDef) => {
     const menu = CATEGORY_PERMISSION[d.category];
-    return !menu || can(menu);
+    const feature = REPORT_FEATURE[d.type];
+    return (!menu || can(menu)) && (!feature || !!me?.company.features?.includes(feature));
   });
   const prefs = useCatalogPrefs();
   // Report periods are company days, so "today" and the presets use the company's calendar (D-1).

@@ -102,6 +102,8 @@ export const REPORT_TYPES = [
   'CONSOLIDATED',
   'DISTANCE',
   'ENGINE_HOURS',
+  'VISIT_LOG',
+  'TRAVEL_CLAIM',
   'IDLE_COST',
   'BATTERY_HEALTH',
   'TRIPS',
@@ -160,8 +162,10 @@ export const SINGLE_OBJECT_REPORT_TYPES: readonly ReportType[] = ['POSITIONS'];
 export const TIMED_REPORT_TYPES: readonly ReportType[] = [
   'TRIPS', 'STOPS', 'IDLE', 'HALT', 'ALERTS', 'OVERSPEED', 'IGNITION', 'CONTINUOUS_DRIVING', 'POSITIONS', 'EVENT_SUMMARY',
   'GEOFENCE_SUMMARY', 'GEOFENCE_VISITS', 'GEOFENCE_DISTANCE', 'POI_VISITS', 'MILEAGE', 'AC_DOOR', 'FUEL_EVENTS', 'TRIP_SAFETY',
-  'DRIVERS', 'PLANNED_TRIPS', 'TRIP_PERFORMANCE',
+  'DRIVERS', 'PLANNED_TRIPS', 'TRIP_PERFORMANCE', 'VISIT_LOG',
 ];
+/** Reports that need a company add-on (hidden and refused without it). */
+export const REPORT_FEATURE: Partial<Record<ReportType, 'visitLog' | 'travelClaim'>> = { VISIT_LOG: 'visitLog', TRAVEL_CLAIM: 'travelClaim' };
 /** Longest range for raw-position reports (days). */
 export const POSITIONS_REPORT_MAX_DAYS = 7;
 
@@ -185,6 +189,8 @@ export interface ReportOptions {
   fuelPricePerL?: number;
   /** IDLE_COST: litres per hour idling for every vehicle (default by vehicle type, IDLE_LITRES_PER_HOUR). */
   idleLitresPerHour?: number;
+  /** TRAVEL_CLAIM: travel allowance per km (₹); 0 = km only. */
+  ratePerKm?: number;
 }
 /** The options each report type accepts (the API ignores the rest). */
 export const REPORT_OPTION_KEYS: Partial<Record<ReportType, readonly (keyof ReportOptions)[]>> = {
@@ -198,6 +204,8 @@ export const REPORT_OPTION_KEYS: Partial<Record<ReportType, readonly (keyof Repo
   DEVICE_STATUS: ['inactiveAfterMin'],
   TRIP_PERFORMANCE: ['groupBy'],
   IDLE_COST: ['fuelPricePerL', 'idleLitresPerHour'],
+  VISIT_LOG: ['minDurationMin'],
+  TRAVEL_CLAIM: ['ratePerKm'],
   TRIP_SAFETY: ['alertTypes'],
 };
 /** Report options saved with a schedule, per report type. {} = the API defaults. */

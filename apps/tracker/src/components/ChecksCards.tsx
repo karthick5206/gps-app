@@ -57,7 +57,7 @@ export function NeedsAttention({ checks, blocked, killed, trialEnded, single }: 
   // Most serious first.
   const issues: ReactNode[] = [
     blocked ? <Issue key="blocked" danger title={S.reasonInactive} /> : null,
-    killed ? <Issue key="killed" title={S.notRunningTitle} body={S.notRunningBody} /> : null,
+    killed ? <Issue key="killed" title={S.notRunningTitle} body={S.notRunningBody} onFix={() => router.push('/details')} /> : null,
     locationOff ? <Issue key="loc" icon={<MapPinOff color={c.accent} size={22} />} title={S.locationOffShort} onFix={openAppSettings} /> : null,
     permsMissing ? <Issue key="perm" icon={<ShieldAlert color={c.accent} size={22} />} title={p?.background ? S.permMissingTitle : S.permAllowAlways} onFix={openAppSettings} /> : null,
     checks.batteryOpt ? <Issue key="battery" icon={<BatteryWarning color={c.accent} size={22} />} title={S.batteryTitle} onFix={() => openBatterySettings()} /> : null,

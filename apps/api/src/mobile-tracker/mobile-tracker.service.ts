@@ -1,4 +1,7 @@
-import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention } from '@veetracer/shared';
+import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention, PhoneVisitsDto, SafeCheckinKind, VisitOutcome } from '@veetracer/shared';
+import { VISIT_MIN_SEC } from '@veetracer/shared';
+import { companyFeatures } from '../common/company-features';
+import { addDays, isDayKey, localDayKey, localMidnight } from '../summarizer/tz';
 import { AttendanceService } from '../attendance/attendance.service';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { MobileTrackerStatusDto, sanitizeTrackerEvents, sanitizeTrackerHealth, TrackerEventKind, TrackerHealth } from '@veetracer/shared';
@@ -535,7 +538,9 @@ export class MobileTrackerService {
     });
     // v1.18: the account's photo switches (the app hides Profile photo / Photo notes while off; read again on resume).
     const photoFeatures = device.company ? await trackerPhotoFeatures(this.prisma, device.company, device.uniqueId) : { personPhotos: false, photoNotes: false, canEdit: false };
-    return { ...this.describe(device), photoFeatures, config: await this.configFor(s.deviceId), required: s.required, ...this.server() };
+    // Field-work add-ons (visit log, safe check-in) the phone shows; older apps ignore the list.
+    const features = device.company ? companyFeatures(device.company) : [];
+    return { ...this.describe(device), photoFeatures, features, config: await this.configFor(s.deviceId), required: s.required, ...this.server() };
   }
 
   /** Validates the points and adds them to the positions stream (the gateway's path into the processor). */
@@ -642,6 +647,69 @@ export class MobileTrackerService {
   async attendanceStatus(authorization: string | undefined): Promise<PhoneAttendanceDto> {
     const s = await this.session(authorization);
     return this.requireAttendance().phoneStatus(s.deviceId);
+  }
+
+  // ───────────── field work: visit log, safe check-in ─────────────
+
+  /** The person behind the phone with its company's time zone and add-ons; null when the phone tracks no one. */
+  private async fieldOwner(deviceId: string) {
+    const d = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { companyId: true, company: { select: { settings: true, isPlatform: true, timezone: true } }, assignments: { where: { toTime: null }, select: { objectId: true } } },
+    });
+    const objectId = d?.assignments[0]?.objectId;
+    if (!d?.companyId || !d.company || !objectId) return null;
+    return { companyId: d.companyId, objectId, tz: d.company.timezone, features: companyFeatures(d.company) };
+  }
+
+  async visits(authorization: string | undefined, dayParam?: string): Promise<PhoneVisitsDto> {
+    const s = await this.session(authorization);
+    const o = await this.fieldOwner(s.deviceId);
+    const today = localDayKey(Date.now(), o?.tz ?? 'Asia/Kolkata');
+    // Today or the day before only: the employee fills in their own recent visits.
+    const day = dayParam && isDayKey(dayParam) && (dayParam === today || dayParam === addDays(today, -1)) ? dayParam : today;
+    if (!o || !o.features.includes('visitLog')) return { enabled: false, day, visits: [] };
+    const from = new Date(localMidnight(day, o.tz));
+    const to = new Date(localMidnight(addDays(day, 1), o.tz));
+    const [stops, notes] = await Promise.all([
+      this.prisma.stop.findMany({ where: { objectId: o.objectId, startTime: { gte: from, lt: to }, durationSec: { gte: VISIT_MIN_SEC } }, orderBy: { startTime: 'desc' }, select: { startTime: true, endTime: true, durationSec: true, lat: true, lng: true, address: true } }),
+      this.prisma.visitNote.findMany({ where: { objectId: o.objectId, startTime: { gte: from, lt: to } }, select: { startTime: true, outcome: true, note: true } }),
+    ]);
+    const noteOf = new Map(notes.map((n) => [n.startTime.getTime(), n]));
+    return {
+      enabled: true,
+      day,
+      visits: stops.map((st) => {
+        const n = noteOf.get(st.startTime.getTime());
+        return { startTime: st.startTime.toISOString(), endTime: st.endTime.toISOString(), durationMin: Math.round(st.durationSec / 60), address: st.address, lat: st.lat, lng: st.lng, outcome: (n?.outcome as VisitOutcome | undefined) ?? null, note: n?.note ?? null };
+      }),
+    };
+  }
+
+  async saveVisit(authorization: string | undefined, b: { startTime: string; outcome: VisitOutcome; note?: string }): Promise<PhoneVisitsDto> {
+    const s = await this.session(authorization);
+    const o = await this.fieldOwner(s.deviceId);
+    if (!o || !o.features.includes('visitLog')) throw new ForbiddenException('The visit log is not switched on for your company');
+    const startTime = new Date(b.startTime);
+    const stop = await this.prisma.stop.findUnique({ where: { objectId_startTime: { objectId: o.objectId, startTime } }, select: { startTime: true } });
+    if (!stop) throw new BadRequestException('This visit is no longer listed');
+    const note = b.note?.trim() || null;
+    await this.prisma.visitNote.upsert({
+      where: { objectId_startTime: { objectId: o.objectId, startTime } },
+      create: { objectId: o.objectId, startTime, companyId: o.companyId, outcome: b.outcome, note },
+      update: { outcome: b.outcome, note },
+    });
+    return this.visits(authorization, localDayKey(startTime.getTime(), o.tz));
+  }
+
+  async safeCheckin(authorization: string | undefined, kind: SafeCheckinKind): Promise<{ ok: true }> {
+    const s = await this.session(authorization);
+    const o = await this.fieldOwner(s.deviceId);
+    if (!o || !o.features.includes('safeCheckin')) throw new ForbiddenException('Safe check-in is not switched on for this account');
+    const target = await this.alertTarget(s.deviceId);
+    if (!target) throw new BadRequestException('This phone is not assigned to a person yet.');
+    await this.alerts.safeCheckin({ ...target, mobile: formatMobile(s.uniqueId) }, kind, Date.now());
+    return { ok: true };
   }
 
   async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {

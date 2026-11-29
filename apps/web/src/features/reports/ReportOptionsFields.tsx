@@ -25,7 +25,10 @@ export function optionsFor(type: ReportType, o: ReportOptions): ReportOptions | 
       return { minDurationMin: o.minDurationMin ?? OPTION_DEFAULTS.haltMin };
     case 'STOPS':
     case 'IDLE':
+    case 'VISIT_LOG':
       return o.minDurationMin ? { minDurationMin: o.minDurationMin } : undefined;
+    case 'TRAVEL_CLAIM':
+      return o.ratePerKm ? { ratePerKm: o.ratePerKm } : undefined;
     case 'ALERTS':
     case 'EVENT_SUMMARY':
     case 'TRIP_SAFETY':
@@ -98,14 +101,19 @@ export function ReportOptionsFields({ type, value, onChange, idPrefix = 'r' }: {
   const alertOptions = useMemo(() => ALERT_OPTIONS.map((o) => ({ ...o, label: t(o.label), description: t(o.description) })), [t]);
   const set = (patch: Partial<ReportOptions>) => onChange({ ...value, ...patch });
   switch (type) {
+    case 'TRAVEL_CLAIM':
+      return (
+        <NumberField id={`${idPrefix}-rate-km`} label={t('Rate per km (₹)')} hint={t('Travel allowance per km; empty = km only')} value={value.ratePerKm} fallback={undefined} min={0} max={1000} decimals={2} onChange={(ratePerKm) => set({ ratePerKm })} />
+      );
     case 'HALT':
     case 'STOPS':
     case 'IDLE':
+    case 'VISIT_LOG':
       return (
         <NumberField
           id={`${idPrefix}-min-duration`}
           label={t('Minimum duration (min)')}
-          hint={type === 'HALT' ? t('Parked at least this long') : t('Leave empty for all stops')}
+          hint={type === 'HALT' ? t('Parked at least this long') : type === 'VISIT_LOG' ? t('Default 10 minutes') : t('Leave empty for all stops')}
           value={value.minDurationMin}
           fallback={type === 'HALT' ? OPTION_DEFAULTS.haltMin : undefined}
           min={1}
