@@ -100,6 +100,8 @@ export default function HomeScreen() {
   const trialEnded = !!session?.trialEndsAt && Date.parse(session.trialEndsAt) < Date.now();
   // Running but its points are not getting through: says so instead of a calm "sent 3 h ago".
   const stuck = on && queued > 0 && !!status?.lastError;
+  // Privacy hours: running, but nothing is kept or sent until work hours (SOS still works).
+  const offDuty = on && !!status?.offDuty;
 
   const start = async () => {
     if (!(await permissionsReady())) return router.push('/disclosure');
@@ -118,11 +120,13 @@ export default function HomeScreen() {
     ]);
 
   // live = points are getting through; waiting = on but nothing sent yet, or stuck; blocked = switched off by the admin.
-  const live: LiveState = blocked ? 'blocked' : !on ? 'off' : stuck || !status?.lastUploadAt ? 'waiting' : 'live';
+  const live: LiveState = blocked ? 'blocked' : !on || offDuty ? 'off' : stuck || !status?.lastUploadAt ? 'waiting' : 'live';
   const tone = toneColors(c, LIVE_TONE[live]);
   const line = !on
     ? S.statusOff
-    : stuck
+    : offDuty
+      ? S.statusOffDuty
+      : stuck
       ? S.statusStuck(queued)
       : status?.lastUploadAt
         ? S.statusSent(ago(status.lastUploadAt))
@@ -139,7 +143,7 @@ export default function HomeScreen() {
             <StatusPulse state={live} size={48} />
             <View style={styles.statusText}>
               <Text style={[styles.statusTitle, { color: on || blocked ? tone.fg : c.text }]} accessibilityLiveRegion="polite">
-                {on ? S.trackingOn : S.trackingOff}
+                {offDuty ? S.offDutyTitle : on ? S.trackingOn : S.trackingOff}
               </Text>
               <View style={styles.lineRow}>
                 {on ? <BlinkDot run={live === 'live'} color={tone.dot} /> : null}

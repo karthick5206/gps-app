@@ -166,6 +166,8 @@ export const hi: Strings = {
   nextMonth: 'अगला महीना',
   weekdaysShort: ['सो', 'मं', 'बु', 'गु', 'शु', 'श', 'र'],
   dayKinds: { present: 'उपस्थित', late: 'देर से', half: 'आधा दिन', absent: 'अनुपस्थित', off: 'छुट्टी', none: '' },
+  offDutyTitle: 'ड्यूटी से बाहर',
+  statusOffDuty: 'काम के समय के बाहर स्थान साझा नहीं होता। SOS फिर भी काम करता है।',
   sosSending: 'SOS भेजा जा रहा है…',
   sosSent: 'SOS आपके खाते या कंपनी को भेज दिया गया।',
   sosQueued: 'कनेक्शन नहीं है। SOS सहेज लिया गया है और जल्द से जल्द भेजा जाएगा।',

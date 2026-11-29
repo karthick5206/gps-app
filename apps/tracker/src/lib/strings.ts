@@ -171,6 +171,8 @@ const en = {
   nextMonth: 'Next month',
   weekdaysShort: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
   dayKinds: { present: 'Present', late: 'Late', half: 'Half day', absent: 'Absent', off: 'Day off', none: '' },
+  offDutyTitle: 'Off duty',
+  statusOffDuty: 'Location is not shared outside work hours. SOS still works.',
   sosSending: 'Sending SOS…',
   sosSent: 'SOS sent to your account or company.',
   sosQueued: 'No connection. SOS saved and will be sent as soon as possible.',

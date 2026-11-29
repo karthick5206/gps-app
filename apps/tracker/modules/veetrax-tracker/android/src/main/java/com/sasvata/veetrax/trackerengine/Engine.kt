@@ -278,6 +278,20 @@ class Engine private constructor(context: Context) {
   fun onLocations(locations: List<Location>) = guarded {
     if (locations.isEmpty()) return@guarded
     val cfg = prefs.config
+    // Privacy hours: outside the company's work hours no fix is kept or sent (SOS has its own path and always works).
+    // The change is reported at once (the health report says offDuty), so the server raises no "offline" alert, and
+    // the GPS drops to the stationary low-power rate until work hours come back.
+    val off = cfg.offDuty()
+    if (off != prefs.offDuty) {
+      prefs.offDuty = off
+      prefs.recordEvent("duty", if (off) "off duty (privacy hours)" else "on duty")
+      requestUpload(force = true)
+    }
+    if (off) {
+      lastRawFixElapsed = elapsed()
+      setMode(Mode.STATIONARY)
+      return@guarded
+    }
     val battery = Battery.read(context)
     // Every fix goes to the server, which does the real filtering (it sees all phones and the whole track). The
     // phone only labels the ones it doubts; just broken coordinates and duplicates (not newer than the last queued
@@ -500,12 +514,16 @@ class Engine private constructor(context: Context) {
       "droppedCount" to prefs.droppedCount.toDouble(),
       "stopReason" to prefs.stopReason,
       "required" to prefs.required,
+      "offDuty" to cfg.offDuty(),
       "config" to mapOf(
         "intervalSec" to cfg.intervalSec.toDouble(),
         "stoppedIntervalSec" to cfg.stoppedIntervalSec.toDouble(),
         "distanceM" to cfg.distanceM.toDouble(),
         "maxAccuracyM" to cfg.maxAccuracyM.toDouble(),
         "batchMax" to cfg.batchMax.toDouble(),
+        "workDays" to cfg.workDays.toDouble(),
+        "workStartMin" to cfg.workStartMin.toDouble(),
+        "workEndMin" to cfg.workEndMin.toDouble(),
       ),
     )
   }

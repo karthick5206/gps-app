@@ -10,6 +10,8 @@ import {
   DEFAULT_ATTENDANCE,
   phoneAttention,
   shiftOf,
+  workWindowFor,
+  type WorkWindow,
   signalGaps,
   siteCountsFor,
   type AttendanceDayDto,
@@ -193,6 +195,8 @@ export class AttendanceService {
       breakMin: r.breakMin,
       overtimeMinMin: r.overtimeMinMin,
       overtimeOn: r.overtimeOn,
+      trackWorkHoursOnly: r.trackWorkHoursOnly,
+      workHoursMarginMin: r.workHoursMarginMin,
     };
   }
 
@@ -224,6 +228,8 @@ export class AttendanceService {
       breakMin: s.breakMin ?? before.breakMin ?? 45,
       overtimeMinMin: s.overtimeMinMin ?? before.overtimeMinMin ?? 15,
       overtimeOn: s.overtimeOn ?? before.overtimeOn ?? true,
+      trackWorkHoursOnly: s.trackWorkHoursOnly ?? before.trackWorkHoursOnly ?? false,
+      workHoursMarginMin: s.workHoursMarginMin ?? before.workHoursMarginMin ?? 60,
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -492,6 +498,12 @@ export class AttendanceService {
 
   private async phoneRow(c: NonNullable<Awaited<ReturnType<AttendanceService['coveredPerson']>>>): Promise<AttendanceRowDto> {
     return (await this.workOut(c.companyId, c.s, [c.p], c.day, c.tz, c.now, new Map(), false)).get(c.p.id)!.row;
+  }
+
+  /** Privacy hours for the person this phone tracks (sent with its config); null = track all the time. */
+  async phoneWorkWindow(deviceId: string): Promise<WorkWindow | null> {
+    const c = await this.coveredPerson(deviceId);
+    return c ? workWindowFor(c.s, c.p.id, c.p.branchId) : null;
   }
 
   /** What the employee's Tracker app shows. */

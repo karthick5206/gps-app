@@ -833,6 +833,32 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
         <MinutesRule id="att-travel" title={t('Travel between work sites is official duty')} hint={t('Going straight from one work site to a different one within this time counts as worked, and staff are not asked.')} value={s.travelMaxMin ?? 120} fallback={120} max={480} unit={t('min at most')} onChange={(travelMaxMin) => set({ travelMaxMin })} disabled={!canEdit} />
         <MinutesRule id="att-break" title={t('Break allowance')} hint={t('Short trips out that come back, up to this total a day, are not questioned and count as worked.')} value={s.breakMin ?? 45} fallback={45} max={180} unit={t('min a day')} onChange={(breakMin) => set({ breakMin })} disabled={!canEdit} />
         <p className="text-xs text-muted-foreground">{t('A shift can have its own break allowance and travel time (Shifts above); empty uses these.')}</p>
+        {/* Privacy hours: staff phones (Tracker app 1.7+) send nothing outside the person's shift ± the margin. */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{t('Track staff phones only during work hours')}</span>
+            <span className="block text-xs text-muted-foreground">
+              {t('Privacy hours: outside each person’s shift (plus the margin) the Tracker app sends no location and shows “Off duty”. SOS always works. Needs Tracker app 1.7 or later; ID cards and vehicles are not affected.')}
+            </span>
+          </span>
+          {s.trackWorkHoursOnly && (
+            <span className="flex items-center gap-2">
+              <Input
+                id="att-privacy-margin"
+                type="number"
+                min={0}
+                max={240}
+                className="w-24"
+                value={s.workHoursMarginMin ?? 60}
+                onChange={(e) => set({ workHoursMarginMin: Math.max(0, Math.min(240, Math.round(Number(e.target.value) || 0))) })}
+                disabled={!canEdit}
+                aria-label={t('Margin before and after the shift (min)')}
+              />
+              <span className="text-sm text-muted-foreground">{t('min before and after')}</span>
+            </span>
+          )}
+          <Switch checked={!!s.trackWorkHoursOnly} onCheckedChange={(trackWorkHoursOnly) => set({ trackWorkHoursOnly })} disabled={!canEdit} aria-label={t('Track staff phones only during work hours')} />
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">{t('Alerts: "Staff not arrived" after start + grace, "Staff absent" at the end of the shift, "Staff left work site" when someone is out during the shift for longer than a short exit, and "Staff still out" after the time above. Choose who gets them in Alert Settings.')}</p>
       {error && <p className="text-sm text-destructive">{t(error)}</p>}

@@ -65,6 +65,10 @@ export interface AttendanceSettingsDto {
   overtimeOn?: boolean;
   /** Less than this past the shift end is not overtime (default OVERTIME_MIN_MIN). */
   overtimeMinMin?: number;
+  /** Privacy hours: staff phones (Tracker 1.7+) send their location only during their shift ± workHoursMarginMin (default off). */
+  trackWorkHoursOnly?: boolean;
+  /** Minutes before the shift start and after its end that still count as work hours (default 60). */
+  workHoursMarginMin?: number;
   /** Management's choice: staff are asked for a selfie when they check in. It never decides the status by itself. */
   selfieRequired: boolean;
   /** What the check-in asks for when selfieRequired is on: a photo, a 10-second video, or both from one recording. */
@@ -494,6 +498,39 @@ export function shiftOf(s: AttendanceSettingsDto, objectId: string, branchId: st
   const breakMin = shift?.breakMin ?? s.breakMin ?? 0;
   const travelMaxMin = shift?.travelMaxMin ?? s.travelMaxMin ?? 0;
   return shift ? { name: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, breakMin, travelMaxMin } : { name: 'Default', days: s.days, startMin: s.startMin, endMin: s.endMin, breakMin, travelMaxMin };
+}
+
+/** A phone's work hours (company time): working days 0 = Sunday … 6 = Saturday and minutes after midnight; end < start = past midnight. */
+export interface WorkWindow {
+  days: number[];
+  startMin: number;
+  endMin: number;
+}
+
+/**
+ * Privacy hours for one person: their shift widened by the margin on both sides, or null when the company tracks all
+ * the time. A window that would cover the whole day is also null.
+ */
+export function workWindowFor(s: AttendanceSettingsDto, objectId: string, branchId: string | null): WorkWindow | null {
+  if (!s.enabled || !s.trackWorkHoursOnly) return null;
+  const shift = shiftOf(s, objectId, branchId);
+  if (!shift.days.length) return null;
+  const margin = Math.max(0, Math.min(240, s.workHoursMarginMin ?? 60));
+  const len = ((shift.endMin - shift.startMin + 1440) % 1440 || 1440) + 2 * margin;
+  if (len >= 1440) return null;
+  return { days: [...shift.days].sort(), startMin: (shift.startMin - margin + 1440) % 1440, endMin: (shift.endMin + margin) % 1440 };
+}
+
+/**
+ * Outside the work window at local weekday dow (0 = Sunday) and minute of day. A window past midnight belongs to the
+ * day it starts on (Monday 22:00–06:00 covers Tuesday 03:00).
+ */
+export function isOffDuty(w: WorkWindow | null | undefined, dow: number, minute: number): boolean {
+  if (!w) return false;
+  if (w.endMin > w.startMin) return !(w.days.includes(dow) && minute >= w.startMin && minute < w.endMin);
+  if (minute >= w.startMin) return !w.days.includes(dow);
+  if (minute < w.endMin) return !w.days.includes((dow + 6) % 7);
+  return true;
 }
 
 /** Whether a work site counts for a person: their own branch's, one without a branch, or any if allowed. */

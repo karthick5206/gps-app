@@ -60,6 +60,8 @@ object Health {
     o.put("drain", true)
     o.put("wanted", prefs.wanted)
     o.put("running", running)
+    // Privacy hours: quiet on purpose (the server skips the "offline" alert while this is reported).
+    o.put("offDuty", prefs.config.offDuty())
     o.put("mode", mode)
     o.put("failures", prefs.failures)
     prefs.lastError?.let { o.put("lastError", it.take(200)) }

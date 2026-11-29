@@ -51,6 +51,10 @@ export interface TrackerConfig {
   distanceM: number;
   maxAccuracyM: number;
   batchMax: number;
+  /** Privacy hours from the server (0 = Sunday … 6; empty = all the time). The native engine skips fixes outside them. */
+  workDays?: number[];
+  workStartMin?: number;
+  workEndMin?: number;
 }
 
 export const DEFAULT_CONFIG: TrackerConfig = { intervalSec: 10, stoppedIntervalSec: 60, distanceM: 10, maxAccuracyM: 100, batchMax: 100 };

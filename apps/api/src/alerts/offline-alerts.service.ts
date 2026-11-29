@@ -12,6 +12,8 @@ import { RulesRepository } from './rules-data';
 
 /** Only alert while the offline period is fresh, so restarts after long downtime don't flood notifications. */
 const MAX_LATE_ALERT_MS = 30 * 60_000;
+/** A Tracker phone's "off duty" report counts for this long (it reports health with every upload and heartbeat). */
+const OFF_DUTY_REPORT_MS = 45 * 60_000;
 const EPISODE_KEY_TTL_SEC = 90 * 24 * 3600;
 const NO_FIX_CAUSE_MS = 10 * 60_000;
 
@@ -68,6 +70,10 @@ export class OfflineAlertService {
       due.push({ live, offlineMs });
     }
     if (!due.length) return 0;
+    // Privacy hours: a Tracker phone that said it is off duty (in a recent health report) is quiet on purpose.
+    const quiet = await this.offDutyPhones(due.map((d) => d.live.deviceId).filter((id): id is string => !!id), now);
+    if (quiet.size) due.splice(0, due.length, ...due.filter((d) => !d.live.deviceId || !quiet.has(d.live.deviceId)));
+    if (!due.length) return 0;
 
     const marks = await this.redis.client.mget(due.map((d) => offlineKey(d.live.objectId)));
     let raised = 0;
@@ -107,6 +113,15 @@ export class OfflineAlertService {
     }
     if (raised) this.logger.log(`Raised ${raised} DEVICE_OFFLINE alert(s)`);
     return raised;
+  }
+
+  /** Tracker phones whose latest health report (within OFF_DUTY_REPORT_MS) says they are outside privacy hours. */
+  private async offDutyPhones(deviceIds: string[], now: number): Promise<Set<string>> {
+    if (!deviceIds.length) return new Set();
+    const rows = await this.prisma.device
+      .findMany({ where: { id: { in: deviceIds }, model: { protocol: MOBILE_TRACKER_PROTOCOL } }, select: { id: true, trackerHealth: true, trackerHealthAt: true } })
+      .catch(() => []);
+    return new Set(rows.filter((r) => r.trackerHealthAt && now - r.trackerHealthAt.getTime() < OFF_DUTY_REPORT_MS && sanitizeTrackerHealth(r.trackerHealth)?.offDuty === true).map((r) => r.id));
   }
 
   /**
