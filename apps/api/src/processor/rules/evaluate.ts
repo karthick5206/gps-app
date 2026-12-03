@@ -1,4 +1,4 @@
-import { ackRequiredFor, AlertSeverity, AlertTypeCode, EffectiveAlertSetting, PARKING_MOVE_M, PARKING_SPEED_KPH } from '@veetracer/shared';
+import { ackRequiredFor, AlertSeverity, AlertTypeCode, EffectiveAlertSetting, PARKING_SPEED_KPH } from '@veetracer/shared';
 import { GeofenceRuntime, isSnoozed } from '../../alerts/rules-data';
 import { GEOFENCE_BUFFER_M, inBBox, signedDistanceM, updateMembership } from '../../alerts/logic/geofence-geometry';
 import { formatDuration, inAnyTimeWindow, inDailyRange } from '../../alerts/logic/time-window';
@@ -73,11 +73,10 @@ export interface AlertState {
    * (first still fix) and the last breach alert (repeated every PARKING_REPEAT_MS while the breach lasts).
    */
   /**
-   * Parking mode state of the armed window `win`. `inUse`: the window started while the vehicle was being driven; it is
-   * guarded only once it is parked (ignition off and stopped; without an ignition wire, stopped PARKING_SETTLE_MS),
-   * and that spot becomes the parked point. `stillSince`: since when it stands still (no ignition wire).
+   * Parking mode state of the armed window `win`. `inUse`: the window started while the vehicle was being driven (watched
+   * only once parked). `stillSince`: stopped since (no ignition wire). `fastAt`: last fix at PARKING_SPEED_KPH or more.
    */
-  pk?: { win: number; lat: number | null; lng: number | null; lastBreach: number | null; inUse?: boolean; stillSince?: number | null };
+  pk?: { win: number; lastBreach: number | null; inUse?: boolean; stillSince?: number | null; fastAt?: number | null };
   /** Last alert time per cooldown key (alert type, or type:geofenceId). */
   cd: Record<string, number>;
 }
@@ -85,6 +84,8 @@ export interface AlertState {
 const PARKING_REPEAT_MS = 10 * 60_000;
 /** Parking mode armed while driving, tracker without ignition: stopped this long counts as parked. */
 const PARKING_SETTLE_MS = 3 * 60_000;
+/** Parking mode: two fixes at PARKING_SPEED_KPH or more within this time = moving (engine-off trackers report every few minutes). */
+const PARKING_MOVING_WINDOW_MS = 10 * 60_000;
 
 /**
  * Overspeed limit, most specific first: an Alert Settings limit set on this vehicle → the limit set on the vehicle itself
@@ -360,8 +361,12 @@ class Evaluator {
   }
 
   /**
-   * Parking mode: while the vehicle is armed, ignition on, moving (speed) or being more than PARKING_MOVE_M from where it
-   * was parked raises PARKING_BREACH, repeated every 10 minutes while it lasts. Ignition / speed need no GPS fix.
+   * Parking mode = the vehicle must not move while armed (owner decision, 4 Dec 2026). A breach is real movement only:
+   * the ignition comes on, or the vehicle moves at PARKING_SPEED_KPH or more on two GPS fixes in a row within
+   * PARKING_MOVING_WINDOW_MS (driving or towing; one GPS speed glitch while parked is ignored). There is no "parked
+   * spot" distance any more: a wrongly taken spot (TN 09 BB 9421, 3 Dec) raised a breach every 10 minutes all night.
+   * Armed while the vehicle is still in use (e.g. 22:00 while driving home): watched only from when it is parked
+   * (ignition off and stopped; without an ignition wire, stopped PARKING_SETTLE_MS). Repeats every 10 minutes.
    */
   private parkingBreach(): void {
     const w = this.ctx.parking;
@@ -370,18 +375,14 @@ class Evaluator {
       return;
     }
     let pk = this.state.pk;
-    if (!pk || pk.win !== w.start) pk = this.state.pk = { win: w.start, lat: null, lng: null, lastBreach: null };
+    if (!pk || pk.win !== w.start) pk = this.state.pk = { win: w.start, lastBreach: null };
     const { lat, lng, ignition } = this.input;
     const speed = Math.round(this.input.speedKph);
     const located = this.input.locationValid !== false && Number.isFinite(lat) && Number.isFinite(lng);
-    // Armed while the vehicle is still in use (e.g. 22:00 while driving home): guard it only once it is parked, from
-    // that spot. Without this, a slow moment on the way home became the "parked" point and the real parking place,
-    // a kilometre on, raised a breach every 10 minutes all night.
-    // State saved before v1.37.2 (no inUse) may hold a wrong parked point from the old rule: take it again, once.
-    if (pk.inUse === undefined && pk.lat !== null) pk.lat = pk.lng = null;
-    if (pk.inUse === undefined) pk.inUse = ignition === true || (located && speed >= PARKING_SPEED_KPH);
+    const fast = located && speed >= PARKING_SPEED_KPH;
+    if (pk.inUse === undefined) pk.inUse = ignition === true || fast;
     if (pk.inUse) {
-      const stopped = located && ignition !== true && speed < PARKING_SPEED_KPH;
+      const stopped = located && ignition !== true && !fast;
       if (!stopped) {
         pk.stillSince = null;
         return;
@@ -391,24 +392,20 @@ class Evaluator {
         if (this.now - pk.stillSince < PARKING_SETTLE_MS) return;
       }
       pk.inUse = false;
-      pk.lat = lat;
-      pk.lng = lng;
+      pk.fastAt = null;
       return;
-    }
-    if (located && pk.lat === null && speed < PARKING_SPEED_KPH) {
-      pk.lat = lat;
-      pk.lng = lng;
     }
     const reasons: string[] = [];
     if (ignition === true) reasons.push('ignition on');
-    if (located && speed >= PARKING_SPEED_KPH) reasons.push(`moving at ${speed} km/h`);
-    const moved = located && pk.lat !== null && pk.lng !== null ? Math.round(haversineMeters(pk.lat, pk.lng, lat, lng)) : 0;
-    if (moved > PARKING_MOVE_M) reasons.push(`${moved} m from where it was parked`);
+    if (fast) {
+      if (pk.fastAt != null && this.now - pk.fastAt <= PARKING_MOVING_WINDOW_MS) reasons.push(`moving at ${speed} km/h`);
+      pk.fastAt = this.now;
+    } else if (located) pk.fastAt = null;
     if (!reasons.length) return;
     if (pk.lastBreach !== null && this.now - pk.lastBreach < PARKING_REPEAT_MS) return;
     const id = this.emit('PARKING_BREACH', {
       message: `Parking mode breach: ${reasons.join(', ')}`,
-      data: { parkedLat: pk.lat, parkedLng: pk.lng, movedM: moved, ignition, armedUntil: new Date(w.end).toISOString(), repeat: pk.lastBreach !== null },
+      data: { ignition, speedKph: speed, armedUntil: new Date(w.end).toISOString(), repeat: pk.lastBreach !== null },
       at: this.now,
       cooldownKey: `PARKING_BREACH:${w.start}`,
     });
