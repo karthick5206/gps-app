@@ -19,7 +19,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { API_PLANS, type ApiPlan, type ApiPlans, LICENCE_TYPES, type LicenceType, OFFLINE_PAYMENT_MODES, type OfflinePaymentMode, REFUND_MODES, type RefundMode, type SeatLicenceType } from '@veetracer/shared';
+import { API_PLANS, type ApiPlan, type ApiPlans, GENERAL_GST_RATES, GENERAL_INVOICE_MAX_LINES, type GeneralGstRate, LICENCE_TYPES, type LicenceType, OFFLINE_PAYMENT_MODES, type OfflinePaymentMode, REFUND_MODES, type RefundMode, type SeatLicenceType } from '@veetracer/shared';
 
 export class PurchaseItemDto {
   @IsIn(LICENCE_TYPES) type!: LicenceType;
@@ -173,4 +173,72 @@ export class CreditNoteBody {
   @IsIn(REFUND_MODES) refundMode!: RefundMode;
   @IsOptional() @IsString() @MaxLength(120) refundReference?: string;
   @IsBoolean() keepSeatsActive!: boolean;
+}
+
+// ───────────── General (free-form) invoices ─────────────
+
+export class GeneralInvoiceBuyerDto {
+  @IsString() @MaxLength(200) name!: string;
+  @IsString() @MaxLength(600) address!: string;
+  @IsString() @MaxLength(80) city!: string;
+  @IsString() @Length(2, 2) stateCode!: string;
+  @IsString() @MaxLength(6) pin!: string;
+  @IsString() @MaxLength(15) gstin!: string;
+  @IsString() @MaxLength(200) email!: string;
+}
+
+export class GeneralInvoiceLineDto {
+  @IsString() @MaxLength(300) description!: string;
+  @IsString() @MaxLength(8) hsnSac!: string;
+  @Type(() => Number) @IsNumber() @Min(0) @Max(1_000_000) quantity!: number;
+  @IsString() @MaxLength(12) unit!: string;
+  @Type(() => Number) @IsInt() @Min(0) ratePaise!: number;
+}
+
+export class GeneralInvoiceBody {
+  @IsOptional() @IsUUID() companyId!: string | null;
+  @ValidateNested() @Type(() => GeneralInvoiceBuyerDto) buyer!: GeneralInvoiceBuyerDto;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(GENERAL_INVOICE_MAX_LINES) @ValidateNested({ each: true }) @Type(() => GeneralInvoiceLineDto) lines!: GeneralInvoiceLineDto[];
+  @Type(() => Number) @IsIn(GENERAL_GST_RATES) gstRatePct!: GeneralGstRate;
+  @IsBoolean() ratesIncludeGst!: boolean;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) issuedOn!: string;
+  @IsIn([...OFFLINE_PAYMENT_MODES, 'DUE']) paymentMode!: OfflinePaymentMode | 'DUE';
+  @IsString() @MaxLength(120) paymentReference!: string;
+  @IsString() @MaxLength(10) paidOn!: string;
+  @IsString() @MaxLength(10) dueOn!: string;
+  @IsString() @MaxLength(1000) notes!: string;
+  @IsBoolean() sendEmail!: boolean;
+}
+
+export class InvoicePaymentBody {
+  @IsIn(OFFLINE_PAYMENT_MODES) paymentMode!: OfflinePaymentMode;
+  @IsString() @MaxLength(120) paymentReference!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) paidOn!: string;
+}
+
+export class RecurringTemplateDto {
+  @IsOptional() @IsUUID() companyId!: string | null;
+  @ValidateNested() @Type(() => GeneralInvoiceBuyerDto) buyer!: GeneralInvoiceBuyerDto;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(GENERAL_INVOICE_MAX_LINES) @ValidateNested({ each: true }) @Type(() => GeneralInvoiceLineDto) lines!: GeneralInvoiceLineDto[];
+  @Type(() => Number) @IsIn(GENERAL_GST_RATES) gstRatePct!: GeneralGstRate;
+  @IsBoolean() ratesIncludeGst!: boolean;
+  @IsString() @MaxLength(1000) notes!: string;
+  @IsBoolean() sendEmail!: boolean;
+}
+
+export class RecurringInvoiceBody {
+  @IsString() @MaxLength(120) name!: string;
+  @ValidateNested() @Type(() => RecurringTemplateDto) template!: RecurringTemplateDto;
+  @IsIn(['MONTHLY', 'YEARLY']) frequency!: 'MONTHLY' | 'YEARLY';
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) startOn!: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) endOn!: string;
+  @Type(() => Number) @IsInt() @Min(0) @Max(365) dueDays!: number;
+}
+
+export class RecurringStatusBody {
+  @IsIn(['ACTIVE', 'PAUSED', 'ENDED']) status!: 'ACTIVE' | 'PAUSED' | 'ENDED';
+}
+
+export class InvoiceCancelBody {
+  @IsString() @Length(3, 300) reason!: string;
 }

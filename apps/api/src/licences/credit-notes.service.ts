@@ -75,6 +75,7 @@ export class CreditNotesService {
   async credits(invoiceId: string, scope: { companyId?: string; partnerId?: string } = {}): Promise<InvoiceCreditsDto> {
     const inv = await this.prisma.invoice.findFirst({ where: { id: invoiceId, ...scope }, include: { creditNotes: { include: INCLUDE, orderBy: { issuedAt: 'asc' } } } });
     if (!inv) throw new NotFoundException('Invoice not found');
+    if (inv.kind === 'GENERAL') throw new BadRequestException('Credit notes for general invoices are not available yet');
     const snap = inv.lines as unknown as InvoiceSnapshot;
     const credited = inv.creditNotes.reduce((a, c) => a + c.totalPaise, 0);
     return {
@@ -98,6 +99,7 @@ export class CreditNotesService {
         await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId}::uuid FOR UPDATE`;
         const inv = await tx.invoice.findUnique({ where: { id: invoiceId }, include: { creditNotes: { select: { snapshot: true, revokedSeatIds: true } } } });
         if (!inv) throw new NotFoundException('Invoice not found');
+        if (inv.kind === 'GENERAL') throw new BadRequestException('Credit notes for general invoices are not available yet');
         const snap = inv.lines as unknown as InvoiceSnapshot;
         const plan = planCredit(snap.lines, priorLines(inv.creditNotes), req.lines, inv.taxKind as TaxKind, inv.gstRatePct, inv.totalPaise);
         const revoked = req.keepSeatsActive ? [] : await this.revokeSeats(tx, inv, snap, plan.lines, new Set(inv.creditNotes.flatMap((c) => c.revokedSeatIds)), now);

@@ -308,7 +308,7 @@ export class BillingService {
       const snap = r.snapshot as unknown as InvoiceSnapshot;
       const counts = new Map<string, number>();
       for (const l of snap.lines ?? []) {
-        const label = `${licenceLabel(l.type, l.plan)}${l.kind === 'RENEWAL' ? ' renewal' : ''}`;
+        const label = `${l.description ?? licenceLabel(l.type!, l.plan)}${l.kind === 'RENEWAL' ? ' renewal' : ''}`;
         counts.set(label, (counts.get(label) ?? 0) + l.quantity);
       }
       return {

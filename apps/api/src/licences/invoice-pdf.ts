@@ -17,14 +17,22 @@ export interface InvoiceParty {
 }
 
 export interface InvoiceLineSnapshot {
-  type: LicenceType;
-  kind: 'NEW' | 'RENEWAL';
+  /** Licence lines only (general invoice lines carry `description` instead). */
+  type?: LicenceType;
+  kind?: 'NEW' | 'RENEWAL';
   quantity: number;
-  periodFrom: string;
-  periodTo: string;
+  /** Licence lines only. */
+  periodFrom?: string;
+  periodTo?: string;
+  /** Licence lines: GST-inclusive price of one. General lines: the rate as entered (see InvoiceSnapshot.general). */
   unitPaise: number;
+  /** Licence lines: GST inclusive. General lines: quantity × rate as entered. */
   amountPaise: number;
   taxablePaise: number;
+  /** General invoice lines: free text, HSN / SAC code and unit (e.g. "Nos"). */
+  description?: string;
+  hsnSac?: string;
+  unit?: string;
   /**
    * Discounted lines (Super Admin): the list price of the line (GST inclusive; amountPaise is after the discount) and
    * the discount before tax (= taxable value of the list price − taxablePaise). Missing / 0 = no discount.
@@ -53,9 +61,19 @@ export interface InvoiceSnapshot {
   utgstPaise: number;
   igstPaise: number;
   totalPaise: number;
-  paymentMode: PaymentMode;
+  /** DUE: general invoice issued before payment (paidAt null, dueAt set). */
+  paymentMode: PaymentMode | 'DUE';
   paymentReference: string | null;
-  paidAt: string;
+  paidAt: string | null;
+  dueAt?: string | null;
+  /** General (free-form) invoice: how its rates were entered. */
+  general?: { ratesIncludeGst: boolean };
+  /** Printed under the lines (general invoices). */
+  notes?: string;
+  /** Preview before issuing: no number yet, nothing is stored. */
+  draft?: boolean;
+  /** Cancelled general invoice: printed with a CANCELLED stamp and the reason. */
+  cancelled?: { at: string; reason: string };
   bank: { bankName: string; bankAccountName: string; bankAccountNo: string; bankIfsc: string; bankBranch: string; upiId: string };
   terms: string;
   footerNote: string;
@@ -74,7 +92,10 @@ export function invoiceDate(isoDate: string): string {
 /** "₹1,180.00" (Indian digit grouping; Noto Sans has the Rupee sign). */
 export const rs = (paise: number) => `${paise < 0 ? '-' : ''}₹${formatInr(Math.abs(paise))}`;
 /** "GPS device licence — new (12 months)" / "Developer API (Standard) licence — renewal (12 months)". */
-export const lineDescription = (l: Pick<InvoiceLineSnapshot, 'type' | 'kind' | 'plan'>) => `${licenceLabel(l.type, l.plan)} licence — ${l.kind === 'RENEWAL' ? 'renewal' : 'new'} (12 months)`;
+export const lineDescription = (l: Pick<InvoiceLineSnapshot, 'type' | 'kind' | 'plan' | 'description'>) =>
+  l.description ?? `${licenceLabel(l.type!, l.plan)} licence — ${l.kind === 'RENEWAL' ? 'renewal' : 'new'} (12 months)`;
+const period = (l: InvoiceLineSnapshot) => (l.periodFrom && l.periodTo ? `${invoiceDate(l.periodFrom)} to ${invoiceDate(l.periodTo)}` : '—');
+const qty = (l: InvoiceLineSnapshot) => `${l.quantity}${l.unit ? ` ${l.unit}` : ''}`;
 export const stateText = (code: string) => `${stateByCode(code)?.name ?? code} (${code})`;
 
 export function partyBlock(title: string, p: InvoiceParty, withContact: boolean): Content {
@@ -111,6 +132,8 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
   const th = (text: string, alignment: 'left' | 'right' | 'center' = 'left'): TableCell => ({ text, style: 'th', alignment });
   const discountBeforeTaxPaise = inv.lines.reduce((s, l) => s + (l.discountPaise ?? 0), 0);
   const discounted = discountBeforeTaxPaise > 0;
+  const showPeriod = inv.lines.some((l) => l.periodFrom);
+  const due = !pf && inv.paymentMode === 'DUE';
   // With a discount: the value before tax, the discount and the taxable value (GST is charged on the discounted value).
   const body: TableCell[][] = discounted
     ? [
@@ -120,7 +143,7 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
           lineDescription(l),
           inv.sacCode,
           { text: String(l.quantity), alignment: 'right' },
-          `${invoiceDate(l.periodFrom)} to ${invoiceDate(l.periodTo)}`,
+          period(l),
           { text: formatInr(l.unitPaise), alignment: 'right' },
           { text: formatInr(l.taxablePaise + (l.discountPaise ?? 0)), alignment: 'right' },
           { text: l.discountPaise ? formatInr(l.discountPaise) : '—', alignment: 'right' },
@@ -128,13 +151,22 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
         ]),
       ]
     : [
-        [th('#'), th('Description'), th('SAC'), th('Qty', 'right'), th('Period'), th('Rate (incl. GST)', 'right'), th('Amount', 'right'), th('Taxable value', 'right')],
+        [
+          th('#'),
+          th('Description'),
+          th(inv.general ? 'HSN/SAC' : 'SAC'),
+          th('Qty', 'right'),
+          ...(showPeriod ? [th('Period')] : []),
+          th(inv.general && !inv.general.ratesIncludeGst ? 'Rate (excl. GST)' : 'Rate (incl. GST)', 'right'),
+          th('Amount', 'right'),
+          th('Taxable value', 'right'),
+        ],
         ...inv.lines.map((l, i): TableCell[] => [
           String(i + 1),
           lineDescription(l),
-          inv.sacCode,
-          { text: String(l.quantity), alignment: 'right' },
-          `${invoiceDate(l.periodFrom)} to ${invoiceDate(l.periodTo)}`,
+          inv.general ? (l.hsnSac ?? '') : inv.sacCode,
+          { text: qty(l), alignment: 'right' },
+          ...(showPeriod ? [period(l)] : []),
           { text: formatInr(l.unitPaise), alignment: 'right' },
           { text: formatInr(l.amountPaise), alignment: 'right' },
           { text: formatInr(l.taxablePaise), alignment: 'right' },
@@ -174,14 +206,22 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
         {
           width: 190,
           stack: [
-            { text: pf ? 'PRO-FORMA INVOICE' : 'TAX INVOICE', fontSize: 16, bold: true, color: '#0e5e57', alignment: 'right' },
+            { text: pf ? 'PRO-FORMA INVOICE' : inv.draft ? 'DRAFT INVOICE' : 'TAX INVOICE', fontSize: 16, bold: true, color: '#0e5e57', alignment: 'right' },
             { text: `${docName} no: ${inv.number}`, alignment: 'right', bold: true, margin: [0, 6, 0, 0] },
             { text: `${docName} date: ${invoiceDate(inv.issuedAt)}`, alignment: 'right' },
             ...(pf ? [{ text: `Valid until: ${invoiceDate(pf.validUntil)}`, alignment: 'right' } as Content] : []),
             { text: `Place of supply: ${stateText(inv.buyer.stateCode)}`, alignment: 'right' },
             pf
               ? { text: 'PAYMENT DUE', alignment: 'right', fontSize: 18, bold: true, color: '#b45309', margin: [0, 10, 0, 0] }
-              : { text: 'PAID', alignment: 'right', fontSize: 22, bold: true, color: '#15803d', margin: [0, 10, 0, 0] },
+              : inv.cancelled
+                ? { text: 'CANCELLED', alignment: 'right', fontSize: 22, bold: true, color: '#b91c1c', margin: [0, 10, 0, 0] }
+                : inv.draft
+                ? { text: 'DRAFT', alignment: 'right', fontSize: 22, bold: true, color: '#64748b', margin: [0, 10, 0, 0] }
+                : due
+                  ? { text: 'PAYMENT DUE', alignment: 'right', fontSize: 18, bold: true, color: '#b45309', margin: [0, 10, 0, 0] }
+                  : { text: 'PAID', alignment: 'right', fontSize: 22, bold: true, color: '#15803d', margin: [0, 10, 0, 0] },
+            ...(inv.cancelled ? [{ text: `Cancelled on ${invoiceDate(inv.cancelled.at)}: ${inv.cancelled.reason}`, alignment: 'right', color: '#b91c1c' } as Content] : []),
+            ...(!inv.cancelled && due && inv.dueAt ? [{ text: `Due by: ${invoiceDate(inv.dueAt)}`, alignment: 'right', bold: true } as Content] : []),
           ],
         },
       ],
@@ -190,7 +230,7 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
     partyBlock('Bill to', inv.buyer, false),
     {
       margin: [0, 12, 0, 0],
-      table: { headerRows: 1, widths: discounted ? [12, '*', 34, 20, 84, 50, 52, 46, 52] : [14, '*', 36, 24, 92, 58, 56, 58], body },
+      table: { headerRows: 1, widths: discounted ? [12, '*', 34, 20, 84, 50, 52, 46, 52] : showPeriod ? [14, '*', 36, 24, 92, 58, 56, 58] : [14, '*', 50, 40, 64, 64, 64], body },
       layout: { fillColor: (row: number) => (row === 0 ? '#0e5e57' : row % 2 === 0 ? '#f1f5f9' : null), hLineColor: () => '#e2e8f0', vLineColor: () => '#e2e8f0' },
     },
     {
@@ -201,15 +241,16 @@ export function invoiceDocument(inv: InvoiceSnapshot, logo: InvoiceLogo | null):
             { text: 'Amount in words', style: 'label', margin: [0, 10, 0, 0] },
             { text: amountInWords(inv.totalPaise), bold: true },
             { text: 'Payment', style: 'label', margin: [0, 8, 0, 0] },
-            pf
-              ? { text: `Amount payable: ${rs(inv.totalPaise)}. Please pay by bank transfer / UPI to the account below and quote ${inv.number}.`, bold: true }
-              : { text: `${PAYMENT_MODE_LABELS[inv.paymentMode]}${inv.paymentReference ? ` — ref. ${inv.paymentReference}` : ''} on ${invoiceDate(inv.paidAt)}` },
+            pf || due || inv.paymentMode === 'DUE'
+              ? { text: `Amount payable: ${rs(inv.totalPaise)}${due && inv.dueAt ? ` by ${invoiceDate(inv.dueAt)}` : ''}. Please pay by bank transfer / UPI to the account below and quote ${inv.number}.`, bold: true }
+              : { text: `${PAYMENT_MODE_LABELS[inv.paymentMode as PaymentMode]}${inv.paymentReference ? ` — ref. ${inv.paymentReference}` : ''}${inv.paidAt ? ` on ${invoiceDate(inv.paidAt)}` : ''}` },
             ...(bankBits.length ? [{ text: 'Bank details', style: 'label', margin: [0, 8, 0, 0] } as Content, { text: bankBits.join('  ·  ') } as Content] : []),
           ],
         },
         { width: discounted ? 250 : 210, margin: [0, 10, 0, 0], table: { widths: ['*', 90], body: totals }, layout: 'lightHorizontalLines' },
       ],
     },
+    ...(inv.notes ? [{ text: 'Notes', style: 'label', margin: [0, 14, 0, 0] } as Content, { text: inv.notes } as Content] : []),
     ...(inv.terms ? [{ text: 'Terms', style: 'label', margin: [0, 14, 0, 0] } as Content, { text: inv.terms } as Content] : []),
     ...(inv.footerNote ? [{ text: inv.footerNote, margin: [0, 10, 0, 0], color: '#475569' } as Content] : []),
     ...(pf

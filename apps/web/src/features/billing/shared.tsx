@@ -12,7 +12,7 @@ import {
   type SeatStatus,
   type SeatSummaryDto,
 } from '@veetracer/shared';
-import { CarIcon, CctvIcon, CodeIcon, DownloadIcon, FileMinusIcon, FileTextIcon, FuelIcon, LockIcon, SmartphoneIcon, UserIcon } from 'lucide-react';
+import { BanIcon, CarIcon, CctvIcon, CodeIcon, DownloadIcon, FileMinusIcon, FileTextIcon, FuelIcon, IndianRupeeIcon, LockIcon, PencilIcon, SmartphoneIcon, UserIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -142,12 +142,19 @@ export function InvoicesTable({
   pdfPath,
   showBuyer = false,
   onCredit,
+  onEdit,
+  onPayment,
+  onCancel,
 }: {
   invoices: InvoiceDto[];
   pdfPath: (id: string) => string;
   showBuyer?: boolean;
-  /** Super Admin: open the credit note dialog for an invoice. */
+  /** Super Admin: open the credit note dialog for an invoice (licence invoices). */
   onCredit?: (inv: InvoiceDto) => void;
+  /** Super Admin, general invoices: edit, record a due payment, cancel. */
+  onEdit?: (inv: InvoiceDto) => void;
+  onPayment?: (inv: InvoiceDto) => void;
+  onCancel?: (inv: InvoiceDto) => void;
 }) {
   const { t } = useTranslation();
   const download = useMutation({
@@ -170,9 +177,20 @@ export function InvoicesTable({
         </TableRow>
       </TableHeader>
       <TableBody>
-        {invoices.map((inv) => (
-          <TableRow key={inv.id}>
-            <TableCell className="font-medium">{inv.number}</TableCell>
+        {invoices.map((inv) => {
+          const general = inv.kind === 'GENERAL';
+          const cancelled = inv.status === 'CANCELLED';
+          const live = general && !cancelled;
+          return (
+          <TableRow key={inv.id} className={cancelled ? 'text-muted-foreground' : undefined}>
+            <TableCell className="font-medium">
+              <span className={cancelled ? 'line-through' : undefined}>{inv.number}</span>
+              <div className="mt-0.5 flex flex-wrap gap-1">
+                {general && <Badge variant="info">{t('General')}</Badge>}
+                {cancelled && <Badge variant="destructive" title={inv.cancelReason ?? undefined}>{t('Cancelled')}</Badge>}
+                {inv.editedAt && !cancelled && <Badge variant="muted" title={formatDateTime(inv.editedAt)}>{t('Edited')}</Badge>}
+              </div>
+            </TableCell>
             <TableCell title={formatDateTime(inv.issuedAt)}>{formatDay(inv.issuedAt)}</TableCell>
             {showBuyer && (
               <TableCell>
@@ -181,8 +199,15 @@ export function InvoicesTable({
               </TableCell>
             )}
             <TableCell className="text-sm">
-              {t(PAYMENT_MODE_LABELS[inv.paymentMode])}
-              {inv.paymentReference && <div className="text-xs text-muted-foreground">{inv.paymentReference}</div>}
+              {cancelled ? (
+                <span title={inv.cancelReason ?? undefined}>{t('Cancelled')}</span>
+              ) : inv.paymentMode === 'DUE' ? (
+                <Badge variant="warning">{t('Payment due')}</Badge>
+              ) : (
+                t(PAYMENT_MODE_LABELS[inv.paymentMode])
+              )}
+              {!cancelled && inv.paymentMode === 'DUE' && inv.dueAt && <div className="text-xs text-muted-foreground">{t('by {{date}}', { date: formatDay(inv.dueAt) })}</div>}
+              {inv.paymentReference && !cancelled && <div className="text-xs text-muted-foreground">{inv.paymentReference}</div>}
             </TableCell>
             <TableCell className="text-right tabular-nums">{rupees(inv.taxablePaise)}</TableCell>
             <TableCell className="text-right tabular-nums">{rupees(inv.cgstPaise + inv.sgstPaise + inv.utgstPaise + inv.igstPaise)}</TableCell>
@@ -192,7 +217,25 @@ export function InvoicesTable({
             </TableCell>
             <TableCell className="text-right">
               <div className="flex justify-end gap-1">
-                {onCredit && (
+                {live && onPayment && inv.paymentMode === 'DUE' && (
+                  <Button size="sm" variant="ghost" onClick={() => onPayment(inv)}>
+                    <IndianRupeeIcon />
+                    {t('Paid')}
+                  </Button>
+                )}
+                {live && onEdit && (
+                  <Button size="sm" variant="ghost" onClick={() => onEdit(inv)}>
+                    <PencilIcon />
+                    {t('Edit')}
+                  </Button>
+                )}
+                {live && onCancel && (
+                  <Button size="sm" variant="ghost" onClick={() => onCancel(inv)}>
+                    <BanIcon />
+                    {t('Cancel')}
+                  </Button>
+                )}
+                {onCredit && !general && (
                   <Button size="sm" variant="ghost" onClick={() => onCredit(inv)}>
                     <FileMinusIcon />
                     {t('Credit note')}
@@ -205,7 +248,8 @@ export function InvoicesTable({
               </div>
             </TableCell>
           </TableRow>
-        ))}
+          );
+        })}
       </TableBody>
     </Table>
   );

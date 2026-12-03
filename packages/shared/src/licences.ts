@@ -612,6 +612,13 @@ export interface CheckoutDto {
 export interface InvoiceDto {
   id: string;
   number: string;
+  /** LICENCE = from a licence payment; GENERAL = free-form invoice made by a Super Admin (devices, other solutions). */
+  kind: 'LICENCE' | 'GENERAL';
+  /** CANCELLED: keeps its number, zero in the GST summary (general invoices only). */
+  status: 'ISSUED' | 'CANCELLED';
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  editedAt: string | null;
   issuedAt: string;
   buyerName: string;
   companyId: string | null;
@@ -624,8 +631,11 @@ export interface InvoiceDto {
   utgstPaise: number;
   igstPaise: number;
   totalPaise: number;
-  paymentMode: PaymentMode;
+  /** DUE = general invoice issued before payment (dueAt set, paidAt null). */
+  paymentMode: PaymentMode | 'DUE';
   paymentReference: string | null;
+  paidAt: string | null;
+  dueAt: string | null;
   emailedAt: string | null;
   /** Sum of the credit notes issued against this invoice (GST-inclusive, paise). */
   creditedPaise: number;

@@ -18,6 +18,11 @@ export function invoiceDto(i: Invoice & { creditNotes?: { totalPaise: number }[]
   return {
     id: i.id,
     number: i.number,
+    kind: i.kind === 'GENERAL' ? 'GENERAL' : 'LICENCE',
+    status: i.status === 'CANCELLED' ? 'CANCELLED' : 'ISSUED',
+    cancelledAt: i.cancelledAt?.toISOString() ?? null,
+    cancelReason: i.cancelReason,
+    editedAt: i.editedAt?.toISOString() ?? null,
     issuedAt: i.issuedAt.toISOString(),
     buyerName: i.buyerName,
     companyId: i.companyId,
@@ -30,8 +35,10 @@ export function invoiceDto(i: Invoice & { creditNotes?: { totalPaise: number }[]
     utgstPaise: i.utgstPaise,
     igstPaise: i.igstPaise,
     totalPaise: i.totalPaise,
-    paymentMode: i.paymentMode as PaymentMode,
+    paymentMode: i.paymentMode as PaymentMode | 'DUE',
     paymentReference: i.paymentReference,
+    paidAt: i.paidAt?.toISOString() ?? null,
+    dueAt: i.dueAt?.toISOString() ?? null,
     emailedAt: i.emailedAt?.toISOString() ?? null,
     creditedPaise: (i.creditNotes ?? []).reduce((a, c) => a + c.totalPaise, 0),
   };
@@ -58,7 +65,11 @@ export interface GstRow {
   paymentReference: string | null;
 }
 
-export const invoiceGstRow = (i: Invoice): GstRow => ({ docType: 'INV', originalInvoice: '', ...i });
+/** A cancelled invoice stays in the summary (its number was used) with zero amounts. */
+export const invoiceGstRow = (i: Invoice): GstRow =>
+  i.status === 'CANCELLED'
+    ? { docType: 'INV', originalInvoice: '', ...i, taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, utgstPaise: 0, igstPaise: 0, totalPaise: 0, paymentMode: 'CANCELLED', paymentReference: i.cancelReason }
+    : { docType: 'INV', originalInvoice: '', ...i };
 
 export const creditNoteGstRow = (c: CreditNote & { invoice: { number: string } }): GstRow => ({
   docType: 'CN',
@@ -102,6 +113,15 @@ export interface InvoiceFilter {
   to?: string;
 }
 
+
+/** The supplier block printed on every invoice (from Platform Settings → Invoicing). */
+export function supplierParty(s: Awaited<ReturnType<LicenceSettingsService['get']>>): InvoiceSnapshot['supplier'] {
+  return { name: s.legalName, addressLines: s.addressLines, city: s.city, stateCode: s.stateCode, pin: s.pin, gstin: s.gstin || null, pan: s.pan, phone: s.phone, email: s.email, website: s.website };
+}
+
+export function bankDetails(s: Awaited<ReturnType<LicenceSettingsService['get']>>): InvoiceSnapshot['bank'] {
+  return { bankName: s.bankName, bankAccountName: s.bankAccountName, bankAccountNo: s.bankAccountNo, bankIfsc: s.bankIfsc, bankBranch: s.bankBranch, upiId: s.upiId };
+}
 
 /** What is printed on an invoice / pro-forma (stored with a tax invoice so it re-renders identically). */
 export function buildSnapshot(
@@ -267,11 +287,13 @@ export class InvoicesService {
     const snap = inv.lines as unknown as InvoiceSnapshot;
     const s = await this.settings.get();
     const to = snap.buyer.email;
-    const subject = `Invoice ${inv.number} from ${snap.supplier.name || 'VeeTrax'}`;
+    const subject = `${inv.paymentMode === 'DUE' ? 'Payment due: invoice' : 'Invoice'} ${inv.number} from ${snap.supplier.name || 'VeeTrax'}`;
     const text = [
       `Dear ${snap.buyer.name},`,
       '',
-      `Thank you for your payment. Please find attached tax invoice ${inv.number} dated ${invoiceDate(inv.issuedAt.toISOString())} for ₹${formatInr(inv.totalPaise)} (GST inclusive) for your VeeTrax licences.`,
+      inv.paymentMode === 'DUE'
+        ? `Please find attached tax invoice ${inv.number} dated ${invoiceDate(inv.issuedAt.toISOString())} for ₹${formatInr(inv.totalPaise)} (GST inclusive)${inv.dueAt ? `, payable by ${invoiceDate(inv.dueAt.toISOString())}` : ''}. The bank and UPI details are on the invoice; please quote the invoice number with your payment.`
+        : `Thank you for your payment. Please find attached tax invoice ${inv.number} dated ${invoiceDate(inv.issuedAt.toISOString())} for ₹${formatInr(inv.totalPaise)} (GST inclusive)${inv.kind === 'GENERAL' ? '' : ' for your VeeTrax licences'}.`,
       '',
       `Regards,`,
       snap.supplier.name || 'VeeTrax',
