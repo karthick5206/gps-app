@@ -172,6 +172,7 @@ export default function VehicleScreen() {
           ) : (
             <InfoRow label={t('SIM number')} value="—" />
           )}
+          {o.fuelCut != null && <InfoRow label={t('Engine cut')} value={o.fuelCut ? t('Active: engine won’t start') : t('Normal')} />}
           <InfoRow label={t('Satellites')} value={o.satellites === null ? '—' : `${o.satellites} · ${t(SATELLITE_STRENGTH_LABELS[satelliteStrength(o.satellites) ?? 'NONE'])}`} />
           <InfoRow label={t('Mobile signal')} value={o.gsmSignal === null ? '—' : `${o.gsmSignal} / 4`} />
           <InfoRow label={t('Vehicle voltage')} value={or(o.extVoltage, 'V', 1)} />

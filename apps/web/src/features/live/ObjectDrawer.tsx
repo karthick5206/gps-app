@@ -118,6 +118,9 @@ function Overview({ o, now }: { o: LiveObject; now: number }) {
           {o.acVoltage != null && <span className="ms-1 font-normal text-muted-foreground">{`(${o.acVoltage.toFixed(1)} V)`}</span>}
         </Row>
       )}
+      {o.fuelCut != null && (
+        <Row label={t('Engine cut')}>{o.fuelCut ? <span className="font-semibold text-destructive">{t('Active: engine won’t start')}</span> : t('Normal')}</Row>
+      )}
       {o.doorOpen !== undefined && (
         <Row label={t('Door')}>
           {o.doorOpen === null ? '—' : o.doorOpen ? t('Open') : t('Closed')}

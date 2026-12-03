@@ -169,6 +169,8 @@ export interface LiveObject {
    */
   charging?: boolean | null;
   chargingSince?: string | null;
+  /** Fuel / engine cut relay from the tracker (Concox status bit): true = cut (engine won't start), null = not reported. */
+  fuelCut?: boolean | null;
   /** Fuel in the tank (calibrated litres) and % of the tank, when the vehicle has a fuel sensor configured. */
   fuelL?: number | null;
   fuelPct?: number | null;

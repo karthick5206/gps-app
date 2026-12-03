@@ -88,6 +88,23 @@ describe('Gt06Decoder', () => {
     expect(p.attributes).toMatchObject({ batteryLevel: 50, gsmSignal: 2, charging: true, extVoltage: 12.9 });
   });
 
+  it('engine cut relay: true while cut, false written once when restored', () => {
+    const { feed } = setup();
+    feed(encodeLogin(IMEI, 1));
+    const hb = (oilCut: boolean, n: number) => feed(encodeHeartbeat({ ignition: false, charging: true, oilCut, voltageLevel: 5, gsmSignal: 4 }, n));
+    const pos = (n: number) => feed(encodeGps22({ fix: fix(), lbs, acc: false }, n)).positions[0].attributes.oilCut;
+    expect(pos(2)).toBeUndefined(); // nothing reported yet
+    hb(false, 3);
+    expect(pos(4)).toBe(false); // first known state
+    expect(pos(5)).toBeUndefined(); // unchanged: not repeated
+    hb(true, 6);
+    expect(pos(7)).toBe(true);
+    expect(pos(8)).toBe(true); // cut: on every position
+    hb(false, 9);
+    expect(pos(10)).toBe(false); // restored, once
+    expect(pos(11)).toBeUndefined();
+  });
+
   it('4G 0xA0 positions and 0xA4 alarms with normalised alarm names', () => {
     const { feed } = setup();
     feed(encodeLogin(IMEI, 1));

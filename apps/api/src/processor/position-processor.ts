@@ -404,6 +404,7 @@ export class PositionProcessor {
           gsmSignal: numberAttr(attrs, 'gsmSignal') ?? prev?.gsmSignal ?? null,
           extVoltage: numberAttr(attrs, 'extVoltage') ?? prev?.extVoltage ?? null,
           ...chargingLive(attrs, prev, fixTime),
+          fuelCut: typeof attrs?.oilCut === 'boolean' ? attrs.oilCut : (prev?.fuelCut ?? null),
           fuelL: device.fuel ? (numberAttr(attrs, 'fuelL') ?? prev?.fuelL ?? null) : null,
           fuelPct: device.fuel ? (numberAttr(attrs, 'fuelPct') ?? prev?.fuelPct ?? null) : null,
           ...ioOut.live,
