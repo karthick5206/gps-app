@@ -8,7 +8,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { useAuth } from '@/features/auth/auth-context';
 import { playSiren } from '@/features/alerts/sound';
 import { AckIncidentDialog } from './IncidentActions';
-import { actionableOpenCount, bannerIncident, elapsed, INCIDENTS_PATH, newOpenIds, sirenIds } from './sos-lane';
+import { actionableOpenCount, bannerIncident, elapsed, INCIDENTS_PATH, newOpenIds, pruneHidden, sirenIds } from './sos-lane';
 import { useSosLane, useSosSocket } from './use-incidents';
 
 const SIREN_REPEAT_MS = 3000;
