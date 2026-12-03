@@ -69,9 +69,29 @@ export function SosBellMirror() {
   );
 }
 
+const HIDDEN_KEY = 'veetrax.sos-banner-hidden';
+
+function readHidden(): Set<string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeHidden(ids: Set<string>) {
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...ids]));
+  } catch {
+    /* storage unavailable: hidden for this page view only */
+  }
+}
+
 /**
  * Full-width red SOS banner below the top bar (doc 07 §4.2): the oldest OPEN SOS, on every page, until it is
- * acknowledged — it has no close button. "Acknowledge" opens the note dialog; "Open lane" goes to the SOS lane.
+ * acknowledged. An SOS the caller can act on has no close button; a view-only one (the caller can never acknowledge
+ * it) has "Hide", remembered in this browser. "Acknowledge" opens the note dialog; "Open lane" goes to the SOS lane.
  */
 export function SosBanner() {
   const { t } = useTranslation();
@@ -80,7 +100,23 @@ export function SosBanner() {
   const lane = useSosLane();
   const [now, setNow] = useState(() => Date.now());
   const [ackId, setAckId] = useState<string | null>(null);
-  const top = bannerIncident(lane.data?.items);
+  const [hidden, setHidden] = useState(readHidden);
+  const items = lane.data?.items;
+  // Forget hidden ids once those SOS are no longer open.
+  useEffect(() => {
+    if (!items) return;
+    const pruned = pruneHidden(hidden, items);
+    if (pruned.size !== hidden.size) {
+      setHidden(pruned);
+      writeHidden(pruned);
+    }
+  }, [items, hidden]);
+  const top = bannerIncident(items, hidden);
+  const hide = (id: string) => {
+    const next = new Set(hidden).add(id);
+    setHidden(next);
+    writeHidden(next);
+  };
   useEffect(() => {
     if (!top) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -114,6 +150,13 @@ export function SosBanner() {
           <Button size="sm" variant="outline" className="border-destructive-foreground/40 bg-transparent text-destructive-foreground hover:bg-destructive-foreground/10" asChild>
             <Link to={INCIDENTS_PATH}>{t('Open lane')}</Link>
           </Button>
+        )}
+        {!top.canAct && (
+          <Tooltip content={t('You can view this SOS but not acknowledge it. Hide it from this banner; it stays in the lane.')}>
+            <Button size="sm" variant="ghost" className="text-destructive-foreground hover:bg-destructive-foreground/10" onClick={() => hide(top.id)}>
+              {t('Hide')}
+            </Button>
+          </Tooltip>
         )}
       </div>
       <AckIncidentDialog incidentId={ackId} open={!!ackId} onOpenChange={(o) => !o && setAckId(null)} />

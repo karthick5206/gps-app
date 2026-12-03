@@ -58,6 +58,8 @@ export const TRANSPORT_SOS_HI: Record<string, string> = {
   'raised {{time}} ago': '{{time}} पहले भेजा गया',
   '(+{{count}} more)': '(+{{count}} और)',
   'Open lane': 'लेन खोलें',
+  Hide: 'छिपाएँ',
+  'You can view this SOS but not acknowledge it. Hide it from this banner; it stays in the lane.': 'आप यह SOS देख सकते हैं पर स्वीकार नहीं कर सकते। इसे इस बैनर से छिपाएँ; यह लेन में बना रहेगा।',
   "Missed SOS, still open": "छूटा हुआ SOS, अभी भी खुला",
   "An SOS has been open since {{time}} and was not delivered at once. Open VeeTrax now.": "एक SOS {{time}} से खुला है और तुरंत नहीं पहुँचा। अभी VeeTrax खोलें।",
 };
@@ -116,6 +118,8 @@ export const TRANSPORT_SOS_TA: Record<string, string> = {
   'raised {{time}} ago': '{{time}} முன்பு அனுப்பப்பட்டது',
   '(+{{count}} more)': '(+{{count}} மேலும்)',
   'Open lane': 'பாதையைத் திற',
+  Hide: 'மறை',
+  'You can view this SOS but not acknowledge it. Hide it from this banner; it stays in the lane.': 'இந்த SOS-ஐ நீங்கள் பார்க்கலாம், ஆனால் ஒப்புக்கொள்ள முடியாது. இந்தப் பேனரிலிருந்து மறைக்கவும்; இது பாதையில் இருக்கும்.',
   "Missed SOS, still open": "தவறிய SOS, இன்னும் திறந்துள்ளது",
   "An SOS has been open since {{time}} and was not delivered at once. Open VeeTrax now.": "ஒரு SOS {{time}} முதல் திறந்துள்ளது, உடனே அனுப்பப்படவில்லை. இப்போதே VeeTrax-ஐத் திறக்கவும்.",
 };

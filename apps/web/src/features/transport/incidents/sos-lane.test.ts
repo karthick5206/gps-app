@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MENUS, SOS_PUSH_TEXT, TRANSLATIONS, type IncidentListItem } from '@veetracer/shared';
-import { actionableOpenCount, bannerIncident, elapsed, isSosPayload, lanePollMs, newOpenIds, noteError, NOTIFY_LABEL, sirenIds, SOS_LANE_STRINGS, sortLane, sosAnnouncement } from './sos-lane.ts';
+import { actionableOpenCount, bannerIncident, elapsed, isSosPayload, lanePollMs, newOpenIds, noteError, NOTIFY_LABEL, pruneHidden, sirenIds, SOS_LANE_STRINGS, sortLane, sosAnnouncement } from './sos-lane.ts';
 
 test('QA B8: the siren rings only for SOS the caller can acknowledge', () => {
   const items = [item({ id: 'mine' }), item({ id: 'view-only', canAct: false }), item({ id: 'acked', status: 'ACKNOWLEDGED' })];
@@ -52,6 +52,18 @@ test('lane order: OPEN first (longest waiting on top), then acknowledged newest 
   assert.equal(bannerIncident(list)?.id, 'open-old');
   assert.equal(bannerIncident([item({ status: 'ACKNOWLEDGED' })]), null);
   assert.equal(bannerIncident(undefined), null);
+});
+
+test('banner: a view-only SOS can be hidden, one the caller can act on cannot', () => {
+  const list = [
+    item({ id: 'view-old', canAct: false, receivedAt: '2026-11-12T09:00:00Z' }),
+    item({ id: 'mine', receivedAt: '2026-11-12T10:00:00Z' }),
+  ];
+  assert.equal(bannerIncident(list)?.id, 'view-old');
+  assert.equal(bannerIncident(list, new Set(['view-old']))?.id, 'mine');
+  assert.equal(bannerIncident(list, new Set(['view-old', 'mine']))?.id, 'mine');
+  assert.equal(bannerIncident([item({ id: 'v', canAct: false })], new Set(['v'])), null);
+  assert.deepEqual([...pruneHidden(new Set(['view-old', 'gone']), list)], ['view-old']);
 });
 
 test('polling: 15 s while the socket is down, 60 s safety net while it is up', () => {
