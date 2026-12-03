@@ -1,3 +1,4 @@
+import type { Map as MlMap } from 'maplibre-gl';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { chargeState, DEFAULT_SPEED_LIMIT_KPH, displayStatus, displayStatusLabel, hasPhotoType, personActivity, type DeviceDto, type LiveObject } from '@veetracer/shared';
 import { CrosshairIcon, HistoryIcon, LocateFixedIcon, LocateIcon, LockIcon, Share2Icon, WrenchIcon, XIcon } from 'lucide-react';
@@ -21,6 +22,7 @@ import { formatDateTime, formatDuration, relativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { CompliancePanel } from '@/features/documents/CompliancePanel';
 import { CommandsTab } from './CommandsTab';
+import { NearbyPanel } from './NearbyPanel';
 import { DriverControl } from './DriverControl';
 import { GoLiveButton } from '@/features/video/GoLiveButton';
 import { useVideoChannels, VideoPanel } from '@/features/video/VideoPanel';
@@ -225,9 +227,15 @@ export function ObjectDrawer({
   onFollowChange,
   onZoomTo,
   onClose,
+  map = null,
+  onPickObject,
   className,
 }: {
   object: LiveObject;
+  /** The live map, for the Nearby tab's places layer. */
+  map?: MlMap | null;
+  /** Opens another vehicle (Nearby → Vehicles). */
+  onPickObject?: (objectId: string) => void;
   now: number;
   following: boolean;
   onFollowChange: (follow: boolean) => void;
@@ -310,6 +318,7 @@ export function ObjectDrawer({
           {hasVideo && <TabsTrigger value="video">{t('Video')}</TabsTrigger>}
           {canCommand && <TabsTrigger value="commands">{t('Commands')}</TabsTrigger>}
           {owned && can('documents') && object.type === 'VEHICLE' && <TabsTrigger value="documents">{t('Documents')}</TabsTrigger>}
+          {hasCoords && <TabsTrigger value="nearby">{t('Nearby')}</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <Overview o={object} now={now} />
@@ -333,6 +342,11 @@ export function ObjectDrawer({
         {hasVideo && (
           <TabsContent value="video" className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
             <VideoPanel objectId={object.objectId} vehicle={object.name} />
+          </TabsContent>
+        )}
+        {hasCoords && (
+          <TabsContent value="nearby" className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <NearbyPanel object={object} map={map} onPickObject={onPickObject} />
           </TabsContent>
         )}
         {canCommand && (
