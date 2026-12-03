@@ -67,13 +67,13 @@ describe('parking mode armed while the vehicle is still being driven', () => {
     expect(breaches(evaluatePosition(at(min(90), { ignition: true, lat: 13.0904 }), state, c))).toBe(1);
   });
 
-  it('state saved before the fix (wrong parked point, no inUse) is re-taken once where the vehicle is parked', () => {
+  it('a vehicle standing still 1.15 km from any earlier point is no breach (no parked-spot distance)', () => {
     const c = armed();
     const state = emptyAlertState();
-    state.pk = { win: min(-60), lat: 13.08, lng: 80.27, lastBreach: min(-10) };
+    // State saved by v1.37.1 (with a wrong parked point) is ignored: only movement counts.
+    state.pk = { win: min(-60), lastBreach: min(-10), ...({ lat: 13.08, lng: 80.27 } as object) };
     expect(breaches(evaluatePosition(at(min(0), { ignition: false, lat: 13.0904 }), state, c))).toBe(0);
     expect(breaches(evaluatePosition(at(min(15), { ignition: false, lat: 13.0904 }), state, c))).toBe(0);
-    expect(state.pk?.lat).toBeCloseTo(13.0904);
   });
 
   it('tracker without ignition: stopped 3 minutes counts as parked', () => {
@@ -83,7 +83,8 @@ describe('parking mode armed while the vehicle is still being driven', () => {
     evaluatePosition(at(min(5), { ignition: null, speedKph: 0, lat: 13.09 }), state, c);
     evaluatePosition(at(min(9), { ignition: null, speedKph: 0, lat: 13.09 }), state, c); // parked here
     expect(breaches(evaluatePosition(at(min(30), { ignition: null, speedKph: 0, lat: 13.09 + 40 / 111_320 }), state, c))).toBe(0);
-    expect(breaches(evaluatePosition(at(min(40), { ignition: null, speedKph: 0, lat: 13.09 + 400 / 111_320 }), state, c))).toBe(1);
+    evaluatePosition(at(min(40), { ignition: null, speedKph: 20, lat: 13.091 }), state, c);
+    expect(breaches(evaluatePosition(at(min(40.5), { ignition: null, speedKph: 22, lat: 13.092 }), state, c))).toBe(1);
   });
 });
 
@@ -99,12 +100,22 @@ describe('parking mode breach', () => {
     expect(breach.ackRequired).toBe(true);
   });
 
-  it('raises a breach when the vehicle is moved away (towing, engine off)', () => {
+  it('raises a breach when the vehicle is moved with the engine off (towing): two fixes in a row at 8 km/h or more', () => {
     const c = armed();
     const state = emptyAlertState();
     evaluatePosition(at(min(0)), state, c);
-    const out = evaluatePosition(at(min(2), { lat: 13.08 + 300 / 111_320 }), state, c);
-    expect(out.alerts.find((a) => a.type === 'PARKING_BREACH')?.message).toMatch(/300 m from where it was parked/);
+    expect(evaluatePosition(at(min(2), { speedKph: 12, lat: 13.081 }), state, c).alerts).toHaveLength(0);
+    const out = evaluatePosition(at(min(2.2), { speedKph: 15, lat: 13.082 }), state, c);
+    expect(out.alerts.find((a) => a.type === 'PARKING_BREACH')?.message).toMatch('moving at 15 km/h');
+  });
+
+  it('one GPS speed glitch while parked is no breach', () => {
+    const c = armed();
+    const state = emptyAlertState();
+    evaluatePosition(at(min(0)), state, c);
+    expect(evaluatePosition(at(min(1), { speedKph: 11 }), state, c).alerts).toHaveLength(0);
+    expect(evaluatePosition(at(min(1.2), { speedKph: 0 }), state, c).alerts).toHaveLength(0);
+    expect(evaluatePosition(at(min(15), { speedKph: 9 }), state, c).alerts).toHaveLength(0); // next glitch 14 min later
   });
 
   it('ignores GPS wobble while parked and repeats a lasting breach only after 10 minutes', () => {
@@ -112,6 +123,7 @@ describe('parking mode breach', () => {
     const state = emptyAlertState();
     evaluatePosition(at(min(0)), state, c);
     expect(evaluatePosition(at(min(1), { lat: 13.08 + 40 / 111_320 }), state, c).alerts).toHaveLength(0);
+    evaluatePosition(at(min(1.8), { speedKph: 25, lat: 13.0805 }), state, c);
     const first = evaluatePosition(at(min(2), { speedKph: 30, lat: 13.081 }), state, c).alerts.filter((a) => a.type === 'PARKING_BREACH');
     const soon = evaluatePosition(at(min(5), { speedKph: 30, lat: 13.083 }), state, c).alerts.filter((a) => a.type === 'PARKING_BREACH');
     const later = evaluatePosition(at(min(13), { speedKph: 30, lat: 13.09 }), state, c).alerts.filter((a) => a.type === 'PARKING_BREACH');

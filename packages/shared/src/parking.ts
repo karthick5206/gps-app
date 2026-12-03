@@ -9,8 +9,10 @@ import { isEmergencyAlert } from './alerts';
 export const WEEKDAYS = [1, 2, 3, 4, 5, 6, 0] as const;
 export const WEEKDAY_SHORT: Record<number, string> = { 0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat' };
 
-/** Moving farther than this from where it was parked (m), or faster than PARKING_SPEED_KPH, is a breach. */
-export const PARKING_MOVE_M = 150;
+/**
+ * Parking mode breach = the vehicle moved: ignition on, or this speed or more on two GPS fixes in a row (driving or
+ * towing). No parked-spot distance since v1.37.3 (it raised false breaches when the spot was taken wrongly).
+ */
 export const PARKING_SPEED_KPH = 8;
 
 export interface ParkingWindowDto {
