@@ -33,9 +33,22 @@ export function sortLane<T extends Pick<IncidentListItem, 'status' | 'receivedAt
   });
 }
 
-/** The SOS the top banner shows: the oldest OPEN one (cannot be dismissed until acknowledged). */
-export function bannerIncident<T extends Pick<IncidentListItem, 'status' | 'receivedAt'>>(items: readonly T[] | undefined): T | null {
-  return sortLane((items ?? []).filter((i) => i.status === 'OPEN'))[0] ?? null;
+/**
+ * The SOS the top banner shows: the oldest OPEN one. One the caller can act on stays until acknowledged; a view-only
+ * one (VeeTrax support, RECEIVE_INCIDENTS partners) can be hidden from the banner — it stays in the lane and the bell,
+ * since this caller can never acknowledge it and the banner would otherwise never go away.
+ */
+export function bannerIncident<T extends Pick<IncidentListItem, 'id' | 'status' | 'receivedAt' | 'canAct'>>(
+  items: readonly T[] | undefined,
+  hidden: ReadonlySet<string> = new Set(),
+): T | null {
+  return sortLane((items ?? []).filter((i) => i.status === 'OPEN' && (i.canAct || !hidden.has(i.id))))[0] ?? null;
+}
+
+/** Hidden view-only banner ids kept only while those SOS are still open (the stored list never grows without bound). */
+export function pruneHidden(hidden: ReadonlySet<string>, items: readonly Pick<IncidentListItem, 'id' | 'status'>[]): Set<string> {
+  const open = new Set(items.filter((i) => i.status === 'OPEN').map((i) => i.id));
+  return new Set([...hidden].filter((id) => open.has(id)));
 }
 
 /** "0:42", "12:05", "1:02:09" since `iso` (ticking timer of an SOS card). */
