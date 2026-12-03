@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CreditNote, Invoice, LicenceOrder, Prisma } from '@prisma/client';
-import { discountBeforeTax, financialYear, formatInr, formatInvoiceNumber, gstBreakdown, InvoiceDto, PaymentMode, QuoteLineDto, stateByCode, TaxKind } from '@veetracer/shared';
+import { accountsEmails, discountBeforeTax, financialYear, formatInr, formatInvoiceNumber, gstBreakdown, InvoiceDto, PaymentMode, QuoteLineDto, stateByCode, TaxKind } from '@veetracer/shared';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -304,7 +304,8 @@ export class InvoicesService {
       .join('');
     const attachments = [{ filename: this.fileName(inv), content: pdf, contentType: 'application/pdf' }];
     const errors: string[] = [];
-    for (const recipient of [to ?? '', s.accountsEmail].filter((r, i, all) => !!r && all.indexOf(r) === i)) {
+    const recipients = [(to ?? '').trim().toLowerCase(), ...accountsEmails(s.accountsEmail)].filter((r, i, all) => !!r && all.indexOf(r) === i);
+    for (const recipient of recipients) {
       try {
         await this.mailer.send({ to: recipient, subject, html, text, attachments });
       } catch (e) {
@@ -314,7 +315,7 @@ export class InvoicesService {
     }
     await this.prisma.invoice.update({
       where: { id: inv.id },
-      data: errors.length && errors.length >= (s.accountsEmail ? 2 : 1) ? { emailError: errors.join('; ').slice(0, 500) } : { emailedAt: new Date(), emailError: errors.join('; ') || null },
+      data: errors.length && errors.length >= recipients.length ? { emailError: errors.join('; ').slice(0, 500) } : { emailedAt: new Date(), emailError: errors.join('; ') || null },
     });
   }
 

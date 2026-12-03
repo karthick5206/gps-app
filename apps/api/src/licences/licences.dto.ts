@@ -120,7 +120,8 @@ export class InvoicingDto {
   @IsString() @MaxLength(40) phone!: string;
   @IsString() @MaxLength(160) email!: string;
   @IsString() @MaxLength(160) website!: string;
-  @IsString() @MaxLength(160) accountsEmail!: string;
+  /** One or more addresses (comma separated); each gets a copy of every invoice and credit note e-mail. */
+  @IsString() @MaxLength(400) @Matches(/^[\s,;]*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]+[\s,;]*)*$/, { message: 'Accounts e-mail: one or more e-mail addresses separated by commas' }) accountsEmail!: string;
   @IsString() @Matches(/^\d{4,8}$/, { message: 'SAC code must be 4–8 digits' }) sacCode!: string;
   @IsString() @MaxLength(16) invoicePrefix!: string;
   @IsString() @Length(1, 20) creditNotePrefix!: string;

@@ -172,7 +172,7 @@ export function InvoicingSettings() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {text('website', t('Website'))}
-            {text('accountsEmail', t('Accounts e-mail'), { hint: t('Gets a copy of every invoice e-mail.') })}
+            {text('accountsEmail', t('Accounts e-mail'), { hint: t('Gets a copy of every invoice and credit note e-mail (the customer does not see it). Several addresses: separate with commas.') })}
           </div>
         </section>
         <section className="grid gap-4">

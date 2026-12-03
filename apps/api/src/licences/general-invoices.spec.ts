@@ -104,3 +104,21 @@ describe('normaliseGeneral', () => {
     expect(d.dueOn).toBe('2027-01-08');
   });
 });
+
+describe('accountsEmails', () => {
+  it('splits, tidies and de-duplicates the accounts copy addresses', () => {
+    const { accountsEmails } = jest.requireActual('@veetracer/shared') as typeof import('@veetracer/shared');
+    expect(accountsEmails('mintplus.circle@gmail.com, parthanbdl@gmail.com')).toEqual(['mintplus.circle@gmail.com', 'parthanbdl@gmail.com']);
+    expect(accountsEmails(' A@x.in;a@x.in  b@y.in ')).toEqual(['a@x.in', 'b@y.in']);
+    expect(accountsEmails('')).toEqual([]);
+    expect(accountsEmails(null)).toEqual([]);
+  });
+
+  it('the settings check accepts lists and refuses junk', () => {
+    const re = /^[\s,;]*([^\s@,;]+@[^\s@,;]+\.[^\s@,;]+[\s,;]*)*$/;
+    expect(re.test('mintplus.circle@gmail.com, parthanbdl@gmail.com')).toBe(true);
+    expect(re.test('')).toBe(true);
+    expect(re.test('not an email')).toBe(false);
+    expect(re.test('a@b.in, oops')).toBe(false);
+  });
+});
