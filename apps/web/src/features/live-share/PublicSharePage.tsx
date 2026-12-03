@@ -1,4 +1,4 @@
-import { BRAND_FOOTER, LIVE_SHARE_POLL_SEC, STATUS_META, type PublicLiveShareDto } from '@veetracer/shared';
+import { BRAND_FOOTER, LIVE_SHARE_POLL_SEC, SATELLITE_STRENGTH_LABELS, satelliteStrength, STATUS_META, type PublicLiveShareDto } from '@veetracer/shared';
 import type { GeoJSONSource, Map as MlMap, Marker } from 'maplibre-gl';
 import { BatteryIcon, ZapIcon, ClockIcon, GaugeIcon, KeyRoundIcon, LocateFixedIcon, MapPinIcon, NavigationIcon, RouteIcon, SatelliteIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
@@ -235,7 +235,7 @@ export function PublicSharePage() {
             <Stat icon={ClockIcon} label={t('Last fix')}>{data.live.fixTime ? dayClock.format(Date.parse(data.live.fixTime)) : '—'}</Stat>
             <Stat icon={BatteryIcon} label={t('Battery')}>{data.live.batteryLevel === null ? '—' : `${Math.round(data.live.batteryLevel)}%`}
               {data.live.charging && <ZapIcon className="ms-1 inline size-3.5 text-success" aria-label={t('Charging')} />}</Stat>
-            <Stat icon={SatelliteIcon} label={t('Satellites')}>{data.live.satellites ?? '—'}</Stat>
+            <Stat icon={SatelliteIcon} label={t('Satellites')}>{data.live.satellites == null ? '—' : `${data.live.satellites} · ${t(SATELLITE_STRENGTH_LABELS[satelliteStrength(data.live.satellites) ?? 'NONE'])}`}</Stat>
           </div>
           <p className="text-[11px] text-muted-foreground">
             {[data.sharedByName && t('Shared by {{name}}', { name: data.sharedByName }), data.companyName, data.note].filter(Boolean).join(' · ')}

@@ -3,9 +3,9 @@ import { companyFeatures, withFeatures } from './company-features';
 
 describe('company add-ons', () => {
   it('reads the switched-on add-ons and ignores unknown ones', () => {
-    expect(companyFeatures({ settings: { features: ['attendanceInsightsPlus', 'nope'] } })).toEqual(['attendanceInsightsPlus']);
-    expect(companyFeatures({ settings: {} })).toEqual([]);
-    expect(companyFeatures({ settings: null })).toEqual([]);
+    expect(companyFeatures({ settings: { features: ['attendanceInsightsPlus', 'nope'] } })).toEqual(['attendanceInsightsPlus', 'nearby']);
+    expect(companyFeatures({ settings: {} })).toEqual(['nearby']);
+    expect(companyFeatures({ settings: null })).toEqual(['nearby']);
   });
 
   it('the platform company has every add-on', () => {
@@ -13,6 +13,6 @@ describe('company add-ons', () => {
   });
 
   it('replacing the add-ons keeps the other settings', () => {
-    expect(withFeatures({ thresholds: { offlineAfterSec: 600 }, features: ['attendanceInsightsPlus'] }, [])).toEqual({ thresholds: { offlineAfterSec: 600 }, features: [] });
+    expect(withFeatures({ thresholds: { offlineAfterSec: 600 }, features: ['attendanceInsightsPlus'] }, [])).toEqual({ thresholds: { offlineAfterSec: 600 }, features: [], featuresOff: ['nearby'] });
   });
 });

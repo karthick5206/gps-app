@@ -8,6 +8,7 @@ import {
   NEARBY_DEFAULT_CATEGORIES,
   NEARBY_RADII,
   NEARBY_ROAD_MAX,
+  NEARBY_VEHICLES_MAX,
   type LiveObject,
   type NearbyCategory,
   type NearbyPlaceDto,
@@ -186,7 +187,7 @@ function NearbyVehicles({ object, centre, onPickObject }: { object: LiveObject; 
         .filter((o) => o.objectId !== object.objectId && o.lat !== null && o.lng !== null && !o.licenceLocked)
         .map((o) => ({ o, distanceM: haversineM(centre, { lat: o.lat!, lng: o.lng! }) }))
         .sort((a, b) => a.distanceM - b.distanceM)
-        .slice(0, 15),
+        .slice(0, NEARBY_VEHICLES_MAX),
     [version, object.objectId, centre.lat, centre.lng], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const nearestIds = others.slice(0, NEARBY_ROAD_MAX).map((x) => x.o.objectId);
@@ -244,7 +245,7 @@ function NearbyVehicles({ object, centre, onPickObject }: { object: LiveObject; 
         })}
       </ul>
       <p className="text-[11px] text-muted-foreground">
-        {road.isPending && nearestIds.length ? t('Working out road distances…') : t('Road distance and drive time for the nearest {{n}}; others in a straight line.', { n: NEARBY_ROAD_MAX })}
+        {road.isPending && nearestIds.length ? t('Working out road distances…') : road.data && !road.data.length ? t('Road distances are not available right now; straight-line distances shown.') : t('Road distance and drive time for the nearest {{n}}; others in a straight line.', { n: NEARBY_ROAD_MAX })}
       </p>
     </div>
   );

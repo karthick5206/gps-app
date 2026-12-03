@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PhotoFeatureKey, PhotoFeaturesDto } from '@veetracer/shared';
-import { CameraIcon, ImageIcon } from 'lucide-react';
+import { CameraIcon, ImageIcon, MapPinnedIcon } from 'lucide-react';
+import { useAuth } from '@/features/auth/auth-context';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { FormError } from '@/components/form-error';
@@ -14,6 +15,7 @@ export const PHOTO_FEATURES_KEY = ['company-photo-features'] as const;
 const ROWS: { key: PhotoFeatureKey; label: string; hint: string; icon: typeof CameraIcon }[] = [
   { key: 'personPhotos', label: 'Person photos', hint: 'Photos of people, pets and assets: upload in the object form and the Tracker app, photo markers and the photo on hover on the maps.', icon: ImageIcon },
   { key: 'photoNotes', label: 'Photo notes', hint: 'Photos with a note and their place ("Add photo here"): the Photos & notes page and the photo-note layers on the live map and in history.', icon: CameraIcon },
+  { key: 'nearby', label: 'Nearby on the live map', hint: 'Vehicle → Nearby: fuel, hospitals, police, mechanics… and the nearest other vehicles. On unless switched off.', icon: MapPinnedIcon },
 ];
 
 /**
@@ -22,6 +24,8 @@ const ROWS: { key: PhotoFeatureKey; label: string; hint: string; icon: typeof Ca
  */
 export function PhotoFeaturesCard() {
   const { t } = useTranslation();
+  // Nearby is listed only while the Super Admin add-on is on for this company.
+  const nearbyAddon = !!useAuth().me?.company.features.includes('nearby');
   const queryClient = useQueryClient();
   const state = useQuery({
     queryKey: PHOTO_FEATURES_KEY,
@@ -44,7 +48,7 @@ export function PhotoFeaturesCard() {
       <CardHeader>
         <CardTitle>{t('Features')}</CardTitle>
         <CardDescription>
-          {t('Choose which photo features this account uses. Both are off until switched on. Switching a feature off only hides it: photos and notes already saved are kept and come back when it is switched on again.')}
+          {t('Choose which features this account uses. The photo features are off until switched on. Switching a feature off only hides it: photos and notes already saved are kept and come back when it is switched on again.')}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -56,7 +60,7 @@ export function PhotoFeaturesCard() {
           </>
         ) : (
           data &&
-          ROWS.map(({ key, label, hint, icon: Icon }) => (
+          ROWS.filter((r) => r.key !== 'nearby' || nearbyAddon).map(({ key, label, hint, icon: Icon }) => (
             <label key={key} htmlFor={`pf-${key}`} className="flex items-center justify-between gap-4 rounded-lg border px-3 py-2.5">
               <span className="flex min-w-0 items-start gap-3">
                 <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

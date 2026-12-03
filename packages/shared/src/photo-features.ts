@@ -13,7 +13,11 @@
  * are kept and come back when it is switched on again.
  */
 
-export const PHOTO_FEATURE_KEYS = ['personPhotos', 'photoNotes'] as const;
+/**
+ * nearby (v1.37.1): not a photo feature, but the same company-admin switch path (Settings → Features). Unlike the photo
+ * switches it is ON unless switched off. It also needs the Super Admin add-on `nearby` (api.ts nearbyEnabled).
+ */
+export const PHOTO_FEATURE_KEYS = ['personPhotos', 'photoNotes', 'nearby'] as const;
 export type PhotoFeatureKey = (typeof PHOTO_FEATURE_KEYS)[number];
 
 /**
@@ -24,16 +28,17 @@ export type CompanySwitch = PhotoFeatureKey;
 
 export type PhotoFeatures = Record<PhotoFeatureKey, boolean>;
 
-export const PHOTO_FEATURES_OFF: PhotoFeatures = { personPhotos: false, photoNotes: false };
+/** Defaults of a new company: photo switches off, Nearby on. */
+export const PHOTO_FEATURES_OFF: PhotoFeatures = { personPhotos: false, photoNotes: false, nearby: true };
 
 /** Error code of a refused upload / change while the company's switch is off (HTTP 403). */
 export const FEATURE_OFF = 'FEATURE_OFF';
 
-/** The switches from `Company.settings` (absent / malformed = off). */
+/** The switches from `Company.settings` (absent / malformed = off; Nearby: absent = on). */
 export function photoFeaturesOf(settings: unknown): PhotoFeatures {
   const s = typeof settings === 'object' && settings !== null && !Array.isArray(settings) ? (settings as Record<string, unknown>).photos : undefined;
   const p = typeof s === 'object' && s !== null && !Array.isArray(s) ? (s as Record<string, unknown>) : {};
-  return { personPhotos: p.personPhotos === true, photoNotes: p.photoNotes === true };
+  return { personPhotos: p.personPhotos === true, photoNotes: p.photoNotes === true, nearby: p.nearby !== false };
 }
 
 /** The company switches that are ON (for menu gating). */
@@ -60,4 +65,5 @@ export type PhotoFeaturesUpdate = Partial<PhotoFeatures>;
 export const FEATURE_OFF_MESSAGES: Record<PhotoFeatureKey, string> = {
   personPhotos: 'Person photos are switched off for this account.',
   photoNotes: 'Photo notes are switched off for this account.',
+  nearby: 'Nearby is switched off for this account.',
 };

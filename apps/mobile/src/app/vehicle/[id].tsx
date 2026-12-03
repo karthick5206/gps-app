@@ -1,4 +1,4 @@
-import { displayStatus, displayStatusLabel, personActivity, chargeState } from '@veetracer/shared';
+import { displayStatus, displayStatusLabel, personActivity, chargeState, SATELLITE_STRENGTH_LABELS, satelliteStrength } from '@veetracer/shared';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { CarIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react-native';
 import { useEffect, useMemo } from 'react';
@@ -172,7 +172,8 @@ export default function VehicleScreen() {
           ) : (
             <InfoRow label={t('SIM number')} value="—" />
           )}
-          <InfoRow label={t('Satellites')} value={o.satellites === null ? '—' : String(o.satellites)} />
+          {o.fuelCut != null && <InfoRow label={t('Engine cut')} value={o.fuelCut ? t('Active: engine won’t start') : t('Normal')} />}
+          <InfoRow label={t('Satellites')} value={o.satellites === null ? '—' : `${o.satellites} · ${t(SATELLITE_STRENGTH_LABELS[satelliteStrength(o.satellites) ?? 'NONE'])}`} />
           <InfoRow label={t('Mobile signal')} value={o.gsmSignal === null ? '—' : `${o.gsmSignal} / 4`} />
           <InfoRow label={t('Vehicle voltage')} value={or(o.extVoltage, 'V', 1)} />
           <VehicleHealthRows o={o} />

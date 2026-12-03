@@ -55,6 +55,8 @@ export interface Gt06Session extends BaseSession {
   inputsAt?: number;
   /** Jimi dashcam firmware version / UUID (0x94 sub-types 0x08 / 0x07). */
   firmware?: string | null;
+  /** Relay (fuel / engine cut) state last written to a position: `false` is written once per change, `true` always. */
+  oilCutWritten?: boolean;
   /** Last fix coordinates, for event positions from packets without GPS (RFID card, OBD). */
   lastFix: { lat: number; lng: number; course: number } | null;
 }
@@ -324,6 +326,9 @@ export class Gt06Decoder implements ProtocolDecoder<Gt06Session> {
     extra: Record<string, unknown>,
   ): NormalizedPosition {
     const s = session.status;
+    // Relay cut: on every position while cut; "restored" (false) once when it changes, so history shows both moments.
+    const oilCut = s.oilCut === true ? true : s.oilCut === false && session.oilCutWritten !== false ? false : null;
+    if (s.oilCut !== null) session.oilCutWritten = s.oilCut;
     if (fix.positioned) session.lastFix = { lat: fix.lat, lng: fix.lng, course: fix.course };
     // Door / input flags only while fresh: a tracker that stopped sending 0x94/0x05 must not freeze the door state.
     const inputs = session.inputs && ctx.receivedAt.getTime() - (session.inputsAt ?? 0) <= INPUTS_FRESH_MS ? session.inputs : null;
@@ -345,7 +350,7 @@ export class Gt06Decoder implements ProtocolDecoder<Gt06Session> {
         gsmSignal: s.gsmSignal,
         charging: s.charging,
         extVoltage: s.extVoltage === null ? null : round(s.extVoltage, 2),
-        oilCut: s.oilCut ? true : null,
+        oilCut,
         mcc: lbs?.mcc,
         mnc: lbs?.mnc,
         lac: lbs?.lac,
