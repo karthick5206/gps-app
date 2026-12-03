@@ -72,12 +72,19 @@ export interface AlertState {
    * Parking mode window in progress: its start (identifies the window), where the vehicle was parked when it was armed
    * (first still fix) and the last breach alert (repeated every PARKING_REPEAT_MS while the breach lasts).
    */
-  pk?: { win: number; lat: number | null; lng: number | null; lastBreach: number | null };
+  /**
+   * Parking mode state of the armed window `win`. `inUse`: the window started while the vehicle was being driven; it is
+   * guarded only once it is parked (ignition off and stopped; without an ignition wire, stopped PARKING_SETTLE_MS),
+   * and that spot becomes the parked point. `stillSince`: since when it stands still (no ignition wire).
+   */
+  pk?: { win: number; lat: number | null; lng: number | null; lastBreach: number | null; inUse?: boolean; stillSince?: number | null };
   /** Last alert time per cooldown key (alert type, or type:geofenceId). */
   cd: Record<string, number>;
 }
 
 const PARKING_REPEAT_MS = 10 * 60_000;
+/** Parking mode armed while driving, tracker without ignition: stopped this long counts as parked. */
+const PARKING_SETTLE_MS = 3 * 60_000;
 
 /**
  * Overspeed limit, most specific first: an Alert Settings limit set on this vehicle → the limit set on the vehicle itself
@@ -367,6 +374,27 @@ class Evaluator {
     const { lat, lng, ignition } = this.input;
     const speed = Math.round(this.input.speedKph);
     const located = this.input.locationValid !== false && Number.isFinite(lat) && Number.isFinite(lng);
+    // Armed while the vehicle is still in use (e.g. 22:00 while driving home): guard it only once it is parked, from
+    // that spot. Without this, a slow moment on the way home became the "parked" point and the real parking place,
+    // a kilometre on, raised a breach every 10 minutes all night.
+    // State saved before v1.37.2 (no inUse) may hold a wrong parked point from the old rule: take it again, once.
+    if (pk.inUse === undefined && pk.lat !== null) pk.lat = pk.lng = null;
+    if (pk.inUse === undefined) pk.inUse = ignition === true || (located && speed >= PARKING_SPEED_KPH);
+    if (pk.inUse) {
+      const stopped = located && ignition !== true && speed < PARKING_SPEED_KPH;
+      if (!stopped) {
+        pk.stillSince = null;
+        return;
+      }
+      if (ignition !== false) {
+        pk.stillSince ??= this.now;
+        if (this.now - pk.stillSince < PARKING_SETTLE_MS) return;
+      }
+      pk.inUse = false;
+      pk.lat = lat;
+      pk.lng = lng;
+      return;
+    }
     if (located && pk.lat === null && speed < PARKING_SPEED_KPH) {
       pk.lat = lat;
       pk.lng = lng;

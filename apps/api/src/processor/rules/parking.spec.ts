@@ -47,6 +47,46 @@ describe('parking mode windows', () => {
   });
 });
 
+describe('parking mode armed while the vehicle is still being driven', () => {
+  const breaches = (out: { alerts: { type: string }[] }) => out.alerts.filter((a) => a.type === 'PARKING_BREACH').length;
+  // Real case (TN 09 BB 9421, 3 Dec): armed 22:00 while driving home; a slow moment on the way became the "parked"
+  // point and the real parking place 1.15 km on raised a breach every 10 minutes all night.
+  it('waits until it is parked (ignition off) and guards from there, with no breach on the way home', () => {
+    const c = armed();
+    const state = emptyAlertState();
+    const out = [
+      evaluatePosition(at(min(0), { ignition: true, speedKph: 14 }), state, c),
+      evaluatePosition(at(min(5), { ignition: true, speedKph: 3, lat: 13.081 }), state, c), // traffic stop
+      evaluatePosition(at(min(10), { ignition: true, speedKph: 30, lat: 13.085 }), state, c),
+      evaluatePosition(at(min(15), { ignition: false, speedKph: 0, lat: 13.0904 }), state, c), // parked at home
+      evaluatePosition(at(min(30), { ignition: false, speedKph: 0, lat: 13.0904 + 40 / 111_320 }), state, c), // wobble
+      evaluatePosition(at(min(60), { ignition: false, speedKph: 0, lat: 13.0904 }), state, c),
+    ].map(breaches);
+    expect(out).toEqual([0, 0, 0, 0, 0, 0]);
+    // Once parked it is guarded: starting it again is a breach.
+    expect(breaches(evaluatePosition(at(min(90), { ignition: true, lat: 13.0904 }), state, c))).toBe(1);
+  });
+
+  it('state saved before the fix (wrong parked point, no inUse) is re-taken once where the vehicle is parked', () => {
+    const c = armed();
+    const state = emptyAlertState();
+    state.pk = { win: min(-60), lat: 13.08, lng: 80.27, lastBreach: min(-10) };
+    expect(breaches(evaluatePosition(at(min(0), { ignition: false, lat: 13.0904 }), state, c))).toBe(0);
+    expect(breaches(evaluatePosition(at(min(15), { ignition: false, lat: 13.0904 }), state, c))).toBe(0);
+    expect(state.pk?.lat).toBeCloseTo(13.0904);
+  });
+
+  it('tracker without ignition: stopped 3 minutes counts as parked', () => {
+    const c = armed();
+    const state = emptyAlertState();
+    evaluatePosition(at(min(0), { ignition: null, speedKph: 40 }), state, c);
+    evaluatePosition(at(min(5), { ignition: null, speedKph: 0, lat: 13.09 }), state, c);
+    evaluatePosition(at(min(9), { ignition: null, speedKph: 0, lat: 13.09 }), state, c); // parked here
+    expect(breaches(evaluatePosition(at(min(30), { ignition: null, speedKph: 0, lat: 13.09 + 40 / 111_320 }), state, c))).toBe(0);
+    expect(breaches(evaluatePosition(at(min(40), { ignition: null, speedKph: 0, lat: 13.09 + 400 / 111_320 }), state, c))).toBe(1);
+  });
+});
+
 describe('parking mode breach', () => {
   it('raises a breach when the ignition comes on, marked as an alarm', () => {
     const c = armed();
