@@ -226,6 +226,11 @@ export function LiveMapPage() {
           following={following}
           onFollowChange={setFollowing}
           onZoomTo={() => controller?.zoomTo(active.objectId)}
+          map={controller?.mapInstance ?? null}
+          onPickObject={(id) => {
+            pick(id);
+            controller?.zoomTo(id);
+          }}
           onClose={() => {
             setActiveId(null);
             setFollowing(false);
