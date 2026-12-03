@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CreditNote, Invoice, Prisma } from '@prisma/client';
-import { CreditNoteDto, CreditNoteRequest, financialYear, formatInr, formatInvoiceNumber, InvoiceCreditsDto, RefundMode, TaxKind } from '@veetracer/shared';
+import { accountsEmails, CreditNoteDto, CreditNoteRequest, financialYear, formatInr, formatInvoiceNumber, InvoiceCreditsDto, RefundMode, TaxKind } from '@veetracer/shared';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -263,7 +263,7 @@ export class CreditNotesService {
       .map((l) => (l ? `<p style="margin:0 0 8px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>` : ''))
       .join('');
     const attachments = [{ filename: this.fileName(cn), content: pdf, contentType: 'application/pdf' }];
-    const recipients = [snap.buyer.email ?? '', s.accountsEmail].filter((r, i, all) => !!r && all.indexOf(r) === i);
+    const recipients = [(snap.buyer.email ?? '').trim().toLowerCase(), ...accountsEmails(s.accountsEmail)].filter((r, i, all) => !!r && all.indexOf(r) === i);
     const errors: string[] = [];
     for (const to of recipients) {
       try {

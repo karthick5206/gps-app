@@ -156,6 +156,11 @@ export type SeatStatus = 'ACTIVE' | 'EXPIRING' | 'GRACE' | 'EXPIRED';
 export const DEFAULT_GRACE_DAYS = 15;
 export const DEFAULT_GST_RATE = 18;
 export const DEFAULT_SAC_CODE = '998314';
+
+/** The accounts e-mail setting may hold several addresses (comma, semicolon or space separated); each gets its own copy. */
+export function accountsEmails(value: string | null | undefined): string[] {
+  return [...new Set((value ?? '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+}
 /** Seats expiring within this many days count as "expiring" (banners, lists, status). */
 export const LICENCE_EXPIRING_DAYS = 20;
 /** Reminder thresholds (days before expiry); 0 = on the day it expires. */
