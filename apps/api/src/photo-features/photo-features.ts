@@ -43,6 +43,7 @@ export function mergePhotoFeatures(current: PhotoFeatures, update: PhotoFeatures
   return {
     personPhotos: typeof update.personPhotos === 'boolean' ? update.personPhotos : current.personPhotos,
     photoNotes: typeof update.photoNotes === 'boolean' ? update.photoNotes : current.photoNotes,
+    nearby: typeof update.nearby === 'boolean' ? update.nearby : current.nearby,
   };
 }
 

@@ -38,22 +38,25 @@ const asyncCode = async (p: Promise<unknown>): Promise<string | undefined> =>
 
 describe('photo feature switches: resolution', () => {
   it('default OFF: no settings, malformed settings, non-true values', () => {
-    expect(photoFeaturesOf(null)).toEqual({ personPhotos: false, photoNotes: false });
-    expect(photoFeaturesOf({})).toEqual({ personPhotos: false, photoNotes: false });
-    expect(photoFeaturesOf({ photos: 'yes' })).toEqual({ personPhotos: false, photoNotes: false });
-    expect(photoFeaturesOf({ photos: { personPhotos: 'true', photoNotes: 1 } })).toEqual({ personPhotos: false, photoNotes: false });
-    expect(photoFeaturesOf([])).toEqual({ personPhotos: false, photoNotes: false });
+    expect(photoFeaturesOf(null)).toEqual({ personPhotos: false, photoNotes: false, nearby: true });
+    expect(photoFeaturesOf({})).toEqual({ personPhotos: false, photoNotes: false, nearby: true });
+    expect(photoFeaturesOf({ photos: 'yes' })).toEqual({ personPhotos: false, photoNotes: false, nearby: true });
+    expect(photoFeaturesOf({ photos: { personPhotos: 'true', photoNotes: 1 } })).toEqual({ personPhotos: false, photoNotes: false, nearby: true });
+    expect(photoFeaturesOf([])).toEqual({ personPhotos: false, photoNotes: false, nearby: true });
   });
 
   it('reads Company.settings.photos and lists the switches that are on', () => {
-    expect(photoFeaturesOf({ photos: { personPhotos: true } })).toEqual({ personPhotos: true, photoNotes: false });
-    expect(companySwitchesOf(ON)).toEqual(['personPhotos', 'photoNotes']);
-    expect(companySwitchesOf({ photos: { photoNotes: true }, features: ['etms'] })).toEqual(['photoNotes']);
+    expect(photoFeaturesOf({ photos: { personPhotos: true } })).toEqual({ personPhotos: true, photoNotes: false, nearby: true });
+    expect(companySwitchesOf(ON)).toEqual(['personPhotos', 'photoNotes', 'nearby']);
+    expect(companySwitchesOf({ photos: { photoNotes: true }, features: ['etms'] })).toEqual(['photoNotes', 'nearby']);
   });
 
   it('a PUT changes only the keys it sends', () => {
-    expect(mergePhotoFeatures({ personPhotos: true, photoNotes: false }, { photoNotes: true })).toEqual({ personPhotos: true, photoNotes: true });
-    expect(mergePhotoFeatures({ personPhotos: true, photoNotes: true }, {})).toEqual({ personPhotos: true, photoNotes: true });
+    expect(mergePhotoFeatures({ personPhotos: true, photoNotes: false, nearby: true }, { photoNotes: true })).toEqual({ personPhotos: true, photoNotes: true, nearby: true });
+    expect(mergePhotoFeatures({ personPhotos: true, photoNotes: true, nearby: true }, {})).toEqual({ personPhotos: true, photoNotes: true, nearby: true });
+    expect(mergePhotoFeatures({ personPhotos: false, photoNotes: false, nearby: true }, { nearby: false }).nearby).toBe(false);
+    expect(photoFeaturesOf({ photos: { nearby: false } }).nearby).toBe(false);
+    expect(companySwitchesOf({ photos: { nearby: false } })).toEqual([]);
   });
 
   it('photo versions are hidden while person photos are off (the photo itself is kept)', () => {

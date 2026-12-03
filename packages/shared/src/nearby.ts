@@ -118,6 +118,8 @@ export interface NearbyRoadRequest {
   objectIds: string[];
 }
 export const NEARBY_ROAD_MAX = 5;
+/** Nearby → Vehicles lists at most this many (nearest first); a normal fleet is shown whole. */
+export const NEARBY_VEHICLES_MAX = 50;
 
 /** "350 m", "1.4 km", "12 km". */
 export function formatDistanceM(m: number): string {

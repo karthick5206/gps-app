@@ -138,7 +138,11 @@ export class CompaniesService {
     const { row, templates } = await this.prisma.$transaction(async (tx) => {
       // F9: the add-on list is written as its own key (atomic jsonb_set), so a concurrent settings save by the company
       // can't undo the switch (e.g. turn ETMS back on after a rollback), and this can't undo theirs.
-      if (features) await setCompanySetting(tx, id, 'features', withFeatures({}, features).features);
+      if (features) {
+        const next = withFeatures({}, features);
+        await setCompanySetting(tx, id, 'features', next.features);
+        await setCompanySetting(tx, id, 'featuresOff', next.featuresOff);
+      }
       // Photo switches: their own key too (a company admin may switch them at the same time from Settings → Features).
       if (photoFeatures) await writePhotoFeatures(tx, id, before.settings, photoFeatures);
       // History archiving switch: its own key, so a company admin's settings save can't undo it.

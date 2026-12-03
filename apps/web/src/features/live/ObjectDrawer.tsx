@@ -1,6 +1,6 @@
 import type { Map as MlMap } from 'maplibre-gl';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { chargeState, DEFAULT_SPEED_LIMIT_KPH, displayStatus, displayStatusLabel, hasPhotoType, personActivity, type DeviceDto, type LiveObject } from '@veetracer/shared';
+import { chargeState, DEFAULT_SPEED_LIMIT_KPH, displayStatus, displayStatusLabel, hasPhotoType, nearbyEnabled, personActivity, SATELLITE_STRENGTH_LABELS, satelliteStrength, type DeviceDto, type LiveObject } from '@veetracer/shared';
 import { CrosshairIcon, HistoryIcon, LocateFixedIcon, LocateIcon, LockIcon, Share2Icon, WrenchIcon, XIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -124,7 +124,7 @@ function Overview({ o, now }: { o: LiveObject; now: number }) {
           {o.doorVoltage != null && <span className="ms-1 font-normal text-muted-foreground">{`(${o.doorVoltage.toFixed(1)} V)`}</span>}
         </Row>
       )}
-      <Row label={t('Satellites')}>{orDash(o.satellites)}</Row>
+      <Row label={t('Satellites')}>{o.satellites === null ? '—' : `${o.satellites} · ${t(SATELLITE_STRENGTH_LABELS[satelliteStrength(o.satellites) ?? 'NONE'])}`}</Row>
       <Row label={t('Speed limit')}>{limit === null ? '—' : o.speedLimitKph === null ? t('{{limit}} km/h (default)', { limit }) : `${limit} km/h`}</Row>
     </dl>
     </>
@@ -245,7 +245,9 @@ export function ObjectDrawer({
 }) {
   const { t } = useTranslation();
   const hasCoords = object.lat !== null;
-  const { can } = useAuth();
+  const { can, me } = useAuth();
+  // Nearby: the Super Admin add-on and the company's own switch (Settings → Features) must both be on.
+  const showNearby = hasCoords && !!me && nearbyEnabled(me.company);
   const { personPhotos } = usePhotoFeatures();
   const [maintenance, setMaintenance] = useState<{ id: string; value: boolean } | null>(null);
   const inMaintenance = maintenance?.id === object.objectId ? maintenance.value : !!object.inMaintenance;
@@ -312,13 +314,13 @@ export function ObjectDrawer({
         {owned && can('objects', 'edit') && <MaintenanceControl objectId={object.objectId} inMaintenance={inMaintenance} onChange={(value) => setMaintenance({ id: object.objectId, value })} />}
       </div>
       <Tabs defaultValue="overview" className="flex min-h-0 flex-1 flex-col">
-        <TabsList className="mx-4 mt-3 w-[calc(100%-2rem)]">
+        <TabsList className="mx-4 mt-3 w-[calc(100%-2rem)] shrink-0 overflow-x-auto [scrollbar-width:none] [&>button]:flex-none [&>button]:px-2.5">
           <TabsTrigger value="overview">{t('Overview')}</TabsTrigger>
           {owned && <TabsTrigger value="device">{t('Device')}</TabsTrigger>}
           {hasVideo && <TabsTrigger value="video">{t('Video')}</TabsTrigger>}
           {canCommand && <TabsTrigger value="commands">{t('Commands')}</TabsTrigger>}
           {owned && can('documents') && object.type === 'VEHICLE' && <TabsTrigger value="documents">{t('Documents')}</TabsTrigger>}
-          {hasCoords && <TabsTrigger value="nearby">{t('Nearby')}</TabsTrigger>}
+          {showNearby && <TabsTrigger value="nearby">{t('Nearby')}</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           <Overview o={object} now={now} />
