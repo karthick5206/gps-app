@@ -1210,13 +1210,13 @@ model Trip {
 
 /// Visit log (visitLog add-on): what the employee marked for a stop of theirs (the stop is matched by its start).
 model VisitNote {
-  objectId    String   @db.Uuid
-  startTime   DateTime @db.Timestamptz(3)
-  companyId   String   @db.Uuid
+  objectId  String   @db.Uuid
+  startTime DateTime @db.Timestamptz(3)
+  companyId String   @db.Uuid
   /// MET | NOT_AVAILABLE | ORDER | OTHER
-  outcome     String
-  note        String?
-  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  outcome   String
+  note      String?
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@id([objectId, startTime])
   @@index([companyId, startTime])
@@ -1806,15 +1806,19 @@ model LicenceOrder {
   @@index([partnerId, createdAt(sort: Desc)])
 }
 
-/// GST tax invoice for one paid order. Numbered consecutively per Indian financial year (InvoiceCounter, gap-free).
-/// supplier / buyer / lines are snapshots so the invoice never changes when settings or profiles are edited.
+/// GST tax invoice for one paid order (kind LICENCE) or a free-form invoice made by a Super Admin (kind GENERAL, no
+/// order: devices, installation, other solutions). Both share one series, numbered consecutively per Indian financial
+/// year (InvoiceCounter, gap-free). supplier / buyer / lines are snapshots so the invoice never changes when settings
+/// or profiles are edited.
 model Invoice {
   id               String    @id @default(uuid()) @db.Uuid
   number           String    @unique
   fy               String
   seq              Int
+  /// LICENCE | GENERAL
+  kind             String    @default("LICENCE")
   issuedAt         DateTime  @db.Timestamptz(3)
-  orderId          String    @unique @db.Uuid
+  orderId          String?   @unique @db.Uuid
   companyId        String?   @db.Uuid
   partnerId        String?   @db.Uuid
   buyerName        String
@@ -1832,17 +1836,25 @@ model Invoice {
   utgstPaise       Int
   igstPaise        Int
   totalPaise       Int
+  /// CASH | UPI | BANK_TRANSFER | CHEQUE | ONLINE, or DUE (general invoice not paid yet: paidAt null, dueAt set).
   paymentMode      String
   paymentReference String?
-  paidAt           DateTime  @db.Timestamptz(3)
+  paidAt           DateTime? @db.Timestamptz(3)
+  dueAt            DateTime? @db.Timestamptz(3)
+  /// ISSUED | CANCELLED (general invoices only; a cancelled invoice keeps its number and counts zero in the GST summary).
+  status           String    @default("ISSUED")
+  cancelledAt      DateTime? @db.Timestamptz(3)
+  cancelReason     String?
+  /// Last correction of a general invoice (same number; earlier versions are in the audit log).
+  editedAt         DateTime? @db.Timestamptz(3)
   pdfFile          String?
   emailedAt        DateTime? @db.Timestamptz(3)
   emailError       String?
   createdAt        DateTime  @default(now()) @db.Timestamptz(3)
 
-  order       LicenceOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  company     Company?     @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  partner     Partner?     @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  order       LicenceOrder? @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  company     Company?      @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  partner     Partner?      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
   creditNotes CreditNote[]
 
   @@unique([fy, seq])
@@ -4975,4 +4987,29 @@ model HistoryImport {
 
   @@index([objectId, createdAt(sort: Desc)])
   @@index([status])
+}
+
+/// Recurring general invoice (Super Admin): every month or year from startOn to endOn, a "payment due" general invoice
+/// is issued from `template` (RecurringTemplate: buyer, lines, GST, notes) by the hourly job, dated nextOn. issuedCount
+/// counts issued invoices (the k-th date = startOn + k periods). status: ACTIVE | PAUSED | ENDED (nextOn null).
+model RecurringInvoice {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String
+  companyId     String?  @db.Uuid
+  template      Json
+  /// MONTHLY | YEARLY
+  frequency     String
+  startOn       String
+  endOn         String
+  nextOn        String?
+  dueDays       Int      @default(7)
+  status        String   @default("ACTIVE")
+  issuedCount   Int      @default(0)
+  lastInvoiceId String?  @db.Uuid
+  lastError     String?
+  createdById   String?  @db.Uuid
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([status, nextOn])
 }

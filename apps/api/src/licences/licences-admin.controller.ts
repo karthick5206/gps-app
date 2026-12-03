@@ -21,6 +21,8 @@ import { Auth, RequirePermission } from '../access/decorators';
 import { AuditService } from '../audit/audit.service';
 import { BillingService, Owner } from './billing.service';
 import { CreditNotesService } from './credit-notes.service';
+import { GeneralInvoicesService } from './general-invoices.service';
+import { RecurringInvoicesService } from './recurring-invoices.service';
 import { InvoicesService } from './invoices.service';
 import { LicenceSettingsService } from './licence-settings.service';
 import { creditNotePdfFile, pdfFile } from './licences.controller';
@@ -29,6 +31,11 @@ import {
   BillingProfileBody,
   CompanyPartnerDto,
   CreditNoteBody,
+  GeneralInvoiceBody,
+  InvoiceCancelBody,
+  RecurringInvoiceBody,
+  RecurringStatusBody,
+  InvoicePaymentBody,
   GrantDto,
   InvoiceQuery,
   InvoicingDto,
@@ -55,6 +62,8 @@ export class LicencesAdminController {
     private readonly invoices: InvoicesService,
     private readonly creditNotes: CreditNotesService,
     private readonly upiPay: UpiService,
+    private readonly general: GeneralInvoicesService,
+    private readonly recurring: RecurringInvoicesService,
   ) {}
 
   private owner(kind: string, id: string): Promise<Owner> {
@@ -169,6 +178,63 @@ export class LicencesAdminController {
   async companyPartner(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CompanyPartnerDto) {
     await this.partners.setCompanyPartner(ctx, id, dto.partnerId);
     return { ok: true };
+  }
+
+  /** General invoice: the PDF as it will look (DRAFT, no number, nothing stored). */
+  @Post('invoices/general/preview') @HttpCode(200) @RequirePermission('sa_licences', 'create')
+  async generalPreview(@Body() dto: GeneralInvoiceBody) {
+    const pdf = await this.general.preview(dto);
+    return new StreamableFile(pdf, { type: 'application/pdf', disposition: 'inline; filename="Invoice-draft.pdf"' });
+  }
+
+  /** General invoice (devices, installation, other solutions): next number of the same series; paid or payment due. */
+  @Post('invoices/general') @RequirePermission('sa_licences', 'create')
+  generalIssue(@Auth() ctx: AuthContext, @Body() dto: GeneralInvoiceBody) {
+    return this.general.issue(ctx, dto);
+  }
+
+  /** The values of a general invoice, to fill the edit form. */
+  @Get('invoices/:id/general') @RequirePermission('sa_licences', 'view')
+  generalGet(@Param('id', ParseUUIDPipe) id: string) {
+    return this.general.input(id);
+  }
+
+  /** Corrects a general invoice: same number; the old version stays in the audit log. */
+  @Put('invoices/:id/general') @RequirePermission('sa_licences', 'edit')
+  generalEdit(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GeneralInvoiceBody) {
+    return this.general.edit(ctx, id, dto);
+  }
+
+  /** Cancels a general invoice: it keeps its number (marked CANCELLED, zero in the GST summary); the series continues. */
+  @Post('invoices/:id/cancel') @HttpCode(200) @RequirePermission('sa_licences', 'edit')
+  invoiceCancel(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InvoiceCancelBody) {
+    return this.general.cancel(ctx, id, dto.reason);
+  }
+
+  @Get('recurring-invoices') @RequirePermission('sa_licences', 'view')
+  recurringList() {
+    return this.recurring.list();
+  }
+
+  @Post('recurring-invoices') @RequirePermission('sa_licences', 'create')
+  recurringCreate(@Auth() ctx: AuthContext, @Body() dto: RecurringInvoiceBody) {
+    return this.recurring.create(ctx, dto);
+  }
+
+  @Put('recurring-invoices/:id') @RequirePermission('sa_licences', 'edit')
+  recurringUpdate(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RecurringInvoiceBody) {
+    return this.recurring.update(ctx, id, dto);
+  }
+
+  @Post('recurring-invoices/:id/status') @HttpCode(200) @RequirePermission('sa_licences', 'edit')
+  recurringStatus(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RecurringStatusBody) {
+    return this.recurring.setStatus(ctx, id, dto.status);
+  }
+
+  /** Records the payment of a "payment due" general invoice. */
+  @Post('invoices/:id/payment') @HttpCode(200) @RequirePermission('sa_licences', 'edit')
+  invoicePayment(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InvoicePaymentBody) {
+    return this.general.recordPayment(ctx, id, dto);
   }
 
   @Get('invoices') @RequirePermission('sa_licences', 'view')

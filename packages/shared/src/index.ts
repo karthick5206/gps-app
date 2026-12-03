@@ -15,6 +15,7 @@ export * from './i18n';
 export * from './brand';
 export * from './developer-api';
 export * from './licences';
+export * from './general-invoice';
 export * from './video';
 export * from './driver-events';
 export * from './system-health';

@@ -45,14 +45,15 @@ export function creditableLines(lines: InvoiceLineSnapshot[], prior: PriorCredit
     const creditedPaise = mine.reduce((a, p) => a + p.amountPaise, 0);
     return {
       lineIndex,
-      type: l.type,
+      // Licence invoices only: credit notes are refused on general invoices.
+      type: l.type!,
       plan: isApiPlan(l.plan) ? l.plan : null,
-      kind: l.kind,
+      kind: l.kind!,
       quantity: l.quantity,
       unitPaise: l.unitPaise,
       amountPaise: l.amountPaise,
-      periodFrom: l.periodFrom,
-      periodTo: l.periodTo,
+      periodFrom: l.periodFrom!,
+      periodTo: l.periodTo!,
       creditedQuantity,
       creditedPaise,
       remainingQuantity: Math.max(0, l.quantity - creditedQuantity),

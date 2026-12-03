@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreditNoteDto, InvoiceDto, ProformaDto, ProformaStatus } from '@veetracer/shared';
-import { DownloadIcon, EyeIcon, FileSpreadsheetIcon, FileTextIcon, QrCodeIcon, HandshakeIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import { DownloadIcon, EyeIcon, FilePlusIcon, FileSpreadsheetIcon, FileTextIcon, QrCodeIcon, HandshakeIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -20,6 +20,8 @@ import { api, downloadFile, errorMessage } from '@/lib/api';
 import { CreditNotesTable, formatDay, InvoicesTable, rupees } from '../shared';
 import { PdfPreviewDialog } from '../PdfPreviewDialog';
 import { CreditNoteDialog } from './CreditNoteDialog';
+import { GeneralInvoiceDialog, type GeneralInvoiceMode } from './GeneralInvoiceDialog';
+import { CancelInvoiceDialog, RecordPaymentDialog, RecurringInvoicesSection } from './RecurringInvoicesSection';
 import { AdminPartnersTab } from './AdminPartnersTab';
 import { AdminPoolsTab, POOLS_QUERY, type PoolRow } from './AdminPoolsTab';
 import { UpiClaimsTab } from './UpiClaimsTab';
@@ -126,6 +128,10 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
   const { can } = useAuth();
   const queryClient = useQueryClient();
   const [crediting, setCrediting] = useState<InvoiceDto | null>(null);
+  const [general, setGeneral] = useState<GeneralInvoiceMode | null>(null);
+  const [paying, setPaying] = useState<InvoiceDto | null>(null);
+  const [cancelling, setCancelling] = useState<InvoiceDto | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['licences', 'admin'] });
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [owner, setOwner] = useState<string | null>(null);
@@ -150,6 +156,12 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
         <Field label={t('Company / partner')} className="min-w-64">
           <Combobox value={owner} onChange={setOwner} options={pools.map((p) => ({ value: `${p.kind}:${p.id}`, label: p.name }))} placeholder={t('All')} />
         </Field>
+        {can('sa_licences', 'create') && (
+          <Button onClick={() => setGeneral({ kind: 'new' })}>
+            <FilePlusIcon />
+            {t('New invoice')}
+          </Button>
+        )}
         {can('sa_licences', 'export') && (
           <div className="ml-auto flex items-end gap-2">
             <Field label={t('GST summary month')} htmlFor="gst-month">
@@ -167,7 +179,12 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
         {q.isPending ? (
           <Skeleton className="m-4 h-32" />
         ) : (
-          <InvoicesTable invoices={q.data ?? []} pdfPath={(id) => `/licences/admin/invoices/${id}/pdf`} showBuyer onCredit={can('sa_licences', 'create') ? setCrediting : undefined} />
+          <InvoicesTable invoices={q.data ?? []} pdfPath={(id) => `/licences/admin/invoices/${id}/pdf`} showBuyer
+            onCredit={can('sa_licences', 'create') ? setCrediting : undefined}
+            onEdit={can('sa_licences', 'edit') ? (inv) => setGeneral({ kind: 'edit', invoice: inv }) : undefined}
+            onPayment={can('sa_licences', 'edit') ? setPaying : undefined}
+            onCancel={can('sa_licences', 'edit') ? setCancelling : undefined}
+          />
         )}
       </Card>
       {!!notes.data?.length && (
@@ -179,8 +196,12 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">{t('Credit notes are numbered in their own series and included in the GST summary as negative rows.')}</p>
+      <RecurringInvoicesSection pools={pools} />
       <ProformasSection companyId={query.companyId} partnerId={query.partnerId} />
-      {crediting && <CreditNoteDialog invoice={crediting} onClose={() => setCrediting(null)} onIssued={() => void queryClient.invalidateQueries({ queryKey: ['licences', 'admin'] })} />}
+      {crediting && <CreditNoteDialog invoice={crediting} onClose={() => setCrediting(null)} onIssued={refresh} />}
+      {general && <GeneralInvoiceDialog mode={general} pools={pools} onClose={() => setGeneral(null)} onSaved={refresh} />}
+      {paying && <RecordPaymentDialog invoice={paying} onClose={() => setPaying(null)} onSaved={refresh} />}
+      {cancelling && <CancelInvoiceDialog invoice={cancelling} onClose={() => setCancelling(null)} onSaved={refresh} />}
     </div>
   );
 }

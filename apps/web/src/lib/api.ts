@@ -237,9 +237,9 @@ export async function downloadCsv(path: string, query: QueryParams, fallbackName
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** GET a binary resource (e.g. an image) through the authorised fetch. */
-export async function fetchBlob(path: string): Promise<Blob> {
-  return (await authorizedFetch(path, {})).blob();
+/** GET a binary resource (e.g. an image) through the authorised fetch; POST when `body` is given (e.g. a draft PDF). */
+export async function fetchBlob(path: string, body?: unknown): Promise<Blob> {
+  return (await authorizedFetch(path, body === undefined ? {} : { method: 'POST', body })).blob();
 }
 
 /** Downloads a file through the authorised fetch (GET, or POST with `body`) and saves it via a temporary link. */

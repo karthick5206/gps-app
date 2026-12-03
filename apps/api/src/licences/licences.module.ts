@@ -5,6 +5,8 @@ import { BillingService } from './billing.service';
 import { UpiService } from './upi.service';
 import { CreditNotesService } from './credit-notes.service';
 import { InvoicesService } from './invoices.service';
+import { GeneralInvoicesService } from './general-invoices.service';
+import { RecurringInvoicesService } from './recurring-invoices.service';
 import { LicencePolicyService } from './licence-policy.service';
 import { LicenceRemindersService } from './licence-reminders.service';
 import { LicenceSettingsService } from './licence-settings.service';
@@ -30,6 +32,8 @@ import { SeatsService } from './seats.service';
     PoolsService,
     PartnersService,
     InvoicesService,
+    GeneralInvoicesService,
+    RecurringInvoicesService,
     BillingService,
     UpiService,
     LicenceRemindersService,

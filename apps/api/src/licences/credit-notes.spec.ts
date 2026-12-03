@@ -49,10 +49,10 @@ describe('credit notes: amounts and GST', () => {
 
 describe('credit notes: seats', () => {
   it('a credited new seat expires now; a renewal falls back to its earlier expiry; a later renewal is kept', () => {
-    expect(revokedExpiry(new Date(YEAR), lines[0].periodFrom, YEAR, NOW).getTime()).toBe(NOW);
-    expect(revokedExpiry(new Date('2027-12-01T00:00:00Z'), lines[1].periodFrom, lines[1].periodTo, NOW).toISOString()).toBe('2026-12-01T00:00:00.000Z');
+    expect(revokedExpiry(new Date(YEAR), lines[0].periodFrom!, YEAR, NOW).getTime()).toBe(NOW);
+    expect(revokedExpiry(new Date('2027-12-01T00:00:00Z'), lines[1].periodFrom!, lines[1].periodTo!, NOW).toISOString()).toBe('2026-12-01T00:00:00.000Z');
     // Renewed once more after the credited purchase: only the credited year comes off.
-    expect(revokedExpiry(new Date('2028-10-19T06:00:00Z'), lines[0].periodFrom, YEAR, NOW).toISOString()).toBe(YEAR);
+    expect(revokedExpiry(new Date('2028-10-19T06:00:00Z'), lines[0].periodFrom!, YEAR, NOW).toISOString()).toBe(YEAR);
   });
 
   it('revokes unassigned seats first and never the same seat twice', () => {
