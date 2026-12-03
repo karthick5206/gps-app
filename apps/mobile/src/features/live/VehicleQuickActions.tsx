@@ -1,7 +1,7 @@
 import type { LiveObject, VideoChannelsDto } from '@veetracer/shared';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { BellIcon, HistoryIcon, ScanFaceIcon, Share2Icon, TerminalIcon, VideoIcon } from 'lucide-react-native';
+import { BellIcon, HistoryIcon, MapPinnedIcon, ScanFaceIcon, Share2Icon, TerminalIcon, VideoIcon } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '@/components/ui';
@@ -24,7 +24,7 @@ export function useHasVideo(o: LiveObject | undefined): boolean {
   return q.isSuccess;
 }
 
-/** One-tap pages for a vehicle: History, Alerts, Share, Commands, Video, Driver events (only those the user may open). */
+/** One-tap pages for a vehicle: History, Alerts, Nearby, Share, Commands, Video, Driver events (only those the user may open). */
 export function useVehicleActions(o: LiveObject): Action[] {
   const { t } = useTranslation();
   const { can } = useAuth();
@@ -33,6 +33,7 @@ export function useVehicleActions(o: LiveObject): Action[] {
   const all: (Action | false)[] = [
     can('history') && { key: 'history', Icon: HistoryIcon, label: t('History'), onPress: () => router.push(`/history/${o.objectId}`) },
     can('alerts') && { key: 'alerts', Icon: BellIcon, label: t('Alerts'), onPress: () => router.push({ pathname: '/alerts', params: { objectId: o.objectId, name } }) },
+    can('live_map') && !o.licenceLocked && o.lat !== null && { key: 'nearby', Icon: MapPinnedIcon, label: t('Nearby'), onPress: () => router.push(`/nearby/${o.objectId}`) },
     !o.licenceLocked && o.lat !== null && { key: 'share', Icon: Share2Icon, label: t('Share'), onPress: () => router.push(`/share/${o.objectId}`) },
     can('live_map', 'command') && { key: 'commands', Icon: TerminalIcon, label: t('Commands'), onPress: () => router.push(`/commands/${o.objectId}`) },
     video && { key: 'video', Icon: VideoIcon, label: t('Video'), onPress: () => router.push({ pathname: '/video/[id]', params: { id: o.objectId, name } }) },

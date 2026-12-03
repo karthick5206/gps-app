@@ -145,6 +145,7 @@ function RootStack() {
           <Stack.Screen name="driver-scores" options={{ title: t('Driver scorecard') }} />
           <Stack.Screen name="ask" options={{ title: t('Ask VeeTrax') }} />
           <Stack.Screen name="share/[id]" options={{ title: t('Share live location') }} />
+          <Stack.Screen name="nearby/[id]" options={{ title: t('Nearby') }} />
           <Stack.Screen name="parking/index" options={{ title: t('Parking mode') }} />
           <Stack.Screen name="parking/[id]" options={{ title: t('Parking mode') }} />
           <Stack.Screen name="geofences/[id]" options={{ title: t('Geofence') }} />
