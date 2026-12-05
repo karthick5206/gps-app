@@ -19,8 +19,10 @@ import { AuditService } from '../audit/audit.service';
 import { odometers } from '../documents/reminder-logic';
 import { HistoryService } from '../history/history.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisKeys } from '../redis/keys';
 import { RedisService } from '../redis/redis.service';
 import { RoutingService } from '../routing/routing.service';
+import { seedFromImport } from './seed-live';
 import { metres, plausibleSnap, pointsAlong, snapCandidate, type SnapPoint } from './road-snap';
 import { localDayKey, tzOffsetMs } from '../summarizer/tz';
 
@@ -257,7 +259,30 @@ export class HistoryImportService {
       details: { vehicle: o.name, file: imp.fileName, points: imp.points, inserted: imp.inserted, from: imp.fromTime.toISOString(), to: imp.toTime?.toISOString() ?? null, oldKm: imp.oldKm, hold: { from: hold.from, until: hold.until }, odometerKm: imp.odometerKm },
     });
     await this.redis.invalidateCache('object').catch(() => undefined);
+    await this.seedLivePosition(o.id);
     return this.dto(id);
+  }
+
+  /**
+   * A vehicle with no position on the live map yet (its tracker has had no GPS fix in VeeTrax) is placed at its last
+   * imported point, see seed-live.ts. Best effort: a failure only means the icon waits for the tracker's first fix.
+   */
+  private async seedLivePosition(objectId: string): Promise<void> {
+    try {
+      const rows = await this.prisma.$queryRaw<{ lat: number; lng: number; t: Date }[]>`
+        SELECT lat, lng, "fixTime" AS t FROM "Position"
+        WHERE "objectId" = ${objectId}::uuid AND attributes ? 'importId' AND valid
+        ORDER BY "fixTime" DESC LIMIT 1`;
+      const p = rows[0];
+      if (!p) return;
+      const [trackRaw, liveRaw] = await this.redis.client.mget(RedisKeys.track(objectId), RedisKeys.live(objectId));
+      const seed = seedFromImport(trackRaw ? JSON.parse(trackRaw) : null, liveRaw ? JSON.parse(liveRaw) : null, { lat: p.lat, lng: p.lng, fixTime: p.t.getTime() });
+      if (seed.track) await this.redis.client.set(RedisKeys.track(objectId), JSON.stringify(seed.track));
+      if (seed.live) await this.redis.client.set(RedisKeys.live(objectId), JSON.stringify(seed.live));
+      if (seed.track || seed.live) this.logger.log(`Vehicle ${objectId}: live map placed at the last imported point (no GPS fix in VeeTrax yet)`);
+    } catch (e) {
+      this.logger.warn(`Vehicle ${objectId}: could not seed the live position: ${(e as Error).message}`);
+    }
   }
 
   /** Deletes exactly the imported points (never VeeTrax's own) and rebuilds the vehicle; the odometer stays. */
