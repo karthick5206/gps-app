@@ -3,7 +3,8 @@ import type { LoginResponse } from '@veetracer/shared';
 import { KeyRoundIcon, SmartphoneIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SwitchRow } from '@/components/form';
 import { Button, Chips, ErrorBanner, Field, Text } from '@/components/ui';
@@ -147,9 +148,10 @@ export default function LoginScreen() {
               value={demo}
               onChange={setDemo}
             />
-            {/* Personal accounts sign up on the web (email code), then sign in here. Hidden in demo mode: demo logins are handed out, not self-created. */}
+            {/* Personal accounts sign up on the web (email code), then sign in here. Hidden in demo mode: demo logins are handed out, not self-created.
+                Opened inside the app (Safari View Controller / Custom Tab), never in the external browser: App Store guideline 4. */}
             {!demo && (
-              <Pressable onPress={() => Linking.openURL(`${server}/signup`).catch(() => undefined)} accessibilityRole="link" style={{ alignSelf: 'center', paddingVertical: SPACE.sm }}>
+              <Pressable onPress={() => void WebBrowser.openBrowserAsync(`${server}/signup`).catch(() => undefined)} accessibilityRole="link" style={{ alignSelf: 'center', paddingVertical: SPACE.sm }}>
                 <Text size="sm">
                   {t('New to VeeTrax?')}{' '}
                   <Text size="sm" weight="600" style={{ color: c.primary }}>
