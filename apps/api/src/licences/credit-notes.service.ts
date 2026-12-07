@@ -1,9 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CreditNote, Invoice, Prisma } from '@prisma/client';
 import { accountsEmails, CreditNoteDto, CreditNoteRequest, financialYear, formatInr, formatInvoiceNumber, InvoiceCreditsDto, RefundMode, TaxKind } from '@veetracer/shared';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { AuthContext } from '../access/auth-context';
 import { AuditService } from '../audit/audit.service';
 import { MailerService } from '../auth/mailer.service';
@@ -13,7 +10,7 @@ import { CreditNoteLineSnapshot, creditableLines, pickSeatsToRevoke, planCredit,
 import { CreditNoteSnapshot, renderCreditNotePdf } from './credit-note-pdf';
 import { nextCreditNoteSeq } from './invoice-numbering';
 import { invoiceDate, InvoiceSnapshot } from './invoice-pdf';
-import { INVOICE_DIR, invoiceDto } from './invoices.service';
+import { invoiceDto, readStoredPdf, storePdf } from './invoices.service';
 import { LicencePolicyService } from './licence-policy.service';
 import { LicenceSettingsService } from './licence-settings.service';
 import { PoolsService } from './pools.service';
@@ -228,15 +225,11 @@ export class CreditNotesService {
 
   /** The PDF: stored on first render under var/invoices/<fy>/ and served from there afterwards. */
   async pdf(cn: CreditNote): Promise<Buffer> {
-    if (cn.pdfFile) {
-      const path = join(INVOICE_DIR, cn.pdfFile);
-      if (existsSync(path)) return readFile(path);
-    }
+    const stored = await readStoredPdf(cn.pdfFile, this.logger);
+    if (stored) return stored;
     const buffer = await renderCreditNotePdf(cn.snapshot as unknown as CreditNoteSnapshot, await this.settings.logo());
     const rel = `${cn.fy}/${this.fileName(cn)}`;
-    await mkdir(join(INVOICE_DIR, cn.fy), { recursive: true });
-    await writeFile(join(INVOICE_DIR, rel), buffer);
-    await this.prisma.creditNote.update({ where: { id: cn.id }, data: { pdfFile: rel } });
+    if (await storePdf(rel, buffer, this.logger)) await this.prisma.creditNote.update({ where: { id: cn.id }, data: { pdfFile: rel } });
     return buffer;
   }
 

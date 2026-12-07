@@ -3,7 +3,7 @@ import { CreditNote, Invoice, LicenceOrder, Prisma } from '@prisma/client';
 import { accountsEmails, discountBeforeTax, financialYear, formatInr, formatInvoiceNumber, gstBreakdown, InvoiceDto, PaymentMode, QuoteLineDto, stateByCode, TaxKind } from '@veetracer/shared';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { MailerService } from '../auth/mailer.service';
 import { CsvColumn, toCsv } from '../common/csv';
 import { APP_ROOT } from '../config/env';
@@ -13,6 +13,34 @@ import { invoiceDate, InvoiceSnapshot, renderInvoicePdf } from './invoice-pdf';
 import { LicenceSettingsService } from './licence-settings.service';
 
 export const INVOICE_DIR = join(APP_ROOT, 'var', 'invoices');
+
+/**
+ * The stored copy of a rendered PDF, or null when there is none or it cannot be read
+ * (e.g. a file left by a root-run script that the API user may not open): the caller re-renders.
+ */
+export async function readStoredPdf(rel: string | null, logger: Logger): Promise<Buffer | null> {
+  if (!rel) return null;
+  const path = join(INVOICE_DIR, rel);
+  if (!existsSync(path)) return null;
+  try {
+    return await readFile(path);
+  } catch (e) {
+    logger.warn(`Stored PDF ${rel} unreadable, re-rendering: ${(e as Error).message}`);
+    return null;
+  }
+}
+
+/** Keep a rendered PDF under var/invoices. Best effort: a storage failure must never block the download. */
+export async function storePdf(rel: string, buffer: Buffer, logger: Logger): Promise<boolean> {
+  try {
+    await mkdir(dirname(join(INVOICE_DIR, rel)), { recursive: true });
+    await writeFile(join(INVOICE_DIR, rel), buffer);
+    return true;
+  } catch (e) {
+    logger.warn(`Could not store PDF ${rel}: ${(e as Error).message}`);
+    return false;
+  }
+}
 
 export function invoiceDto(i: Invoice & { creditNotes?: { totalPaise: number }[] }): InvoiceDto {
   return {
@@ -267,15 +295,11 @@ export class InvoicesService {
 
   /** The invoice PDF: stored on first render under var/invoices/<fy>/ and served from there afterwards. */
   async pdf(inv: Invoice): Promise<Buffer> {
-    if (inv.pdfFile) {
-      const path = join(INVOICE_DIR, inv.pdfFile);
-      if (existsSync(path)) return readFile(path);
-    }
+    const stored = await readStoredPdf(inv.pdfFile, this.logger);
+    if (stored) return stored;
     const buffer = await renderInvoicePdf(inv.lines as unknown as InvoiceSnapshot, await this.settings.logo());
     const rel = `${inv.fy}/${this.fileName(inv)}`;
-    await mkdir(join(INVOICE_DIR, inv.fy), { recursive: true });
-    await writeFile(join(INVOICE_DIR, rel), buffer);
-    await this.prisma.invoice.update({ where: { id: inv.id }, data: { pdfFile: rel } });
+    if (await storePdf(rel, buffer, this.logger)) await this.prisma.invoice.update({ where: { id: inv.id }, data: { pdfFile: rel } });
     return buffer;
   }
 
