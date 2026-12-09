@@ -19,7 +19,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { API_PLANS, type ApiPlan, type ApiPlans, GENERAL_GST_RATES, GENERAL_INVOICE_MAX_LINES, type GeneralGstRate, LICENCE_TYPES, type LicenceType, OFFLINE_PAYMENT_MODES, type OfflinePaymentMode, REFUND_MODES, type RefundMode, type SeatLicenceType } from '@veetracer/shared';
+import { API_PLANS, type ApiPlan, type ApiPlans, EXPENSE_CATEGORIES, EXPENSE_PAYMENT_MODES, type ExpenseCategory, GENERAL_GST_RATES, GENERAL_INVOICE_MAX_LINES, type GeneralGstRate, LICENCE_TYPES, type LicenceType, OFFLINE_PAYMENT_MODES, type OfflinePaymentMode, REFUND_MODES, type RefundMode, type SeatLicenceType } from '@veetracer/shared';
 
 export class PurchaseItemDto {
   @IsIn(LICENCE_TYPES) type!: LicenceType;
@@ -252,4 +252,26 @@ export class RecurringStatusBody {
 
 export class InvoiceCancelBody {
   @IsString() @Length(3, 300) reason!: string;
+}
+
+export class BusinessExpenseBody {
+  @Matches(/^\d{4}-\d{2}-\d{2}$/) spentOn!: string;
+  @IsIn(EXPENSE_CATEGORIES) category!: ExpenseCategory;
+  @IsString() @MaxLength(300) description!: string;
+  @IsString() @MaxLength(200) vendorName!: string;
+  @IsString() @MaxLength(15) vendorGstin!: string;
+  @IsString() @MaxLength(2) vendorStateCode!: string;
+  @IsString() @MaxLength(60) billNumber!: string;
+  @Type(() => Number) @IsInt() @Min(1) amountPaise!: number;
+  @Type(() => Number) @IsIn(GENERAL_GST_RATES) gstRatePct!: GeneralGstRate;
+  @IsBoolean() amountIncludesGst!: boolean;
+  @IsIn(EXPENSE_PAYMENT_MODES) paymentMode!: (typeof EXPENSE_PAYMENT_MODES)[number];
+  @IsString() @MaxLength(120) paymentReference!: string;
+  @IsString() @MaxLength(1000) notes!: string;
+}
+
+export class ExpenseListQuery {
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) from?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) to?: string;
+  @IsOptional() @IsIn(EXPENSE_CATEGORIES) category?: ExpenseCategory;
 }

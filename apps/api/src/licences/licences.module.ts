@@ -2,6 +2,8 @@ import { Global, Module } from '@nestjs/common';
 import { MailerService } from '../auth/mailer.service';
 import { ApiAccessService } from './api-access.service';
 import { BillingService } from './billing.service';
+import { AccountsReportsController, BusinessExpensesController } from './business-expenses.controller';
+import { BusinessExpensesService } from './business-expenses.service';
 import { UpiService } from './upi.service';
 import { CreditNotesService } from './credit-notes.service';
 import { InvoicesService } from './invoices.service';
@@ -22,7 +24,7 @@ import { SeatsService } from './seats.service';
  */
 @Global()
 @Module({
-  controllers: [LicencesController, PartnerLicencesController, LicencesAdminController, LicenceSettingsController, RazorpayWebhookController],
+  controllers: [LicencesController, PartnerLicencesController, LicencesAdminController, LicenceSettingsController, RazorpayWebhookController, BusinessExpensesController, AccountsReportsController],
   providers: [
     LicenceSettingsService,
     ApiAccessService,
@@ -35,6 +37,7 @@ import { SeatsService } from './seats.service';
     GeneralInvoicesService,
     RecurringInvoicesService,
     BillingService,
+    BusinessExpensesService,
     UpiService,
     LicenceRemindersService,
     MailerService,

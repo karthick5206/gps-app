@@ -5013,3 +5013,37 @@ model RecurringInvoice {
 
   @@index([status, nextOn])
 }
+
+/// Business expenses of the platform owner (Super Admin → Licences & Invoices → Expenses), with the vendor bill
+/// (PDF / photo under var/expenses-bills). Amounts in paise; GST split as on the bill (input GST). Soft delete.
+model BusinessExpense {
+  id               String    @id @default(uuid()) @db.Uuid
+  spentOn          String
+  category         String
+  description      String
+  vendorName       String
+  vendorGstin      String?
+  vendorStateCode  String
+  billNumber       String?
+  amountPaise      Int
+  gstRatePct       Int
+  amountIncludesGst Boolean
+  taxablePaise     Int
+  cgstPaise        Int
+  sgstPaise        Int
+  igstPaise        Int
+  totalPaise       Int
+  paymentMode      String
+  paymentReference String?
+  notes            String?
+  billFile         String?
+  billName         String?
+  billType         String?
+  billSize         Int?
+  createdById      String?   @db.Uuid
+  deletedAt        DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([spentOn])
+}

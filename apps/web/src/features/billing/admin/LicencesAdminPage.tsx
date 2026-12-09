@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreditNoteDto, InvoiceDto, ProformaDto, ProformaStatus } from '@veetracer/shared';
-import { DownloadIcon, EyeIcon, FileCheckIcon, FilePlusIcon, FileSpreadsheetIcon, FileTextIcon, PencilIcon, QrCodeIcon, HandshakeIcon, RepeatIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import { BookOpenCheckIcon, DownloadIcon, EyeIcon, FileCheckIcon, FilePlusIcon, FileSpreadsheetIcon, FileTextIcon, PencilIcon, QrCodeIcon, HandshakeIcon, ReceiptIcon, RepeatIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -25,6 +25,8 @@ import { CancelInvoiceDialog, RecordPaymentDialog, RecurringInvoicesSection } fr
 import { AdminPartnersTab } from './AdminPartnersTab';
 import { AdminPoolsTab, POOLS_QUERY, type PoolRow } from './AdminPoolsTab';
 import { UpiClaimsTab } from './UpiClaimsTab';
+import { ExpensesTab } from './ExpensesTab';
+import { AuditorReportsTab } from './AuditorReportsTab';
 import { downloadInvoicesExcel, downloadProformasExcel } from '../invoices-excel';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -258,7 +260,7 @@ export function LicencesAdminPage() {
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['licences', 'admin'] });
   return (
     <div className="w-full space-y-6 p-4 sm:p-6">
-      <PageHeader title={t('Licences & Invoices')} description={t('Licence pools of every company and partner, offline payments, complimentary seats, partners and GST invoices.')} />
+      <PageHeader title={t('Licences & Invoices')} description={t('Licence pools and partners; sales invoices, pro-formas, recurring invoices and expenses; reports for the auditor.')} />
       <Tabs defaultValue="pools">
         <TabsList>
           <TabsTrigger value="pools">
@@ -281,6 +283,14 @@ export function LicencesAdminPage() {
             <RepeatIcon className="size-4" />
             {t('Recurring')}
           </TabsTrigger>
+          <TabsTrigger value="expenses">
+            <ReceiptIcon className="size-4" />
+            {t('Expenses')}
+          </TabsTrigger>
+          <TabsTrigger value="reports">
+            <BookOpenCheckIcon className="size-4" />
+            {t('Reports for auditor')}
+          </TabsTrigger>
           <TabsTrigger value="upi">
             <QrCodeIcon className="size-4" />
             {t('Payments to confirm')}
@@ -300,6 +310,12 @@ export function LicencesAdminPage() {
         </TabsContent>
         <TabsContent value="recurring" className="mt-4">
           <RecurringInvoicesSection pools={pools.data ?? []} />
+        </TabsContent>
+        <TabsContent value="expenses" className="mt-4">
+          <ExpensesTab />
+        </TabsContent>
+        <TabsContent value="reports" className="mt-4">
+          <AuditorReportsTab />
         </TabsContent>
         <TabsContent value="upi" className="mt-4">
           <UpiClaimsTab />

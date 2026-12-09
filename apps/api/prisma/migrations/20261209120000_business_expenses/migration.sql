@@ -1,0 +1,32 @@
+-- Business expenses of the platform owner, with the vendor bill (Licences & Invoices → Expenses).
+CREATE TABLE "BusinessExpense" (
+    "id" UUID NOT NULL,
+    "spentOn" TEXT NOT NULL,
+    "category" TEXT NOT NULL,
+    "description" TEXT NOT NULL,
+    "vendorName" TEXT NOT NULL,
+    "vendorGstin" TEXT,
+    "vendorStateCode" TEXT NOT NULL,
+    "billNumber" TEXT,
+    "amountPaise" INTEGER NOT NULL,
+    "gstRatePct" INTEGER NOT NULL,
+    "amountIncludesGst" BOOLEAN NOT NULL,
+    "taxablePaise" INTEGER NOT NULL,
+    "cgstPaise" INTEGER NOT NULL,
+    "sgstPaise" INTEGER NOT NULL,
+    "igstPaise" INTEGER NOT NULL,
+    "totalPaise" INTEGER NOT NULL,
+    "paymentMode" TEXT NOT NULL,
+    "paymentReference" TEXT,
+    "notes" TEXT,
+    "billFile" TEXT,
+    "billName" TEXT,
+    "billType" TEXT,
+    "billSize" INTEGER,
+    "createdById" UUID,
+    "deletedAt" TIMESTAMPTZ(3),
+    "createdAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMPTZ(3) NOT NULL,
+    CONSTRAINT "BusinessExpense_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "BusinessExpense_spentOn_idx" ON "BusinessExpense"("spentOn");

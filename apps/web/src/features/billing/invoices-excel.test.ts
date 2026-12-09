@@ -36,3 +36,29 @@ test('due and cancelled invoices', () => {
   assert.equal(cancelled.Total, 0);
   assert.equal(cancelled['Cancel reason'], 'Wrong buyer');
 });
+
+test('period presets follow India time, Indian quarters and financial years', async () => {
+  const { presetRange } = await import('./invoices-excel.ts');
+  const now = Date.parse('2026-12-10T10:00:00+05:30');
+  assert.deepEqual(presetRange('this-month', now), { from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(presetRange('last-month', now), { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepEqual(presetRange('this-quarter', now), { from: '2026-10-01', to: '2026-12-31' });
+  assert.deepEqual(presetRange('last-quarter', now), { from: '2026-07-01', to: '2026-09-30' });
+  assert.deepEqual(presetRange('this-fy', now), { from: '2026-04-01', to: '2027-03-31' });
+  assert.deepEqual(presetRange('last-fy', now), { from: '2025-04-01', to: '2026-03-31' });
+  const feb = Date.parse('2027-02-15T10:00:00+05:30');
+  assert.deepEqual(presetRange('this-quarter', feb), { from: '2027-01-01', to: '2027-03-31' });
+  assert.deepEqual(presetRange('last-quarter', feb), { from: '2026-10-01', to: '2026-12-31' });
+  assert.deepEqual(presetRange('last-month', Date.parse('2027-01-05T10:00:00+05:30')), { from: '2026-12-01', to: '2026-12-31' });
+});
+
+test('auditor summary: cancelled invoices count zero, credit notes and input GST reduce GST payable', async () => {
+  const { accountsSummary } = await import('./invoices-excel.ts');
+  const credit = { taxablePaise: 10_000, cgstPaise: 900, sgstPaise: 900, utgstPaise: 0, igstPaise: 0, totalPaise: 11_800 };
+  const expense = { taxablePaise: 100_000, cgstPaise: 9_000, sgstPaise: 9_000, igstPaise: 0, totalPaise: 118_000 };
+  const s = accountsSummary([base, { ...base, id: '2', status: 'CANCELLED' }], [credit as never], [expense as never]);
+  assert.equal(s.salesTaxable, 169_492);
+  assert.equal(s.outputGst, 30_508);
+  assert.equal(s.gstPayable, 30_508 - 1_800 - 18_000);
+  assert.equal(s.profitBeforeTax, 169_492 - 10_000 - 100_000);
+});
