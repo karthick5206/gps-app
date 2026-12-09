@@ -12,8 +12,8 @@ import {
   type SeatStatus,
   type SeatSummaryDto,
 } from '@veetracer/shared';
-import { BanIcon, CarIcon, CctvIcon, CodeIcon, DownloadIcon, FileMinusIcon, FileTextIcon, FuelIcon, IndianRupeeIcon, LockIcon, PencilIcon, SmartphoneIcon, UserIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { BanIcon, CarIcon, CctvIcon, CodeIcon, DownloadIcon, EyeIcon, FileMinusIcon, FileTextIcon, FuelIcon, IndianRupeeIcon, LockIcon, PencilIcon, SmartphoneIcon, UserIcon } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { downloadFile, errorMessage } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { PdfPreviewDialog } from './PdfPreviewDialog';
 
 export const rupees = (paise: number) => `₹${formatInr(paise)}`;
 
@@ -157,12 +158,16 @@ export function InvoicesTable({
   onCancel?: (inv: InvoiceDto) => void;
 }) {
   const { t } = useTranslation();
+  const [viewing, setViewing] = useState<InvoiceDto | null>(null);
+  const fileName = (inv: InvoiceDto) => `Invoice-${inv.number.replace(/\//g, '-')}.pdf`;
   const download = useMutation({
-    mutationFn: (inv: InvoiceDto) => downloadFile(pdfPath(inv.id), `Invoice-${inv.number.replace(/\//g, '-')}.pdf`),
+    mutationFn: (inv: InvoiceDto) => downloadFile(pdfPath(inv.id), fileName(inv)),
     onError: (err) => toast.error(errorMessage(err)),
   });
   if (!invoices.length) return <EmptyState icon={FileTextIcon} title={t('No invoices yet')} description={t('An invoice is issued and e-mailed for every payment.')} />;
   return (
+    <>
+    {viewing && <PdfPreviewDialog path={pdfPath(viewing.id)} title={t('Invoice {{number}}', { number: viewing.number })} fileName={fileName(viewing)} onClose={() => setViewing(null)} />}
     <Table>
       <TableHeader>
         <TableRow>
@@ -241,6 +246,10 @@ export function InvoicesTable({
                     {t('Credit note')}
                   </Button>
                 )}
+                <Button size="sm" variant="ghost" onClick={() => setViewing(inv)}>
+                  <EyeIcon />
+                  {t('View')}
+                </Button>
                 <Button size="sm" variant="outline" disabled={download.isPending} onClick={() => download.mutate(inv)}>
                   {download.isPending && download.variables?.id === inv.id ? <Spinner /> : <DownloadIcon />}
                   {t('PDF')}
@@ -252,6 +261,7 @@ export function InvoicesTable({
         })}
       </TableBody>
     </Table>
+    </>
   );
 }
 

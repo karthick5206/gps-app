@@ -25,6 +25,7 @@ import { CancelInvoiceDialog, RecordPaymentDialog, RecurringInvoicesSection } fr
 import { AdminPartnersTab } from './AdminPartnersTab';
 import { AdminPoolsTab, POOLS_QUERY, type PoolRow } from './AdminPoolsTab';
 import { UpiClaimsTab } from './UpiClaimsTab';
+import { downloadInvoicesExcel } from '../invoices-excel';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
@@ -144,6 +145,10 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
     mutationFn: () => downloadFile(`/licences/admin/gst-summary?month=${month}`, `gst-summary-${month}.csv`),
     onError: (err) => toast.error(errorMessage(err)),
   });
+  const exportExcel = useMutation({
+    mutationFn: () => downloadInvoicesExcel(q.data ?? [], `invoices${from ? `-from-${from}` : ''}${to ? `-to-${to}` : ''}.xlsx`),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
@@ -160,6 +165,12 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
           <Button onClick={() => setGeneral({ kind: 'new' })}>
             <FilePlusIcon />
             {t('New invoice')}
+          </Button>
+        )}
+        {can('sa_licences', 'export') && (
+          <Button variant="outline" disabled={!q.data?.length || exportExcel.isPending} onClick={() => exportExcel.mutate()} title={t('The invoices listed below, with the dates and company chosen')}>
+            {exportExcel.isPending ? <Spinner /> : <FileSpreadsheetIcon />}
+            {t('Download Excel')}
           </Button>
         )}
         {can('sa_licences', 'export') && (
