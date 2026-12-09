@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   GENERAL_GST_RATES,
+  GENERAL_PROFORMA_VALID_DAYS,
   generalInvoiceTotals,
   INDIAN_STATES,
   OFFLINE_PAYMENT_MODES,
@@ -8,9 +9,11 @@ import {
   toPaise,
   type BillingProfileDto,
   type GeneralInvoiceInput,
+  type GeneralProformaInput,
   type InvoiceDto,
   type InvoicingSettingsDto,
   type OfflinePaymentMode,
+  type ProformaDto,
   type RecurringFrequency,
   type RecurringInvoiceDto,
   type RecurringInvoiceInput,
@@ -62,6 +65,8 @@ interface FormState {
   startOn: string;
   endOn: string;
   dueDays: string;
+  // Pro-formas only.
+  validDays: string;
 }
 
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
@@ -78,7 +83,7 @@ function blank(): FormState {
     gstRatePct: 18,
     ratesIncludeGst: false,
     notes: '',
-    sendEmail: true,
+    sendEmail: false,
     issuedOn: d,
     paymentMode: 'DUE',
     paymentReference: '',
@@ -89,6 +94,7 @@ function blank(): FormState {
     startOn: d,
     endOn: '',
     dueDays: '7',
+    validDays: String(GENERAL_PROFORMA_VALID_DAYS),
   };
 }
 
@@ -123,12 +129,24 @@ function invoiceBody(f: FormState): GeneralInvoiceInput {
   };
 }
 
+function proformaBody(f: FormState): GeneralProformaInput {
+  const { companyId, buyer, lines, gstRatePct, ratesIncludeGst, notes } = invoiceBody(f);
+  return { companyId, buyer, lines, gstRatePct, ratesIncludeGst, notes, validDays: Number(f.validDays) };
+}
+
 function scheduleBody(f: FormState): RecurringInvoiceInput {
   const { companyId, buyer, lines, gstRatePct, ratesIncludeGst, notes, sendEmail } = invoiceBody(f);
   return { name: f.name, template: { companyId, buyer, lines, gstRatePct, ratesIncludeGst, notes, sendEmail }, frequency: f.frequency, startOn: f.startOn, endOn: f.endOn, dueDays: Number(f.dueDays) };
 }
 
-export type GeneralInvoiceMode = { kind: 'new' } | { kind: 'edit'; invoice: InvoiceDto } | { kind: 'schedule'; schedule: RecurringInvoiceDto | null };
+export type GeneralInvoiceMode =
+  | { kind: 'new' }
+  | { kind: 'edit'; invoice: InvoiceDto }
+  | { kind: 'schedule'; schedule: RecurringInvoiceDto | null }
+  /** New (null) or edit a general pro-forma. */
+  | { kind: 'proforma'; proforma: ProformaDto | null }
+  /** Payment received for a general pro-forma: issue its tax invoice. */
+  | { kind: 'convert'; proforma: ProformaDto };
 
 /**
  * Super Admin: a general GST invoice (devices, installation, other solutions) — new, correcting an issued one (same
@@ -155,6 +173,19 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
     enabled: !!editId,
     queryFn: ({ signal }) => api.get<GeneralInvoiceInput & { number: string }>(`/licences/admin/invoices/${editId}/general`, undefined, signal),
   });
+  const proformaId = mode.kind === 'convert' ? mode.proforma.id : mode.kind === 'proforma' && mode.proforma ? mode.proforma.id : null;
+  const existingPf = useQuery({
+    queryKey: ['licences', 'admin', 'proforma-general', proformaId],
+    enabled: !!proformaId,
+    queryFn: ({ signal }) => api.get<GeneralProformaInput & { number: string }>(`/licences/admin/proformas/${proformaId}/general`, undefined, signal),
+  });
+  useEffect(() => {
+    const d = existingPf.data;
+    if (!d) return;
+    const base = { ...fromInput({ ...d, issuedOn: '', paymentMode: 'DUE', paymentReference: '', paidOn: '', dueOn: '', sendEmail: false }), validDays: String(d.validDays) };
+    // Converting: paid today by default (the usual case: the payment has just come in).
+    setF((s) => ({ ...s, ...base, ...(mode.kind === 'convert' ? { paymentMode: 'UPI' as const, issuedOn: today(), paidOn: today() } : {}) }));
+  }, [existingPf.data, mode.kind]);
   useEffect(() => {
     const d = existing.data;
     if (d) setF((s) => ({ ...s, ...fromInput(d), sendEmail: false, issuedOn: d.issuedOn, paymentMode: d.paymentMode, paymentReference: d.paymentReference, paidOn: d.paidOn || today(), dueOn: d.dueOn || addDays(d.issuedOn, 7) }));
@@ -179,7 +210,7 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
   });
 
   const showPreview = useMutation({
-    mutationFn: () => fetchBlob('/licences/admin/invoices/general/preview', invoiceBody(mode.kind === 'schedule' ? { ...f, issuedOn: f.startOn <= today() ? f.startOn : today(), paymentMode: 'DUE', dueOn: addDays(f.startOn <= today() ? f.startOn : today(), Number(f.dueDays) || 0) } : f)),
+    mutationFn: () => mode.kind === 'proforma' ? fetchBlob('/licences/admin/proformas/general/preview', proformaBody(f)) : fetchBlob('/licences/admin/invoices/general/preview', invoiceBody(mode.kind === 'schedule' ? { ...f, issuedOn: f.startOn <= today() ? f.startOn : today(), paymentMode: 'DUE', dueOn: addDays(f.startOn <= today() ? f.startOn : today(), Number(f.dueDays) || 0) } : f)),
     onSuccess: (blob) => {
       if (blob.type !== 'application/pdf') {
         void blob.text().then((txt) => {
@@ -201,11 +232,18 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
     mutationFn: async () => {
       if (mode.kind === 'new') return api.post<InvoiceDto>('/licences/admin/invoices/general', invoiceBody(f));
       if (mode.kind === 'edit') return api.put<InvoiceDto>(`/licences/admin/invoices/${mode.invoice.id}/general`, invoiceBody(f));
+      if (mode.kind === 'convert') return api.post<InvoiceDto>(`/licences/admin/proformas/${mode.proforma.id}/convert`, invoiceBody(f));
+      if (mode.kind === 'proforma') {
+        return mode.proforma
+          ? api.put<{ number: string }>(`/licences/admin/proformas/${mode.proforma.id}/general`, proformaBody(f))
+          : api.post<{ number: string }>('/licences/admin/proformas/general', proformaBody(f));
+      }
       if (mode.schedule) return api.put<RecurringInvoiceDto>(`/licences/admin/recurring-invoices/${mode.schedule.id}`, scheduleBody(f));
       return api.post<RecurringInvoiceDto>('/licences/admin/recurring-invoices', scheduleBody(f));
     },
     onSuccess: (r) => {
       if (mode.kind === 'schedule') toast.success(t('Schedule saved'));
+      else if (mode.kind === 'proforma') toast.success(t('Pro-forma {{number}} saved', { number: (r as { number: string }).number }));
       else toast.success(t('Invoice {{number}} saved', { number: (r as InvoiceDto).number }));
       onSaved();
       onClose();
@@ -213,9 +251,16 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
   });
 
   const schedule = mode.kind === 'schedule';
+  const proforma = mode.kind === 'proforma';
   const title =
-    mode.kind === 'new' ? t('New invoice') : mode.kind === 'edit' ? t('Edit invoice {{number}}', { number: mode.invoice.number }) : mode.schedule ? t('Edit recurring invoice') : t('New recurring invoice');
-  const ready = !editId || !!existing.data;
+    mode.kind === 'proforma'
+      ? mode.proforma
+        ? t('Edit pro-forma {{number}}', { number: mode.proforma.number })
+        : t('New pro-forma')
+      : mode.kind === 'convert'
+        ? t('Tax invoice for pro-forma {{number}}', { number: mode.proforma.number })
+        : mode.kind === 'new' ? t('New invoice') : mode.kind === 'edit' ? t('Edit invoice {{number}}', { number: mode.invoice.number }) : mode.schedule ? t('Edit recurring invoice') : t('New recurring invoice');
+  const ready = (!editId || !!existing.data) && (!proformaId || !!existingPf.data);
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -223,7 +268,11 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {schedule
+            {proforma
+              ? t('A quote before payment, not a tax invoice: any items, for a customer company or anyone. Numbered in the pro-forma series. It is not e-mailed.')
+              : mode.kind === 'convert'
+                ? t('The payment has come in: issue the GST tax invoice (next number of the invoice series). The pro-forma is marked Paid and linked to it.')
+                : schedule
               ? t('Each invoice is issued automatically on its date as "payment due", with the next number of the invoice series.')
               : mode.kind === 'edit'
                 ? t('The invoice keeps its number. The PDF is made again; the old version stays in the audit log.')
@@ -232,6 +281,7 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
         </DialogHeader>
         <DialogBody className="space-y-5">
           {existing.isError && <FormError message={errorMessage(existing.error)} />}
+          {existingPf.isError && <FormError message={errorMessage(existingPf.error)} />}
           {!ready ? (
             <Skeleton className="h-96" />
           ) : (
@@ -410,7 +460,15 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
                 </div>
               </section>
 
-              {!schedule && (
+              {proforma && (
+                <section className="grid gap-3 sm:grid-cols-4">
+                  <Field label={t('Valid for (days)')} htmlFor="gi-valid" required hint={t('From the pro-forma date')}>
+                    <Input id="gi-valid" type="number" min={1} max={365} value={f.validDays} onChange={(e) => set({ validDays: e.target.value })} />
+                  </Field>
+                </section>
+              )}
+
+              {!schedule && !proforma && (
                 <section className="grid gap-3 sm:grid-cols-4">
                   <Field label={t('Invoice date')} htmlFor="gi-date" required hint={t('Not before the last invoice; not in the future')}>
                     <Input id="gi-date" type="date" max={today()} value={f.issuedOn} onChange={(e) => set({ issuedOn: e.target.value })} />
@@ -421,7 +479,7 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="DUE">{t('Payment due')}</SelectItem>
+                        {mode.kind !== 'convert' && <SelectItem value="DUE">{t('Payment due')}</SelectItem>}
                         {OFFLINE_PAYMENT_MODES.map((m) => (
                           <SelectItem key={m} value={m}>
                             {t('Paid')} · {t(PAYMENT_MODE_LABELS[m])}
@@ -450,7 +508,7 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
               <Field label={t('Notes on the invoice (optional)')} htmlFor="gi-notes">
                 <Textarea id="gi-notes" rows={2} maxLength={1000} value={f.notes} onChange={(e) => set({ notes: e.target.value })} />
               </Field>
-              <div className="flex items-center gap-2">
+              <div className={proforma ? 'hidden' : 'flex items-center gap-2'}>
                 <Checkbox id="gi-mail" checked={f.sendEmail} onCheckedChange={(v) => set({ sendEmail: v === true })} />
                 <Label htmlFor="gi-mail">{schedule ? t('E-mail each invoice to the customer') : mode.kind === 'edit' ? t('E-mail the corrected invoice to the customer') : t('E-mail the invoice to the customer')}</Label>
               </div>
@@ -468,7 +526,7 @@ export function GeneralInvoiceDialog({ mode, pools, onClose, onSaved }: { mode: 
           </Button>
           <Button disabled={!ready || save.isPending} onClick={() => save.mutate()}>
             {save.isPending && <Spinner />}
-            {mode.kind === 'new' ? t('Issue invoice') : schedule ? t('Save schedule') : t('Save changes')}
+            {mode.kind === 'new' || mode.kind === 'convert' ? t('Issue invoice') : schedule ? t('Save schedule') : proforma && !mode.proforma ? t('Save pro-forma') : t('Save changes')}
           </Button>
         </DialogFooter>
       </DialogContent>

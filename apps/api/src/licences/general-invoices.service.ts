@@ -7,6 +7,7 @@ import {
   GENERAL_INVOICE_MAX_LINES,
   generalInvoiceTotals,
   GeneralInvoiceInput,
+  GeneralProformaInput,
   gstinError,
   InvoiceDto,
   InvoicePaymentInput,
@@ -375,5 +376,124 @@ export class GeneralInvoicesService {
     });
     await this.invoices.pdf(updated).catch((e: Error) => this.logger.warn(`Invoice ${updated.number} PDF failed: ${e.message}`));
     return invoiceDto(updated);
+  }
+
+  // ───────────── General pro-formas (any items; not tax invoices) ─────────────
+
+  /** Checks a pro-forma request with the general-invoice rules (as if issued today, payment due). */
+  private normaliseProforma(dto: GeneralProformaInput, today: string): { d: GeneralInvoiceInput; validDays: number } {
+    const validDays = Math.round(Number(dto.validDays));
+    if (!Number.isFinite(validDays) || validDays < 1 || validDays > 365) throw new BadRequestException('Valid for must be 1 to 365 days');
+    const d = normaliseGeneral({ ...dto, issuedOn: today, paymentMode: 'DUE', paymentReference: '', paidOn: '', dueOn: today, sendEmail: false }, today);
+    return { d, validDays };
+  }
+
+  /** The printed pro-forma: the general-invoice layout, marked pro-forma (valid until; no payment line). */
+  private async proformaSnapshot(d: GeneralInvoiceInput, meta: { number: string; issuedAt: Date; validUntil: Date; draft?: boolean }): Promise<InvoiceSnapshot> {
+    const snap = await this.snapshot(d, { number: meta.number, issuedAt: meta.issuedAt, draft: meta.draft });
+    return { ...snap, proforma: { validUntil: meta.validUntil.toISOString() }, paymentMode: 'BANK_TRANSFER', paymentReference: null, paidAt: meta.issuedAt.toISOString(), dueAt: null };
+  }
+
+  /** The pro-forma PDF as it will look (DRAFT number), nothing stored. */
+  async proformaPreview(dto: GeneralProformaInput): Promise<Buffer> {
+    const now = Date.now();
+    const { d, validDays } = this.normaliseProforma(dto, istDay(now));
+    const snap = await this.proformaSnapshot(d, { number: 'DRAFT (number given when saved)', issuedAt: new Date(now), validUntil: new Date(now + validDays * 86_400_000), draft: true });
+    return renderInvoicePdf(snap, await this.settings.logo());
+  }
+
+  /** New general pro-forma: next number of the <prefix>/PI/<FY>/<seq> series shared with licence pro-formas. Never e-mailed here. */
+  async createProforma(ctx: AuthContext, dto: GeneralProformaInput): Promise<{ id: string; number: string }> {
+    const now = Date.now();
+    const { d, validDays } = this.normaliseProforma(dto, istDay(now));
+    if (d.companyId && !(await this.prisma.company.findUnique({ where: { id: d.companyId }, select: { id: true } }))) throw new NotFoundException('Company not found');
+    const s = await this.settings.get();
+    const issuedAt = new Date(now);
+    const validUntil = new Date(now + validDays * 86_400_000);
+    const fy = financialYear(issuedAt);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const last = await this.prisma.licenceProforma.aggregate({ where: { fy }, _max: { seq: true } });
+      const seq = (last._max.seq ?? 0) + 1;
+      const number = `${s.invoicePrefix}/PI/${fy}/${String(seq).padStart(4, '0')}`;
+      const snap = await this.proformaSnapshot(d, { number, issuedAt, validUntil });
+      try {
+        const row = await this.prisma.licenceProforma.create({
+          data: {
+            number,
+            fy,
+            seq,
+            companyId: d.companyId,
+            buyerName: snap.buyer.name,
+            issuedAt,
+            validUntil,
+            totalPaise: snap.totalPaise,
+            discountPaise: 0,
+            request: { items: [], renewSeatIds: [], discountPaise: 0, general: true } as Prisma.InputJsonValue,
+            snapshot: snap as unknown as Prisma.InputJsonValue,
+            createdById: ctx.userId,
+          },
+        });
+        await this.audit.record(ctx, { action: 'CREATE', entity: 'licence_proforma', entityId: row.id, details: { number, general: true, buyer: snap.buyer.name, totalPaise: snap.totalPaise } });
+        return { id: row.id, number };
+      } catch (e) {
+        // Two pro-formas at the same moment took the same number: take the next one.
+        if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002')) throw e;
+      }
+    }
+    throw new BadRequestException('Could not number the pro-forma; try again');
+  }
+
+  private async generalProforma(id: string) {
+    const row = await this.prisma.licenceProforma.findUnique({ where: { id } });
+    if (!row || !(row.request as { general?: boolean } | null)?.general) throw new NotFoundException('General pro-forma not found');
+    return row;
+  }
+
+  /** The values of a general pro-forma, to fill the edit / convert form. */
+  async proformaInput(id: string): Promise<GeneralProformaInput & { number: string; status: string }> {
+    const row = await this.generalProforma(id);
+    const s = row.snapshot as unknown as InvoiceSnapshot;
+    return {
+      number: row.number,
+      status: row.status,
+      companyId: row.companyId,
+      buyer: { name: s.buyer.name, address: s.buyer.addressLines.join('\n'), city: s.buyer.city ?? '', stateCode: s.buyer.stateCode, pin: s.buyer.pin ?? '', gstin: s.buyer.gstin ?? '', email: s.buyer.email ?? '' },
+      lines: s.lines.map((l) => ({ description: l.description ?? '', hsnSac: l.hsnSac ?? '', quantity: l.quantity, unit: l.unit ?? '', ratePaise: l.unitPaise })),
+      gstRatePct: s.gstRatePct as GeneralInvoiceInput['gstRatePct'],
+      ratesIncludeGst: !!s.general?.ratesIncludeGst,
+      notes: s.notes ?? '',
+      validDays: Math.max(1, Math.round((row.validUntil.getTime() - row.issuedAt.getTime()) / 86_400_000)),
+    };
+  }
+
+  /** Corrects an open general pro-forma: same number and date; validity counted from its date. Old values audited. */
+  async editProforma(ctx: AuthContext, id: string, dto: GeneralProformaInput): Promise<{ id: string; number: string }> {
+    const row = await this.generalProforma(id);
+    if (row.status !== 'OPEN') throw new BadRequestException(row.status === 'PAID' ? 'This pro-forma is already paid' : 'This pro-forma is cancelled');
+    const { d, validDays } = this.normaliseProforma(dto, istDay(Date.now()));
+    if (d.companyId && !(await this.prisma.company.findUnique({ where: { id: d.companyId }, select: { id: true } }))) throw new NotFoundException('Company not found');
+    const validUntil = new Date(row.issuedAt.getTime() + validDays * 86_400_000);
+    const snap = await this.proformaSnapshot(d, { number: row.number, issuedAt: row.issuedAt, validUntil });
+    const before = await this.proformaInput(id);
+    await this.prisma.licenceProforma.update({
+      where: { id },
+      data: { companyId: d.companyId, buyerName: snap.buyer.name, validUntil, totalPaise: snap.totalPaise, snapshot: snap as unknown as Prisma.InputJsonValue },
+    });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'licence_proforma', entityId: id, before: before as unknown as Record<string, unknown>, after: { ...d, validDays } as unknown as Record<string, unknown> });
+    return { id, number: row.number };
+  }
+
+  /**
+   * Payment received for a general pro-forma: issues the general tax invoice (the values may be corrected on the way) and
+   * marks the pro-forma Paid, linked to it.
+   */
+  async convertProforma(ctx: AuthContext, id: string, dto: GeneralInvoiceInput): Promise<InvoiceDto> {
+    const row = await this.generalProforma(id);
+    if (row.status !== 'OPEN') throw new BadRequestException(row.status === 'PAID' ? 'This pro-forma is already paid' : 'This pro-forma is cancelled');
+    if (dto.paymentMode === 'DUE') throw new BadRequestException('Choose how it was paid');
+    const inv = await this.issue(ctx, dto);
+    await this.prisma.licenceProforma.update({ where: { id }, data: { status: 'PAID', invoiceId: inv.id } });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'licence_proforma', entityId: id, details: { number: row.number, status: 'PAID', invoice: inv.number } });
+    return inv;
   }
 }

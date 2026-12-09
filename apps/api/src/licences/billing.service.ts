@@ -325,6 +325,7 @@ export class BillingService {
         status: r.status === 'OPEN' && r.validUntil.getTime() < now ? 'EXPIRED' : (r.status as ProformaStatus),
         invoiceId: r.invoiceId,
         invoiceNumber: r.invoiceId ? (num.get(r.invoiceId) ?? null) : null,
+        general: !!(r.request as { general?: boolean } | null)?.general,
       };
     });
   }

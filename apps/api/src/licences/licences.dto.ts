@@ -211,6 +211,16 @@ export class GeneralInvoiceBody {
   @IsBoolean() sendEmail!: boolean;
 }
 
+export class GeneralProformaBody {
+  @IsOptional() @IsUUID() companyId!: string | null;
+  @ValidateNested() @Type(() => GeneralInvoiceBuyerDto) buyer!: GeneralInvoiceBuyerDto;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(GENERAL_INVOICE_MAX_LINES) @ValidateNested({ each: true }) @Type(() => GeneralInvoiceLineDto) lines!: GeneralInvoiceLineDto[];
+  @Type(() => Number) @IsIn(GENERAL_GST_RATES) gstRatePct!: GeneralGstRate;
+  @IsBoolean() ratesIncludeGst!: boolean;
+  @IsString() @MaxLength(1000) notes!: string;
+  @Type(() => Number) @IsInt() @Min(1) @Max(365) validDays!: number;
+}
+
 export class InvoicePaymentBody {
   @IsIn(OFFLINE_PAYMENT_MODES) paymentMode!: OfflinePaymentMode;
   @IsString() @MaxLength(120) paymentReference!: string;

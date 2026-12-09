@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreditNoteDto, InvoiceDto, ProformaDto, ProformaStatus } from '@veetracer/shared';
-import { DownloadIcon, EyeIcon, FilePlusIcon, FileSpreadsheetIcon, FileTextIcon, QrCodeIcon, HandshakeIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
+import { DownloadIcon, EyeIcon, FileCheckIcon, FilePlusIcon, FileSpreadsheetIcon, FileTextIcon, PencilIcon, QrCodeIcon, HandshakeIcon, RepeatIcon, ShieldCheckIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -25,7 +25,7 @@ import { CancelInvoiceDialog, RecordPaymentDialog, RecurringInvoicesSection } fr
 import { AdminPartnersTab } from './AdminPartnersTab';
 import { AdminPoolsTab, POOLS_QUERY, type PoolRow } from './AdminPoolsTab';
 import { UpiClaimsTab } from './UpiClaimsTab';
-import { downloadInvoicesExcel } from '../invoices-excel';
+import { downloadInvoicesExcel, downloadProformasExcel } from '../invoices-excel';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
@@ -37,11 +37,13 @@ const PROFORMA_STATUS: Record<ProformaStatus, { label: string; variant: 'default
 };
 
 /** Saved pro-forma invoices (before payment): view on screen, download, cancel. Paid ones link to their tax invoice. */
-function ProformasSection({ companyId, partnerId }: { companyId?: string; partnerId?: string }) {
+function ProformasSection({ companyId, partnerId, pools }: { companyId?: string; partnerId?: string; pools: PoolRow[] }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const queryClient = useQueryClient();
   const [shown, setShown] = useState<ProformaDto | null>(null);
+  const [dialog, setDialog] = useState<GeneralInvoiceMode | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ['licences', 'admin'] });
   const q = useQuery({
     queryKey: ['licences', 'admin', 'proformas', { companyId, partnerId }],
     queryFn: ({ signal }) => api.get<ProformaDto[]>('/licences/admin/proformas', { companyId, partnerId }, signal),
@@ -55,15 +57,32 @@ function ProformasSection({ companyId, partnerId }: { companyId?: string; partne
     onError: (e) => toast.error(errorMessage(e)),
   });
   const fileName = (pf: ProformaDto) => `Proforma-${pf.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`;
+  const exportExcel = useMutation({
+    mutationFn: () => downloadProformasExcel(q.data ?? [], 'proformas.xlsx'),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold">{t('Pro-forma invoices')}</h3>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {can('sa_licences', 'create') && (
+          <Button onClick={() => setDialog({ kind: 'proforma', proforma: null })}>
+            <FilePlusIcon />
+            {t('New pro-forma')}
+          </Button>
+        )}
+        {can('sa_licences', 'export') && (
+          <Button variant="outline" disabled={!q.data?.length || exportExcel.isPending} onClick={() => exportExcel.mutate()}>
+            {exportExcel.isPending ? <Spinner /> : <FileSpreadsheetIcon />}
+            {t('Download Excel')}
+          </Button>
+        )}
+      </div>
       {q.isError && <FormError message={errorMessage(q.error)} />}
       <Card className="overflow-x-auto p-0">
         {q.isPending ? (
           <Skeleton className="m-4 h-20" />
         ) : !q.data?.length ? (
-          <p className="p-4 text-sm text-muted-foreground">{t('No pro-forma invoices yet. Make one from Pools → a customer → Record payment → Pro-forma PDF.')}</p>
+          <p className="p-4 text-sm text-muted-foreground">{t('No pro-forma invoices yet. Use New pro-forma for any items, or Pools → a customer → Record payment → Pro-forma PDF for licences.')}</p>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b bg-muted/50 text-left text-xs text-muted-foreground">
@@ -71,7 +90,7 @@ function ProformasSection({ companyId, partnerId }: { companyId?: string; partne
                 <th className="px-3 py-2">{t('Pro-forma no')}</th>
                 <th className="px-3 py-2">{t('Date')}</th>
                 <th className="px-3 py-2">{t('Customer')}</th>
-                <th className="px-3 py-2">{t('Licences')}</th>
+                <th className="px-3 py-2">{t('Items')}</th>
                 <th className="px-3 py-2 text-right">{t('Amount')}</th>
                 <th className="px-3 py-2">{t('Valid until')}</th>
                 <th className="px-3 py-2">{t('Status')}</th>
@@ -81,7 +100,10 @@ function ProformasSection({ companyId, partnerId }: { companyId?: string; partne
             <tbody>
               {q.data.map((pf) => (
                 <tr key={pf.id} className="border-b last:border-0">
-                  <td className="px-3 py-2 font-medium">{pf.number}</td>
+                  <td className="px-3 py-2 font-medium">
+                    {pf.number}
+                    {pf.general && <div><Badge variant="info">{t('General')}</Badge></div>}
+                  </td>
                   <td className="px-3 py-2">{formatDay(pf.issuedAt)}</td>
                   <td className="px-3 py-2">{pf.buyerName}</td>
                   <td className="px-3 py-2 text-xs">{pf.summary}</td>
@@ -103,6 +125,18 @@ function ProformasSection({ companyId, partnerId }: { companyId?: string; partne
                       <Button size="sm" variant="ghost" title={t('Download PDF')} onClick={() => downloadFile(`/licences/admin/proformas/${pf.id}/pdf`, fileName(pf)).catch((e) => toast.error(errorMessage(e)))}>
                         <DownloadIcon />
                       </Button>
+                      {pf.general && pf.status !== 'PAID' && pf.status !== 'CANCELLED' && can('sa_licences', 'create') && (
+                        <Button size="sm" variant="ghost" title={t('Payment received: issue the tax invoice')} onClick={() => setDialog({ kind: 'convert', proforma: pf })}>
+                          <FileCheckIcon />
+                          {t('Paid → invoice')}
+                        </Button>
+                      )}
+                      {pf.general && pf.status === 'OPEN' && can('sa_licences', 'edit') && (
+                        <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: 'proforma', proforma: pf })}>
+                          <PencilIcon />
+                          {t('Edit')}
+                        </Button>
+                      )}
                       {can('sa_licences', 'edit') && (pf.status === 'OPEN' || pf.status === 'EXPIRED') && (
                         <Button size="sm" variant="ghost" disabled={cancel.isPending} title={t('Cancel pro-forma')} onClick={() => window.confirm(t('Cancel pro-forma {{number}}?', { number: pf.number })) && cancel.mutate(pf.id)}>
                           <XIcon />
@@ -116,7 +150,8 @@ function ProformasSection({ companyId, partnerId }: { companyId?: string; partne
           </table>
         )}
       </Card>
-      <p className="text-xs text-muted-foreground">{t('A pro-forma is not a tax invoice. When you record the payment for the same licences, it is marked Paid and linked to the tax invoice.')}</p>
+      <p className="text-xs text-muted-foreground">{t('A pro-forma is not a tax invoice. General pro-formas: Paid → invoice issues the tax invoice. Licence pro-formas: recording the payment for the same licences marks it Paid.')}</p>
+      {dialog && <GeneralInvoiceDialog mode={dialog} pools={pools} onClose={() => setDialog(null)} onSaved={refresh} />}
       {shown && (
         <PdfPreviewDialog path={`/licences/admin/proformas/${shown.id}/pdf`} title={t('Pro-forma {{number}}', { number: shown.number })} fileName={fileName(shown)} onClose={() => setShown(null)} />
       )}
@@ -207,8 +242,6 @@ function AdminInvoicesTab({ pools }: { pools: PoolRow[] }) {
         </div>
       )}
       <p className="text-xs text-muted-foreground">{t('Credit notes are numbered in their own series and included in the GST summary as negative rows.')}</p>
-      <RecurringInvoicesSection pools={pools} />
-      <ProformasSection companyId={query.companyId} partnerId={query.partnerId} />
       {crediting && <CreditNoteDialog invoice={crediting} onClose={() => setCrediting(null)} onIssued={refresh} />}
       {general && <GeneralInvoiceDialog mode={general} pools={pools} onClose={() => setGeneral(null)} onSaved={refresh} />}
       {paying && <RecordPaymentDialog invoice={paying} onClose={() => setPaying(null)} onSaved={refresh} />}
@@ -238,7 +271,15 @@ export function LicencesAdminPage() {
           </TabsTrigger>
           <TabsTrigger value="invoices">
             <FileTextIcon className="size-4" />
-            {t('Invoices')}
+            {t('Sales invoices')}
+          </TabsTrigger>
+          <TabsTrigger value="proformas">
+            <FilePlusIcon className="size-4" />
+            {t('Pro-formas')}
+          </TabsTrigger>
+          <TabsTrigger value="recurring">
+            <RepeatIcon className="size-4" />
+            {t('Recurring')}
           </TabsTrigger>
           <TabsTrigger value="upi">
             <QrCodeIcon className="size-4" />
@@ -253,6 +294,12 @@ export function LicencesAdminPage() {
         </TabsContent>
         <TabsContent value="invoices" className="mt-4">
           <AdminInvoicesTab pools={pools.data ?? []} />
+        </TabsContent>
+        <TabsContent value="proformas" className="mt-4">
+          <ProformasSection pools={pools.data ?? []} />
+        </TabsContent>
+        <TabsContent value="recurring" className="mt-4">
+          <RecurringInvoicesSection pools={pools.data ?? []} />
         </TabsContent>
         <TabsContent value="upi" className="mt-4">
           <UpiClaimsTab />

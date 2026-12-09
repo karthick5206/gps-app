@@ -665,6 +665,8 @@ export interface ProformaDto {
   /** The tax invoice issued when it was paid. */
   invoiceId: string | null;
   invoiceNumber: string | null;
+  /** Free-form pro-forma (any items, New pro-forma); false = licence pro-forma from Record payment. */
+  general: boolean;
 }
 
 export interface OfflinePaymentRequest extends PurchaseRequest {

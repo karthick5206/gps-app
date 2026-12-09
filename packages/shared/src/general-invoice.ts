@@ -52,6 +52,21 @@ export interface GeneralInvoiceInput {
   sendEmail: boolean;
 }
 
+/** General pro-forma (any items, before payment; not a tax invoice). Same lines and buyer as a general invoice. */
+export interface GeneralProformaInput {
+  companyId: string | null;
+  buyer: GeneralInvoiceBuyer;
+  lines: GeneralInvoiceLineInput[];
+  gstRatePct: GeneralGstRate;
+  ratesIncludeGst: boolean;
+  notes: string;
+  /** Days the quote stays valid (1-365). */
+  validDays: number;
+}
+
+/** Default validity of a new general pro-forma (days). */
+export const GENERAL_PROFORMA_VALID_DAYS = 15;
+
 /** Record the payment of a DUE general invoice. */
 export interface InvoicePaymentInput {
   paymentMode: OfflinePaymentMode;

@@ -1,4 +1,4 @@
-import { PAYMENT_MODE_LABELS, type InvoiceDto } from '@veetracer/shared';
+import { PAYMENT_MODE_LABELS, type InvoiceDto, type ProformaDto } from '@veetracer/shared';
 
 /** India-time calendar day (DD-MM-YYYY) of an ISO instant, as printed on the invoices. */
 export function istDay(iso: string | null): string {
@@ -48,5 +48,32 @@ export async function downloadInvoicesExcel(invoices: InvoiceDto[], fileName: st
   ws['!cols'] = [18, 12, 9, 12, 40, 17, 10, 14, 20, 12, 12, 14, 11, 11, 11, 11, 13, 11, 30].map((wch) => ({ wch }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Invoices');
+  XLSX.writeFile(wb, fileName);
+}
+
+/** One row per pro-forma for the Excel download of the pro-forma list. */
+export function proformaSheetRows(proformas: ProformaDto[]): Record<string, string | number>[] {
+  const status: Record<ProformaDto['status'], string> = { OPEN: 'Payment due', EXPIRED: 'Expired', PAID: 'Paid', CANCELLED: 'Cancelled' };
+  return proformas.map((pf) => ({
+    'Pro-forma no': pf.number,
+    Date: istDay(pf.issuedAt),
+    Type: pf.general ? 'General' : 'Licence',
+    Customer: pf.buyerName,
+    Items: pf.summary,
+    Amount: rs(pf.totalPaise),
+    Discount: rs(pf.discountPaise),
+    'Valid until': istDay(pf.validUntil),
+    Status: status[pf.status],
+    'Tax invoice': pf.invoiceNumber ?? '',
+  }));
+}
+
+/** Builds the pro-forma list .xlsx in the browser and saves it. */
+export async function downloadProformasExcel(proformas: ProformaDto[], fileName: string): Promise<void> {
+  const XLSX = await import('xlsx');
+  const ws = XLSX.utils.json_to_sheet(proformaSheetRows(proformas));
+  ws['!cols'] = [20, 12, 9, 40, 50, 13, 11, 12, 12, 18].map((wch) => ({ wch }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Pro-formas');
   XLSX.writeFile(wb, fileName);
 }

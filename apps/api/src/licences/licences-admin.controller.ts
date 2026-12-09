@@ -32,6 +32,7 @@ import {
   CompanyPartnerDto,
   CreditNoteBody,
   GeneralInvoiceBody,
+  GeneralProformaBody,
   InvoiceCancelBody,
   RecurringInvoiceBody,
   RecurringStatusBody,
@@ -111,6 +112,37 @@ export class LicencesAdminController {
     const { row, pdf } = await this.billing.proformaPdf(id);
     const name = `Proforma-${row.number.replace(/[^A-Za-z0-9-]+/g, '-')}.pdf`;
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `inline; filename="${name}"` });
+  }
+
+  /** General pro-forma (any items, any customer or none): the PDF as it will look, nothing stored. */
+  @Post('proformas/general/preview') @HttpCode(200) @RequirePermission('sa_licences', 'create')
+  async generalProformaPreview(@Body() dto: GeneralProformaBody) {
+    const pdf = await this.general.proformaPreview(dto);
+    return new StreamableFile(pdf, { type: 'application/pdf', disposition: 'inline; filename="Proforma-draft.pdf"' });
+  }
+
+  /** New general pro-forma: next number of the pro-forma series; not e-mailed. */
+  @Post('proformas/general') @RequirePermission('sa_licences', 'create')
+  generalProformaCreate(@Auth() ctx: AuthContext, @Body() dto: GeneralProformaBody) {
+    return this.general.createProforma(ctx, dto);
+  }
+
+  /** The values of a general pro-forma, to fill the edit / convert form. */
+  @Get('proformas/:id/general') @RequirePermission('sa_licences', 'view')
+  generalProformaGet(@Param('id', ParseUUIDPipe) id: string) {
+    return this.general.proformaInput(id);
+  }
+
+  /** Corrects an open general pro-forma (same number and date). */
+  @Put('proformas/:id/general') @RequirePermission('sa_licences', 'edit')
+  generalProformaEdit(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GeneralProformaBody) {
+    return this.general.editProforma(ctx, id, dto);
+  }
+
+  /** Payment received: issues the general tax invoice and marks the pro-forma Paid. */
+  @Post('proformas/:id/convert') @RequirePermission('sa_licences', 'create')
+  generalProformaConvert(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GeneralInvoiceBody) {
+    return this.general.convertProforma(ctx, id, dto);
   }
 
   @Post('proformas/:id/cancel') @HttpCode(200) @RequirePermission('sa_licences', 'edit')
