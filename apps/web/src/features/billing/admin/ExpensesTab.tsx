@@ -327,22 +327,25 @@ export function ExpensesTab() {
               {rows.map((e) => (
                 <TableRow key={e.id}>
                   <TableCell className="whitespace-nowrap">{istDay(`${e.spentOn}T12:00:00+05:30`)}</TableCell>
-                  <TableCell className="text-sm">{t(EXPENSE_CATEGORY_LABELS[e.category])}</TableCell>
-                  <TableCell>
+                  <TableCell className="min-w-32 whitespace-normal text-sm">{t(EXPENSE_CATEGORY_LABELS[e.category])}</TableCell>
+                  <TableCell className="min-w-36 max-w-56 whitespace-normal break-words">
                     {e.vendorName}
                     {e.vendorGstin && <div className="text-xs text-muted-foreground">{e.vendorGstin}</div>}
                   </TableCell>
-                  <TableCell className="max-w-72 text-sm">
+                  <TableCell className="min-w-56 max-w-80 whitespace-normal break-words text-sm">
                     {e.description}
                     {e.billNumber && <div className="text-xs text-muted-foreground">{t('Bill {{number}}', { number: e.billNumber })}</div>}
                   </TableCell>
-                  <TableCell className="text-sm">
+                  <TableCell className="min-w-28 max-w-44 whitespace-normal break-all text-sm">
                     {t(EXPENSE_PAYMENT_MODE_LABELS[e.paymentMode])}
                     {e.paymentReference && <div className="text-xs text-muted-foreground">{e.paymentReference}</div>}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{rupees(e.taxablePaise)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{rupees(e.cgstPaise + e.sgstPaise + e.igstPaise)}</TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">{rupees(e.totalPaise)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{rupees(e.taxablePaise)}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {rupees(e.cgstPaise + e.sgstPaise + e.igstPaise)}
+                    {e.igstPaise > 0 ? <div className="text-xs text-muted-foreground">IGST</div> : e.cgstPaise + e.sgstPaise > 0 ? <div className="text-xs text-muted-foreground">CGST + SGST</div> : null}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{rupees(e.totalPaise)}</TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
                       {e.bill && (
