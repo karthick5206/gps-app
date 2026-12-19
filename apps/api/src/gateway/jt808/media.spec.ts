@@ -193,7 +193,7 @@ describe('Su-standard alarm attachments (0x9208 / 0x1210 / 0x1211 / data / 0x121
     expect(b.readUInt16BE(17)).toBe(7613);
     expect(b.readUInt16BE(19)).toBe(0);
     expect(b.subarray(21, 37)[14]).toBe(2);
-    expect(b.subarray(37, 69).toString()).toMatch(/^[0-9a-f]{32}$/);
+    expect(b.subarray(37, 69).toString()).toMatch(/^A[0-9a-f]{31}$/);
     expect(b.length).toBe(1 + 16 + 4 + 16 + 32 + 16);
     // No attachments, or no attachment server: no request.
     const none = harness({ attachServer: { host: 'h', port: 1 } }).feed(encodeMessage(Jt808Msg.LOCATION, T2013, 2, location(NOW, [adasTlv(0)])))[0];

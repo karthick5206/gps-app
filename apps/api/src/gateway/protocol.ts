@@ -64,6 +64,8 @@ export interface DecodedMedia {
   eventId: string | null;
   /** Device-side reference: multimedia id or attachment alarm number / file name. */
   ref: string | null;
+  /** Which camera module an alarm attachment came from (road = ADAS 0x64, cabin = DMS 0x65); null when unknown. */
+  side?: 'road' | 'cabin' | null;
   data: Buffer;
 }
 

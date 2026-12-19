@@ -67,6 +67,10 @@ export const GT06_ALARMS: Record<number, string> = {
   0x2b: 'harshCornering',
   0x2c: 'harshCornering',
   0x30: 'crash',
+  // Concox (WeTrack2 / V5 …): the ignition (ACC) change itself, not a fault. Ignition is read from the status byte;
+  // named here so these packets stop showing as 'Unrecognised device alarm' (TN 14 AE 6130, Dec 2026).
+  0xfe: 'accOn',
+  0xff: 'accOff',
 };
 
 /**

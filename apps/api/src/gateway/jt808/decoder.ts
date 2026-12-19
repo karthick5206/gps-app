@@ -78,7 +78,9 @@ const DMS_TYPES: Record<number, string> = {
   3: 'smoking',
   4: 'distraction',
   5: 'driverAbsent',
-  8: 'cameraBlocked',
+  // 8 = no seat belt: a JT808 dashcam (14800018486, 2026-12-19) sent type 8 while the driver had no belt on, and its
+  // own photos are stamped BELT. Earlier this was guessed as 'camera blocked'.
+  8: 'seatbelt',
 };
 
 export interface Jt808Session extends BaseSession {
@@ -349,7 +351,9 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
     if (!server) return;
     for (const a of [loc.adas, loc.dms]) {
       if (!a || a.flag === 2 || a.attachments <= 0) continue;
-      const body = encodeAlarmAttachRequest({ host: server.host, tcpPort: server.port, ident: a.ident, alarmNumber: randomUUID().replace(/-/g, '') });
+      // The alarm number comes back with the files: A… = road camera (ADAS), D… = driver camera (DMS).
+      const alarmNumber = (a === loc.adas ? 'A' : 'D') + randomUUID().replace(/-/g, '').slice(1);
+      const body = encodeAlarmAttachRequest({ host: server.host, tcpPort: server.port, ident: a.ident, alarmNumber });
       result.replies.push(encodeMessage(MediaMsg.ALARM_ATTACH_REQUEST, h, this.nextSerial(session), body));
     }
   }
@@ -466,8 +470,12 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
         videoAlarm: VIDEO_ALARM_BITS.filter(([b]) => bit(videoFlags, b)).map(([, n]) => n).join(',') || null,
         adas,
         adasLevel: adas ? loc.adas!.level : null,
+        // The camera repeats one alarm on every point until it ends: the id lets the processor alert once per alarm.
+        adasId: adas ? loc.adas!.alarmId : null,
         dms,
         dmsLevel: dms ? loc.dms!.level : null,
+        dmsId: dms ? loc.dms!.alarmId : null,
+        seatbelt: dms === 'seatbelt' ? false : null,
         event: adas ?? dms ?? null,
         ...(history ? { reupload: true } : {}),
       }),

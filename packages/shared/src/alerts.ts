@@ -77,6 +77,8 @@ export const ALERT_TYPE_CODES = [
   'DRIVER_DISTRACTED',
   'DRIVER_ABSENT',
   'SEATBELT_OFF',
+  'DRIVER_CAMERA_OTHER',
+  'ROAD_CAMERA_OTHER',
   'FORWARD_COLLISION_WARNING',
   'LANE_DEPARTURE',
   'TAILGATING',
@@ -231,6 +233,9 @@ export const ALERT_TYPES: readonly AlertTypeDef[] = [
   { code: 'DRIVER_ABSENT', label: 'Driver not in seat', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   // Seat belt unplugged while driving (driver camera; Jimi JC400 / JC261 alarm 0xA7).
   { code: 'SEATBELT_OFF', label: 'Seat belt not worn', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
+  // A driver / road camera alarm code VeeTrax does not know yet (e.g. JT808 DMS 22): raised, never dropped.
+  { code: 'DRIVER_CAMERA_OTHER', label: 'Other driver camera alarm', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
+  { code: 'ROAD_CAMERA_OTHER', label: 'Other road camera alarm', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   { code: 'FORWARD_COLLISION_WARNING', label: 'Forward collision warning', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'CRITICAL', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'LANE_DEPARTURE', label: 'Lane departure', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'TAILGATING', label: 'Following too close', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
@@ -328,6 +333,8 @@ export const DEFAULT_COOLDOWN_MIN: Record<AlertTypeCode, number> = {
   DRIVER_DISTRACTED: 2,
   DRIVER_ABSENT: 2,
   SEATBELT_OFF: 2,
+  DRIVER_CAMERA_OTHER: 2,
+  ROAD_CAMERA_OTHER: 2,
   FORWARD_COLLISION_WARNING: 2,
   LANE_DEPARTURE: 2,
   TAILGATING: 2,

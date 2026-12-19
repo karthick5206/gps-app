@@ -28,6 +28,9 @@ export const NORMALIZED_ALARMS = [
   'gnssFault',
   'illegalIgnition',
   'illegalDoorOpen',
+  // Ignition (ACC) switched on / off, sent as an alarm by Concox GT06 trackers: no alert.
+  'accOn',
+  'accOff',
 ] as const;
 // Codes a decoder can't name are sent as `alarm_<code>` (e.g. alarm_52, alarm_bit15, alarm_XY) → UNKNOWN_ALARM.
 export type NormalizedAlarm = (typeof NORMALIZED_ALARMS)[number];

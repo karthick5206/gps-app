@@ -52,6 +52,7 @@ export class MediaSink {
         lng: m.lng,
         eventId: m.eventId,
         ref: m.ref,
+        side: m.side ?? null,
       };
       await this.redis.xadd(RedisKeys.driverMediaStream, 'MAXLEN', '~', STREAM_MAXLEN, '*', 'data', JSON.stringify(msg));
       this.stats.stored++;

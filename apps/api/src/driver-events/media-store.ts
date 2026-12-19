@@ -25,6 +25,8 @@ export interface DriverMediaMessage {
   lng: number | null;
   eventId: string | null;
   ref: string | null;
+  /** Road (ADAS) or cabin (DMS) alarm attachment: it only joins a driver event from the same camera. */
+  side?: 'road' | 'cabin' | null;
 }
 
 /** Pub/sub message (vt:snap:gw:<id>) asking a gateway to take a snapshot for a driver event. */

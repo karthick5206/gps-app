@@ -62,6 +62,9 @@ export interface AlertState {
   chg?: boolean;
   /** Dashcam video alarm flags on the last point (they stay set while the fault lasts). */
   vid?: string[];
+  /** Last JT808 ADAS / DMS alarm id raised, so one alarm repeated on many points alerts once. */
+  adasId?: number;
+  dmsId?: number;
   /** AC on with the ignition off: since when, and whether AC_ON_ENGINE_OFF was raised. */
   acEo?: { since: number; alerted: boolean };
   /** DOOR_OPEN_WHILE_MOVING raised for the current door-open period. */
@@ -224,6 +227,11 @@ const DMS_ALERTS: Record<string, [AlertTypeCode, string]> = {
   calibrationFail: ['CAMERA_FAULT', 'Driver camera calibration failed'],
   seatbelt: ['SEATBELT_OFF', 'Seat belt not worn'],
 };
+/** Unknown camera code (dms_22 / adas_9) → the 'other' alert with the code in its text; anything else → null. */
+function otherCamera(type: AlertTypeCode, label: string, value: string): [AlertTypeCode, string] | null {
+  const code = /^(?:dms|adas)_(\d+)$/.exec(value)?.[1];
+  return code ? [type, `${label} (code ${code})`] : null;
+}
 const ADAS_ALERTS: Record<string, [AlertTypeCode, string]> = {
   fcw: ['FORWARD_COLLISION_WARNING', 'Forward collision warning'],
   pcw: ['FORWARD_COLLISION_WARNING', 'Pedestrian collision warning'],
@@ -732,14 +740,19 @@ class Evaluator {
       this.emit(type, { message, data: { ...data, level, speedKph: speed } });
     };
 
-    if (typeof a.dms === 'string') {
+    const dmsId = num(a.dmsId);
+    if (typeof a.dms === 'string' && (dmsId === null || dmsId !== this.state.dmsId)) {
+      if (dmsId !== null) this.state.dmsId = dmsId;
       const level = num(a.dmsLevel);
-      const dms = DMS_ALERTS[a.dms];
+      // A code we don't know yet (dms_22) is still raised, as 'Other driver camera alarm (code 22)'.
+      const dms = DMS_ALERTS[a.dms] ?? otherCamera('DRIVER_CAMERA_OTHER', 'Other driver camera alarm', a.dms);
       if (dms) raise(dms[0], `${dms[1]}${atLevel(level)}`, { event: a.dms, source: 'dms' }, dms[0] === 'CAMERA_FAULT' ? null : level);
     }
-    if (typeof a.adas === 'string') {
+    const adasId = num(a.adasId);
+    if (typeof a.adas === 'string' && (adasId === null || adasId !== this.state.adasId)) {
+      if (adasId !== null) this.state.adasId = adasId;
       const level = num(a.adasLevel);
-      const adas = ADAS_ALERTS[a.adas];
+      const adas = ADAS_ALERTS[a.adas] ?? otherCamera('ROAD_CAMERA_OTHER', 'Other road camera alarm', a.adas);
       if (adas) raise(adas[0], `${adas[1]} at ${speed} km/h${atLevel(level)}`, { event: a.adas, source: 'adas' }, level);
     }
 

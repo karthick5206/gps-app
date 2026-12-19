@@ -12,6 +12,8 @@ export const DRIVER_EVENT_TYPES = [
   'DRIVER_DISTRACTED',
   'DRIVER_ABSENT',
   'SEATBELT_OFF',
+  'DRIVER_CAMERA_OTHER',
+  'ROAD_CAMERA_OTHER',
   'FORWARD_COLLISION_WARNING',
   'LANE_DEPARTURE',
   'TAILGATING',
@@ -26,7 +28,7 @@ export const DRIVER_EVENT_TYPES = [
 export type DriverEventType = (typeof DRIVER_EVENT_TYPES)[number];
 
 /** DMS (driver-facing) types: the snapshot comes from the cabin camera; the others from the road camera. */
-export const CABIN_EVENT_TYPES: readonly DriverEventType[] = ['DRIVER_FATIGUE', 'DRIVER_PHONE', 'DRIVER_SMOKING', 'DRIVER_DISTRACTED', 'DRIVER_ABSENT', 'SEATBELT_OFF'];
+export const CABIN_EVENT_TYPES: readonly DriverEventType[] = ['DRIVER_FATIGUE', 'DRIVER_PHONE', 'DRIVER_SMOKING', 'DRIVER_DISTRACTED', 'DRIVER_ABSENT', 'SEATBELT_OFF', 'DRIVER_CAMERA_OTHER'];
 
 /** Types that make a driver event only when the vehicle has a dashcam (plain GPS trackers raise them too). */
 export const CAMERA_ONLY_EVENT_TYPES: readonly DriverEventType[] = ['HARSH_ACCELERATION', 'HARSH_BRAKING', 'HARSH_CORNERING', 'OVERSPEED', 'SOS'];
@@ -170,6 +172,9 @@ export const DRIVER_EVENT_WEIGHTS: Record<DriverEventType, number> = {
   TAILGATING: 3,
   CRASH: 10,
   SEATBELT_OFF: 3,
+  // Unknown camera codes: kept as evidence but not scored until we know what they mean.
+  DRIVER_CAMERA_OTHER: 0,
+  ROAD_CAMERA_OTHER: 0,
   HARSH_ACCELERATION: 2,
   HARSH_BRAKING: 2,
   HARSH_CORNERING: 2,

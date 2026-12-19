@@ -1,7 +1,7 @@
 import { ensureStreamGroup, isNoGroupError } from '../redis/stream-groups';
 import { Injectable, Logger } from '@nestjs/common';
 import { Alert, Prisma } from '@prisma/client';
-import { CAMERA_ONLY_EVENT_TYPES, driverEventSettings, isDriverEventType, snapshotChannel } from '@veetracer/shared';
+import { CABIN_EVENT_TYPES, CAMERA_ONLY_EVENT_TYPES, driverEventSettings, isDriverEventType, snapshotChannel } from '@veetracer/shared';
 import { hostname } from 'node:os';
 import { asRecord } from '../common/dto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -135,10 +135,14 @@ export class DriverEventWorkerService {
     if (!event) {
       const candidates = await this.prisma.driverEvent.findMany({
         where: { deviceId: device.id, occurredAt: { gte: new Date(at.getTime() - MEDIA_MATCH_AFTER_MS), lte: new Date(at.getTime() + MEDIA_MATCH_BEFORE_MS) } },
-        select: { id: true, occurredAt: true },
+        select: { id: true, occurredAt: true, type: true },
         take: 20,
       });
-      event = pickEvent(candidates, at);
+      // A road-camera (ADAS) file never joins a cabin (DMS) event and the other way round: at 9:21 pm on 2026-12-19
+      // a seat belt alarm's cabin photos joined a forward collision event because it was the only event nearby.
+      const cabin = (t: string) => (CABIN_EVENT_TYPES as readonly string[]).includes(t);
+      const same = msg.side ? candidates.filter((e) => (msg.side === 'cabin') === cabin(e.type)) : candidates;
+      event = pickEvent(same, at);
     }
     if (!event) {
       if (attempt + 1 >= MEDIA_RETRY_ATTEMPTS || this.stopping) return drop('no driver event at that time');

@@ -92,6 +92,8 @@ export const ALERT_ICON: Record<AlertTypeCode, LucideIcon> = {
   DRIVER_DISTRACTED: ScanEyeIcon,
   DRIVER_ABSENT: UserXIcon,
   SEATBELT_OFF: UserXIcon,
+  DRIVER_CAMERA_OTHER: UserXIcon,
+  ROAD_CAMERA_OTHER: CarFrontIcon,
   FORWARD_COLLISION_WARNING: CarFrontIcon,
   LANE_DEPARTURE: MoveHorizontalIcon,
   TAILGATING: ArrowDownToDotIcon,

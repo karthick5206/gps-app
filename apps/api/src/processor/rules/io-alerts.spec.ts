@@ -1,6 +1,7 @@
 import { AlertTypeCode, EffectiveAlertSetting } from '@veetracer/shared';
 import { resolveEffectiveSettings, SettingOverride } from '../../alerts/logic/settings-resolution';
 import { deviceCapabilities } from '../../alerts/rules-data';
+import { alarmName } from '../../gateway/gt06/decoder';
 import { AlertState, emptyAlertState, EvalContext, evaluatePosition, IoAlertInput, RuleInput } from './evaluate';
 
 const T0 = Date.parse('2026-10-20T06:00:00Z');
@@ -167,6 +168,13 @@ describe('device alarms', () => {
   it('unrecognised codes from any protocol become UNKNOWN_ALARM; alarm_0 is no alarm', () => {
     for (const code of ['alarm_52', 'alarm_bit15', 'alarm_XY', 'alarm_XY_31']) expect(types(code)[0][0]).toBe('UNKNOWN_ALARM');
     expect(types('alarm_0')).toEqual([]);
+  });
+
+  it('Concox ACC on / off codes (0xFE / 0xFF) are ignition changes, not alarms', () => {
+    expect(alarmName(0xfe)).toBe('accOn');
+    expect(alarmName(0xff)).toBe('accOff');
+    expect(types('accOn')).toEqual([]);
+    expect(types('accOff')).toEqual([]);
   });
 
   it('safety alarms alert even when the device model lacks the capability', () => {

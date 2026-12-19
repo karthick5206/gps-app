@@ -405,7 +405,20 @@ describe('dashcam (ADAS / DMS)', () => {
     ].map((attributes, i) => at(sec(i), { attributes }));
     expect(types(run(points, dashcam()))).toEqual([
       'DRIVER_PHONE', 'DRIVER_SMOKING', 'DRIVER_DISTRACTED', 'DRIVER_ABSENT', 'CAMERA_FAULT', 'LANE_DEPARTURE', 'TAILGATING', 'CRASH',
+      // An unknown camera code is raised, never dropped.
+      'DRIVER_CAMERA_OTHER',
     ]);
+  });
+
+  it('unknown camera codes say their code; one alarm repeated on many points alerts once', () => {
+    const r = run([at(sec(0), { attributes: { dms: 'dms_22', dmsLevel: 1 } }), at(sec(1), { attributes: { adas: 'adas_9' } })], dashcam());
+    expect(r.alerts.map((x) => [x.type, x.message])).toEqual([
+      ['DRIVER_CAMERA_OTHER', 'Other driver camera alarm (code 22) (level 1)'],
+      ['ROAD_CAMERA_OTHER', 'Other road camera alarm (code 9) at 0 km/h'],
+    ]);
+    // Seat belt (JT808 DMS 8) repeated with one alarm id for 10 minutes: one alert; a new id alerts again.
+    const belt = (s: number, id: number) => at(sec(s), { attributes: { dms: 'seatbelt', dmsId: id } });
+    expect(types(run([belt(0, 7), belt(180, 7), belt(400, 7), belt(600, 8)], dashcam())).filter((t) => t === 'SEATBELT_OFF')).toEqual(['SEATBELT_OFF', 'SEATBELT_OFF']);
   });
 
   it('cooldown suppresses a repeated event inside the window and allows it after', () => {

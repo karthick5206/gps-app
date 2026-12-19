@@ -172,6 +172,14 @@ describe('Jt808Decoder', () => {
     expect(r.positions[0].attributes).toMatchObject({ adas: 'fcw', adasLevel: 2, dms: 'phone', event: 'fcw' });
   });
 
+  it('DMS type 8 is no seat belt (the dashcam stamps its photos BELT)', () => {
+    const { feed } = harness();
+    const dms = Buffer.alloc(47);
+    dms[5] = 8;
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ clock: NOW, extras: [[0x65, dms]] })));
+    expect(r.positions[0].attributes).toMatchObject({ dms: 'seatbelt', seatbelt: false });
+  });
+
   it('marks batch (blind-area) uploads as reupload and never raises alarms from them', () => {
     const { feed } = harness();
     const items = [locationBody({ alarm: 1, clock: NOW }), locationBody({ clock: NOW })];

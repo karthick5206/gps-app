@@ -70,6 +70,18 @@ export function assemble(size: number, chunks: Map<number, Buffer>): Buffer {
 }
 
 /**
+ * Road or cabin camera of an alarm attachment: our alarm number starts with A (ADAS) or D (DMS) (JT808 decoder
+ * requestAttachments); else the file name's module, 0x64 / 100 = ADAS, 0x65 / 101 = DMS.
+ */
+export function attachSide(alarmNumber: string | null, channel: number | null): 'road' | 'cabin' | null {
+  if (alarmNumber?.startsWith('A')) return 'road';
+  if (alarmNumber?.startsWith('D')) return 'cabin';
+  if (channel === 64 || channel === 100) return 'road';
+  if (channel === 65 || channel === 101) return 'cabin';
+  return null;
+}
+
+/**
  * Su-standard alarm attachment server (ATTACH_PORT, default 7613). After a 0x9208 request the dashcam connects here
  * and sends 0x1210 (attachment list), per file 0x1211 (file info), raw "01cd" data packets and 0x1212 (done); we reply
  * 0x8001 to the signalling and 0x9212 (complete / retransmit list) to 0x1212. Finished photos / clips go to the media
@@ -248,6 +260,7 @@ export class AttachmentServer {
       lng: null,
       eventId: null,
       ref: `${conn.info?.alarmNumber ?? ''}/${file.name}`.slice(0, 200),
+      side: attachSide(conn.info?.alarmNumber ?? null, channel),
       data,
     });
   }
