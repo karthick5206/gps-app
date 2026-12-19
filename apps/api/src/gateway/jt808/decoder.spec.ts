@@ -172,6 +172,67 @@ describe('Jt808Decoder', () => {
     expect(r.positions[0].attributes).toMatchObject({ adas: 'fcw', adasLevel: 2, dms: 'phone', event: 'fcw' });
   });
 
+  it('blind spot (0x67) and the camera\'s aggressive driving (0x70) become bsd / harsh alarms', () => {
+    const { feed } = harness();
+    const bsd = Buffer.alloc(41);
+    bsd.writeUInt32BE(9, 0);
+    bsd[5] = 3; // right rear
+    const harsh = Buffer.alloc(8);
+    harsh[5] = 2; // harsh braking
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ clock: NOW, extras: [[0x67, bsd], [0x70, harsh]] })));
+    expect(r.positions[0].attributes).toMatchObject({ bsd: 'rightRear', bsdId: 9, alarm: 'harshBraking' });
+  });
+
+  it('DMS 16 / 17 and ADAS 16 / 17 are named (auto capture, driver change, road sign), not unknown', () => {
+    const { feed } = harness();
+    const adas = Buffer.alloc(47);
+    adas[5] = 16;
+    const dms = Buffer.alloc(47);
+    dms[5] = 17;
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ clock: NOW, extras: [[0x64, adas], [0x65, dms]] })));
+    expect(r.positions[0].attributes).toMatchObject({ adas: 'roadSign', dms: 'driverChange' });
+  });
+
+  it('driver card / face-ID login (0x0702) puts driverId on the next points; logout clears it', () => {
+    const { feed } = harness();
+    const name = Buffer.from('RAVI', 'latin1');
+    const cert = Buffer.alloc(20);
+    cert.write('TN0720190012345', 'latin1');
+    const login = Buffer.concat([Buffer.from([1, 0x26, 0x12, 0x19, 0x21, 0x30, 0x00, 0, name.length]), name, cert, Buffer.from([0]), Buffer.from('20301231', 'hex')]);
+    feed(encodeMessage(Jt808Msg.DRIVER_ID, T2013, 1, login));
+    const [a] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 2, locationBody({ clock: NOW })));
+    expect(a.positions[0].attributes).toMatchObject({ driverId: 'TN0720190012345', driverCardName: 'RAVI', event: 'rfid' });
+    const [b] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 3, locationBody({ clock: NOW })));
+    expect(b.positions[0].attributes).toMatchObject({ driverId: 'TN0720190012345' });
+    expect(b.positions[0].attributes.event).toBeUndefined();
+    feed(encodeMessage(Jt808Msg.DRIVER_ID, T2013, 4, Buffer.from([2, 0x26, 0x12, 0x19, 0x22, 0x00, 0x00])));
+    const [c] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 5, locationBody({ clock: NOW })));
+    expect(c.positions[0].attributes.driverId).toBeUndefined();
+    expect(c.positions[0].attributes.event).toBe('driverCardLogout');
+  });
+
+  it('0x0900 type A1 gives the vehicle voltage on the next points; other transparent types are logged', () => {
+    const { feed, unparsed } = harness();
+    const [ack] = feed(encodeMessage(Jt808Msg.TRANSPARENT, T2013, 1, Buffer.from('a103001b0af8', 'hex')));
+    expect(ack.replies).toHaveLength(1);
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 2, locationBody({ clock: NOW })));
+    expect(r.positions[0].attributes.extVoltage).toBe(28.08);
+    feed(encodeMessage(Jt808Msg.TRANSPARENT, T2013, 3, Buffer.from('f001', 'hex')));
+    expect(unparsed).toHaveBeenCalledWith(expect.stringContaining('0xf0'), expect.anything(), expect.anything());
+  });
+
+  it('per-channel video faults (0x15 / 0x16), storage faults (0x17) and 1078 abnormal driving (0x18)', () => {
+    const { feed } = harness();
+    const lost = Buffer.alloc(4);
+    lost.writeUInt32BE(0b10, 0); // channel 2
+    const covered = Buffer.alloc(4);
+    covered.writeUInt32BE(0b101, 0); // channels 1 and 3
+    const disk = Buffer.from([0x00, 0x01]); // disk 1
+    const abnormal = Buffer.from([0x00, 0b10, 0]); // phone
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ clock: NOW, extras: [[0x15, lost], [0x16, covered], [0x17, disk], [0x18, abnormal]] })));
+    expect(r.positions[0].attributes).toMatchObject({ videoLostCh: '2', videoBlockedCh: '1,3', storageFaultDisk: '1', dms: 'phone' });
+  });
+
   it('DMS type 8 is no seat belt (the dashcam stamps its photos BELT)', () => {
     const { feed } = harness();
     const dms = Buffer.alloc(47);

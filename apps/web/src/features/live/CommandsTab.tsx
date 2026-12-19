@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { COMMAND_DEF_MAP, ENGINE_STOP_MAX_SPEED_KPH, type AvailableCommand, type CommandDto, type CommandStatusValue, type LiveObject } from '@veetracer/shared';
-import { PowerIcon, PowerOffIcon, RadarIcon, RotateCwIcon, SendIcon, TerminalIcon, type LucideIcon } from 'lucide-react';
+import { COMMAND_DEF_MAP, ENGINE_STOP_MAX_SPEED_KPH, SPEAK_MAX_CHARS, type AvailableCommand, type CommandDto, type CommandStatusValue, type LiveObject } from '@veetracer/shared';
+import { PowerIcon, PowerOffIcon, RadarIcon, RotateCwIcon, SendIcon, TerminalIcon, Volume2Icon, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -21,8 +21,12 @@ const ICONS: Record<string, LucideIcon> = {
   locate: RadarIcon,
   status: SendIcon,
   reboot: RotateCwIcon,
+  speak: Volume2Icon,
   custom: TerminalIcon,
 };
+
+/** Quick messages for Speak to driver (kept in English: the dashcam speaks English text). */
+const SPEAK_PRESETS = ['Please wear your seat belt', 'Please slow down', 'Please call the office', 'Please stop at a safe place'];
 
 const STATUS: Record<CommandStatusValue, { label: string; variant: 'secondary' | 'default' | 'success' | 'destructive' | 'muted' }> = {
   QUEUED: { label: 'Queued', variant: 'secondary' },
@@ -41,7 +45,7 @@ function ConfirmDialog({ object, command, onClose }: { object: LiveObject; comma
     mutationFn: () =>
       api.post<CommandDto>(`/objects/${object.objectId}/commands`, {
         type: command!.type,
-        ...(command!.type === 'custom' ? { text } : {}),
+        ...(command!.type === 'custom' || command!.type === 'speak' ? { text } : {}),
         ...(command!.critical ? { password } : {}),
       }),
     onSuccess: (c) => {
@@ -62,7 +66,7 @@ function ConfirmDialog({ object, command, onClose }: { object: LiveObject; comma
   });
   const offline = object.status === 'OFFLINE' || object.status === 'NO_DATA';
   const blocked = !!command?.critical && object.speedKph > ENGINE_STOP_MAX_SPEED_KPH && !offline;
-  const ready = !!command && (!command.critical || password.length > 0) && (command.type !== 'custom' || text.trim().length > 0) && !blocked;
+  const ready = !!command && (!command.critical || password.length > 0) && ((command.type !== 'custom' && command.type !== 'speak') || text.trim().length > 0) && !blocked;
   return (
     <Dialog open={!!command} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -73,7 +77,18 @@ function ConfirmDialog({ object, command, onClose }: { object: LiveObject; comma
           <DialogDescription>{command?.description && t(command.description)}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          {command?.type === 'custom' ? (
+          {command?.type === 'speak' ? (
+            <Field label={t('Message')} htmlFor="cmd-speak" hint={t('Read aloud by the dashcam in the cab. English letters and numbers, up to {{max}} characters.', { max: SPEAK_MAX_CHARS })}>
+              <Input id="cmd-speak" value={text} maxLength={SPEAK_MAX_CHARS} onChange={(e) => setText(e.target.value)} autoFocus />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {SPEAK_PRESETS.map((p) => (
+                  <Button key={p} type="button" size="sm" variant="outline" onClick={() => setText(p)}>
+                    {p}
+                  </Button>
+                ))}
+              </div>
+            </Field>
+          ) : command?.type === 'custom' ? (
             <Field label={t('Command text')} htmlFor="cmd-text" hint={t('Sent exactly as typed, e.g. PARAM# (Concox) or getver (Teltonika).')}>
               <Input id="cmd-text" value={text} maxLength={200} onChange={(e) => setText(e.target.value)} autoFocus className="font-mono" />
             </Field>

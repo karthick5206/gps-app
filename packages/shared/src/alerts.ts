@@ -79,6 +79,8 @@ export const ALERT_TYPE_CODES = [
   'SEATBELT_OFF',
   'DRIVER_CAMERA_OTHER',
   'ROAD_CAMERA_OTHER',
+  'BLIND_SPOT',
+  'DRIVER_CHANGED',
   'FORWARD_COLLISION_WARNING',
   'LANE_DEPARTURE',
   'TAILGATING',
@@ -235,6 +237,10 @@ export const ALERT_TYPES: readonly AlertTypeDef[] = [
   { code: 'SEATBELT_OFF', label: 'Seat belt not worn', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   // A driver / road camera alarm code VeeTrax does not know yet (e.g. JT808 DMS 22): raised, never dropped.
   { code: 'DRIVER_CAMERA_OTHER', label: 'Other driver camera alarm', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
+  // Driver camera saw a different face in the driver seat (JT808 DMS 17): an information alert with the cabin photo.
+  { code: 'DRIVER_CHANGED', label: 'Driver changed', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'INFO', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
+  // Side / rear camera (JT808 0x67): a vehicle or person in the blind spot.
+  { code: 'BLIND_SPOT', label: 'Blind spot warning', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'ROAD_CAMERA_OTHER', label: 'Other road camera alarm', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   { code: 'FORWARD_COLLISION_WARNING', label: 'Forward collision warning', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'CRITICAL', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'LANE_DEPARTURE', label: 'Lane departure', category: 'ADAS (road camera)', capability: 'adas', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
@@ -335,6 +341,8 @@ export const DEFAULT_COOLDOWN_MIN: Record<AlertTypeCode, number> = {
   SEATBELT_OFF: 2,
   DRIVER_CAMERA_OTHER: 2,
   ROAD_CAMERA_OTHER: 2,
+  BLIND_SPOT: 2,
+  DRIVER_CHANGED: 2,
   FORWARD_COLLISION_WARNING: 2,
   LANE_DEPARTURE: 2,
   TAILGATING: 2,

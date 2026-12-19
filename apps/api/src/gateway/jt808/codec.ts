@@ -21,6 +21,8 @@ export const Jt808Msg = {
   LOCATION_RESPONSE: 0x0201,
   BATCH: 0x0704,
   TRANSPARENT: 0x0900,
+  /** Driver identity: IC card / face-ID login and logout. */
+  DRIVER_ID: 0x0702,
   /** 4G ID cards (JT/T 808-2011 variant): ICCID report (STRING 20). */
   ICCID: 0x0120,
   /** 4G ID cards: time request (empty body); answered with TIME_RESPONSE. */
@@ -235,6 +237,21 @@ export interface Jt808Dms {
   ident: Buffer;
 }
 
+/** Blind spot monitoring (0x67, Su-standard): 1 = approaching from behind, 2 = left rear, 3 = right rear. */
+export interface Jt808Bsd {
+  alarmId: number;
+  flag: number;
+  type: number;
+  attachments: number;
+  ident: Buffer;
+}
+/** Aggressive driving reported by the camera (0x70): 1 harsh acceleration, 2 harsh braking, 3 harsh cornering, 4 idling, 5 abnormal engine stop, 6 coasting in neutral, 7 engine over-rev. */
+export interface Jt808Harsh {
+  alarmId: number;
+  flag: number;
+  type: number;
+}
+
 export interface Jt808Location {
   alarmFlags: number;
   status: number;
@@ -252,6 +269,8 @@ export interface Jt808Location {
   satellites: number | null;
   adas: Jt808Adas | null;
   dms: Jt808Dms | null;
+  bsd: Jt808Bsd | null;
+  harsh: Jt808Harsh | null;
 }
 
 const bcd = (b: number) => (b >> 4) * 10 + (b & 0x0f);
@@ -279,6 +298,15 @@ function parseAdas(v: Buffer): Jt808Adas | null {
 function parseDms(v: Buffer): Jt808Dms | null {
   if (v.length < 47) return null;
   return { alarmId: v.readUInt32BE(0), flag: v[4], type: v[5], level: v[6], fatigue: v[7], speed: v[12], attachments: v[v.length - 2], ident: Buffer.from(v.subarray(v.length - 16)) };
+}
+
+function parseBsd(v: Buffer): Jt808Bsd | null {
+  if (v.length < 22) return null;
+  return { alarmId: v.readUInt32BE(0), flag: v[4], type: v[5], attachments: v[v.length - 2], ident: Buffer.from(v.subarray(v.length - 16)) };
+}
+function parseHarsh(v: Buffer): Jt808Harsh | null {
+  if (v.length < 6) return null;
+  return { alarmId: v.readUInt32BE(0), flag: v[4], type: v[5] };
 }
 
 export function parseLocation(b: Buffer): Jt808Location {
@@ -320,7 +348,47 @@ export function parseLocation(b: Buffer): Jt808Location {
     satellites: u(0x31, 1),
     adas: extras.has(0x64) ? parseAdas(extras.get(0x64)!) : null,
     dms: extras.has(0x65) ? parseDms(extras.get(0x65)!) : null,
+    bsd: extras.has(0x67) ? parseBsd(extras.get(0x67)!) : null,
+    harsh: extras.has(0x70) ? parseHarsh(extras.get(0x70)!) : null,
   };
+}
+
+/** 0x0702 driver identity. status 1 = card in / login (result 0 = read OK), 2 = card out / logout. */
+export interface Jt808DriverId {
+  status: number;
+  result: number | null;
+  name: string | null;
+  /** Qualification certificate (licence) code: the id VeeTrax matches to a driver\'s RFID / card field. */
+  certificate: string | null;
+  /** 2019 terminals add the driver\'s ID number. */
+  idNumber: string | null;
+}
+
+const gbk = (b: Buffer): string => {
+  try {
+    return new TextDecoder('gbk').decode(b);
+  } catch {
+    return b.toString('latin1');
+  }
+};
+const clean = (s: string) => s.replace(/\u0000/g, '').trim() || null;
+
+export function parseDriverId(b: Buffer, version2019: boolean): Jt808DriverId {
+  if (b.length < 7) throw new Jt808DecodeError('driver identity body too short');
+  const status = b[0];
+  if (status !== 1 || b.length < 8) return { status, result: null, name: null, certificate: null, idNumber: null };
+  const result = b[7];
+  if (result !== 0 || b.length < 9) return { status, result, name: null, certificate: null, idNumber: null };
+  let o = 8;
+  const nameLen = b[o++];
+  const name = clean(gbk(b.subarray(o, o + nameLen)));
+  o += nameLen;
+  const certificate = clean(b.subarray(o, o + 20).toString('latin1'));
+  o += 20;
+  const orgLen = b[o] ?? 0;
+  o += 1 + orgLen + 4; // issuing organisation, certificate validity (BCD yyyymmdd)
+  const idNumber = version2019 && b.length >= o + 20 ? clean(b.subarray(o, o + 20).toString('latin1')) : null;
+  return { status, result, name, certificate, idNumber };
 }
 
 /** 0x0704 batch upload: count(2) type(1: 0 normal, 1 blind-area/history) [len(2) location]… */

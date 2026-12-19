@@ -54,7 +54,7 @@ export default function CommandsScreen() {
     mutationFn: () =>
       api.post<CommandDto>(`/objects/${id}/commands`, {
         type: pending!.type,
-        ...(pending!.type === 'custom' ? { text: text.trim() } : {}),
+        ...(pending!.type === 'custom' || pending!.type === 'speak' ? { text: text.trim() } : {}),
         ...(pending!.critical ? { password } : {}),
       }),
     onSuccess: (res) => {
@@ -66,7 +66,7 @@ export default function CommandsScreen() {
 
   const offline = !object || object.status === 'OFFLINE' || object.status === 'NO_DATA';
   const blocked = !!pending?.critical && !!object && object.speedKph > ENGINE_STOP_MAX_SPEED_KPH && !offline;
-  const ready = !!pending && (!pending.critical || password.length > 0) && (pending.type !== 'custom' || text.trim().length > 0) && !blocked;
+  const ready = !!pending && (!pending.critical || password.length > 0) && ((pending.type !== 'custom' && pending.type !== 'speak') || text.trim().length > 0) && !blocked;
 
   return (
     <>
@@ -131,7 +131,9 @@ export default function CommandsScreen() {
             <Text size="sm" tone="muted">
               {pending ? t(pending.description) : undefined}
             </Text>
-            {pending?.type === 'custom' ? (
+            {pending?.type === 'speak' ? (
+              <Field label={t('Message')} value={text} onChangeText={setText} maxLength={100} hint={t('Read aloud by the dashcam in the cab. English letters and numbers.')} />
+            ) : pending?.type === 'custom' ? (
               <Field label={t('Command text')} value={text} onChangeText={setText} autoCapitalize="none" autoCorrect={false} maxLength={200} hint={t('Sent exactly as typed, e.g. PARAM# (Concox) or getver (Teltonika).')} />
             ) : (
               <Text size="sm" style={{ fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }), backgroundColor: c.muted, padding: SPACE.sm, borderRadius: RADIUS.sm }}>

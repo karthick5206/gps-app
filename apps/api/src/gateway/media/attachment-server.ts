@@ -70,11 +70,11 @@ export function assemble(size: number, chunks: Map<number, Buffer>): Buffer {
 }
 
 /**
- * Road or cabin camera of an alarm attachment: our alarm number starts with A (ADAS) or D (DMS) (JT808 decoder
+ * Road or cabin camera of an alarm attachment: our alarm number starts with A (ADAS) / B (blind spot) or D (DMS) (JT808 decoder
  * requestAttachments); else the file name's module, 0x64 / 100 = ADAS, 0x65 / 101 = DMS.
  */
 export function attachSide(alarmNumber: string | null, channel: number | null): 'road' | 'cabin' | null {
-  if (alarmNumber?.startsWith('A')) return 'road';
+  if (alarmNumber?.startsWith('A') || alarmNumber?.startsWith('B')) return 'road';
   if (alarmNumber?.startsWith('D')) return 'cabin';
   if (channel === 64 || channel === 100) return 'road';
   if (channel === 65 || channel === 101) return 'cabin';

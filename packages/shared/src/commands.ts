@@ -1,6 +1,6 @@
 /** Device commands: catalogue per protocol family, request/response DTOs. */
 
-export const COMMAND_TYPES = ['engine_stop', 'engine_resume', 'locate', 'status', 'reboot', 'custom'] as const;
+export const COMMAND_TYPES = ['engine_stop', 'engine_resume', 'locate', 'status', 'reboot', 'speak', 'custom'] as const;
 export type CommandType = (typeof COMMAND_TYPES)[number];
 export type CommandStatusValue = 'QUEUED' | 'SENT' | 'ACKED' | 'FAILED' | 'EXPIRED';
 
@@ -20,6 +20,7 @@ export const COMMAND_DEFS: readonly CommandDef[] = [
   { type: 'locate', label: 'Request location', description: 'Asks the device to report its position now.', critical: false, capability: null },
   { type: 'status', label: 'Device status', description: 'Asks the device for its status (GPS, GSM, power, relay).', critical: false, capability: null },
   { type: 'reboot', label: 'Restart device', description: 'Restarts the tracker; it reconnects within a minute or two.', critical: false, capability: null },
+  { type: 'speak', label: 'Speak to driver', description: 'The dashcam reads your message aloud in the cab (English letters and numbers).', critical: false, capability: null },
   { type: 'custom', label: 'Custom command', description: 'Sends a raw protocol command (support staff).', critical: false, capability: null },
 ];
 export const COMMAND_DEF_MAP = Object.fromEntries(COMMAND_DEFS.map((d) => [d.type, d])) as Record<CommandType, CommandDef>;
@@ -29,13 +30,25 @@ export const PROTOCOL_COMMANDS: Record<string, Partial<Record<Exclude<CommandTyp
   GT06: { engine_stop: 'RELAY,1#', engine_resume: 'RELAY,0#', locate: 'WHERE#', status: 'STATUS#', reboot: 'RESET#' },
   TELTONIKA: { engine_stop: 'setdigout 1', engine_resume: 'setdigout 0', locate: 'getgps', status: 'getstatus', reboot: 'cpureset' },
   // '#<msgId>[:arg]' is sent as that binary message (see gateway/jt808/decoder.ts); other text goes out as 0x8300 TTS.
-  JT808: { locate: '#8201', reboot: '#8105:4' },
+  // speak: the typed message goes out as 0x8300 text-to-speech (the value only marks it as supported).
+  JT808: { locate: '#8201', reboot: '#8105:4', speak: 'TTS' },
   // AIS-140 OTA command syntax differs per vendor and isn't confirmed for the iTriangle TS101 yet: only the custom
   // (raw text line) command is offered until a vendor document / device test confirms SET/GET commands.
   AIS140: {},
   // Zhongxun blue ID cards: text names mapped to binary frames by gateway/zhongxun/codec.ts (zxCommand).
   ZHONGXUN: { locate: 'LOCATE', reboot: 'RESTART' },
 };
+
+/** Longest message for Speak to driver. */
+export const SPEAK_MAX_CHARS = 100;
+
+/**
+ * Speak to driver text: printable English letters, numbers and punctuation only (the dashcam speaks ASCII), spaces
+ * collapsed, never starting with '#' (that would be read as a raw JT808 message), cut to SPEAK_MAX_CHARS.
+ */
+export function speakText(raw: string): string {
+  return raw.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^#+\s*/, '').slice(0, SPEAK_MAX_CHARS).trim();
+}
 
 /** Engine cut-off is refused above this speed (km/h), as most operators require for safety. */
 export const ENGINE_STOP_MAX_SPEED_KPH = 20;
@@ -198,7 +211,7 @@ export interface AvailableCommand extends CommandDef {
 
 export interface SendCommandRequest {
   type: CommandType;
-  /** CUSTOM only: raw protocol text. */
+  /** CUSTOM: raw protocol text. SPEAK: the message the dashcam reads aloud. */
   text?: string;
   /** Critical commands: the user's current password. */
   password?: string;

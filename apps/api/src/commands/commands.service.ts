@@ -25,6 +25,7 @@ import {
   NO_QUEUE_NOT_DELIVERED,
   PROTOCOL_COMMANDS,
   SendCommandRequest,
+  speakText,
 } from '@veetracer/shared';
 import { PREPARE_NOT_CONNECTED, PREPARE_STATE_TTL_SEC, PrepareState, prepareVerdict } from './engine-stop-prepare';
 import { hasPermission, allCompaniesOr, objectScopeWhere } from '../access/access-rules';
@@ -115,8 +116,8 @@ export class CommandsService implements OnModuleInit {
     const t = await this.target(ctx, objectId);
     const cmd = this.catalogue(ctx, t).find((c) => c.type === req.type);
     if (!cmd) throw new BadRequestException(`"${COMMAND_DEF_MAP[req.type]?.label ?? req.type}" is not supported by this tracker`);
-    const text = req.type === 'custom' ? (req.text ?? '').trim() : cmd.payload;
-    if (!text) throw new BadRequestException('Enter the command text');
+    const text = req.type === 'custom' ? (req.text ?? '').trim() : req.type === 'speak' ? speakText(req.text ?? '') : cmd.payload;
+    if (!text) throw new BadRequestException(req.type === 'speak' ? 'Enter the message to speak (English letters and numbers)' : 'Enter the command text');
     if (req.prepareRequestId && (req.type !== 'engine_stop' || ctx.apiKey)) {
       throw new BadRequestException('A fresh-position confirmation only applies to engine stop sent by a signed-in user');
     }

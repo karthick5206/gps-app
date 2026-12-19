@@ -49,6 +49,8 @@ const DETAIL: Record<AlertTypeCode, string> = {
   SEATBELT_OFF: 'driver is not wearing the seat belt',
   DRIVER_CAMERA_OTHER: 'driver camera raised an alarm',
   ROAD_CAMERA_OTHER: 'road camera raised an alarm',
+  BLIND_SPOT: 'something is in the vehicle blind spot',
+  DRIVER_CHANGED: 'a different driver is now in the driver seat',
   FORWARD_COLLISION_WARNING: 'dashcam raised a forward collision warning at {{speed}}',
   LANE_DEPARTURE: 'dashcam detected a lane departure at {{speed}}',
   TAILGATING: 'was following the vehicle ahead too closely at {{speed}}',

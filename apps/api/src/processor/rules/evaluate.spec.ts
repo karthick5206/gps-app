@@ -405,9 +405,24 @@ describe('dashcam (ADAS / DMS)', () => {
     ].map((attributes, i) => at(sec(i), { attributes }));
     expect(types(run(points, dashcam()))).toEqual([
       'DRIVER_PHONE', 'DRIVER_SMOKING', 'DRIVER_DISTRACTED', 'DRIVER_ABSENT', 'CAMERA_FAULT', 'LANE_DEPARTURE', 'TAILGATING', 'CRASH',
+      // Over a speed-limit sign the road camera read.
+      'OVERSPEED',
       // An unknown camera code is raised, never dropped.
       'DRIVER_CAMERA_OTHER',
     ]);
+  });
+
+  it('blind spot alerts once per alarm and says where; road sign / auto capture raise nothing; driver change is an INFO alert', () => {
+    const bsd = (s: number, side: string, id: number) => at(sec(s), { speedKph: 30, attributes: { bsd: side, bsdId: id } });
+    const r = run([bsd(0, 'rightRear', 4), bsd(2, 'rightRear', 4), bsd(200, 'leftRear', 5)], dashcam());
+    expect(r.alerts.filter((x) => x.type === 'BLIND_SPOT').map((x) => x.message)).toEqual([
+      'Blind spot warning: vehicle or person on the right rear at 30 km/h',
+      'Blind spot warning: vehicle or person on the left rear at 30 km/h',
+    ]);
+    const quiet = [{ adas: 'roadSign' }, { adas: 'autoCapture' }, { dms: 'autoCapture' }].map((attributes, i) => at(sec(i), { attributes }));
+    expect(types(run(quiet, dashcam()))).toEqual([]);
+    const changed = run([at(sec(0), { attributes: { dms: 'driverChange', dmsId: 3 } })], dashcam());
+    expect(changed.alerts.map((x) => [x.type, x.severity])).toEqual([['DRIVER_CHANGED', 'INFO']]);
   });
 
   it('unknown camera codes say their code; one alarm repeated on many points alerts once', () => {
@@ -445,6 +460,11 @@ describe('dashcam (ADAS / DMS)', () => {
     const c = dashcam({ CAMERA_FAULT: { cooldownMin: 0 } });
     const r = run([v(0, 'videoSignalLost'), v(10, 'videoSignalLost'), v(20, 'videoSignalLost,storageFault'), v(30), v(40, 'videoSignalLost')], c);
     expect(r.alerts.map((a) => a.message)).toEqual(['Camera fault: video signal lost', 'Camera fault: video storage failure', 'Camera fault: video signal lost']);
+  });
+
+  it('camera faults name the channel / disk when the camera says which', () => {
+    const r = run([at(sec(0), { attributes: { videoAlarm: 'videoSignalLost,storageFault', videoLostCh: '2', storageFaultDisk: '1' } })], dashcam());
+    expect(r.alerts.map((a) => a.message)).toEqual(['Camera fault: video signal lost (channel 2), video storage failure (disk 1)']);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   Jt808Msg,
   JT808_MAX_FRAME_BYTES,
   parseBatch,
+  parseDriverId,
   parseLocation,
   parseTerminalResponse,
   platformResponse,
@@ -71,6 +72,9 @@ const ADAS_TYPES: Record<number, string> = {
   5: 'laneChange',
   6: 'roadSignOverspeed',
   7: 'obstacle',
+  // Not warnings: a road sign was read / the camera captured on its own. Named so they never raise 'Other'.
+  16: 'roadSign',
+  17: 'autoCapture',
 };
 const DMS_TYPES: Record<number, string> = {
   1: 'fatigue',
@@ -81,7 +85,19 @@ const DMS_TYPES: Record<number, string> = {
   // 8 = no seat belt: a JT808 dashcam (14800018486, 2026-12-19) sent type 8 while the driver had no belt on, and its
   // own photos are stamped BELT. Earlier this was guessed as 'camera blocked'.
   8: 'seatbelt',
+  16: 'autoCapture',
+  17: 'driverChange',
 };
+/** Channel numbers (1-based) of the set bits, e.g. 0b101 → '1,3'; null when none. */
+const channels = (flags: number, count = 32): string | null =>
+  Array.from({ length: count }, (_, i) => i).filter((i) => bit(flags, i)).map((i) => i + 1).join(',') || null;
+/** JT/T 1078 0x18 abnormal driving bits → the DMS names, for cameras without the Su-standard 0x65 block. */
+const ABNORMAL_DRIVING: [number, string][] = [[0, 'fatigue'], [1, 'phone'], [2, 'smoking']];
+/** A 0x0900 voltage reading is used on points within this long of it. */
+const VOLTAGE_FRESH_MS = 2 * 60_000;
+const BSD_TYPES: Record<number, string> = { 1: 'rear', 2: 'leftRear', 3: 'rightRear' };
+/** 0x70 aggressive driving → the harsh-driving alarm names the processor already alerts on (others: no alarm). */
+const HARSH_TYPES: Record<number, string> = { 1: 'harshAcceleration', 2: 'harshBraking', 3: 'harshCornering' };
 
 export interface Jt808Session extends BaseSession {
   /** Platform → terminal serial (replies and commands). */
@@ -103,6 +119,12 @@ export interface Jt808Session extends BaseSession {
   /** 4G ID cards: battery % from the heartbeat body (byte 0), used when a location carries no 0x62. */
   batteryLevel?: number | null;
   iccid?: string | null;
+  /** Driver logged in on the camera (0x0702 card / face-ID): put on every point so the driver is set on the vehicle. */
+  driverCard?: { id: string; name: string | null } | null;
+  /** Card event to report once on the next point: rfid (login), driverCardLogout, driverCardIllegal. */
+  driverEvent?: string | null;
+  /** Vehicle supply voltage from the camera's 0x0900 type A1 message, with the time it came. */
+  extVoltage?: { v: number; at: number } | null;
 }
 
 export interface PendingSnapshot {
@@ -288,6 +310,28 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
         // 4G ID cards ask for UTC time (0x0121 → 0x8121).
         result.replies.push(timeResponse(h, this.nextSerial(session), ctx.receivedAt));
         break;
+      case Jt808Msg.DRIVER_ID: {
+        ack();
+        const d = parseDriverId(body, h.version2019);
+        if (d.status === 1 && d.result === 0 && (d.certificate || d.idNumber)) {
+          session.driverCard = { id: (d.certificate ?? d.idNumber)!, name: d.name };
+          session.driverEvent = 'rfid';
+        } else if (d.status === 2) {
+          session.driverCard = null;
+          session.driverEvent = 'driverCardLogout';
+        } else session.driverEvent = 'driverCardIllegal';
+        break;
+      }
+      case Jt808Msg.TRANSPARENT: {
+        ack();
+        // Type A1 (seen on the dashcam 14800018486, every 20 s): last 2 bytes = vehicle supply in 1/100 V
+        // (0x0AF8 = 28.08 V on a running 24 V vehicle). Kept only when it looks like a vehicle voltage.
+        if (body[0] === 0xa1 && body.length >= 3) {
+          const v = body.readUInt16BE(body.length - 2) / 100;
+          if (v >= 6 && v <= 40) session.extVoltage = { v, at: ctx.receivedAt.getTime() };
+        } else ctx.unparsed(`transparent data type 0x${(body[0] ?? 0).toString(16)}`, frame, session.uniqueId);
+        break;
+      }
       case Jt808Msg.ICCID:
         ack();
         session.iccid = body.toString('latin1').replace(/[^0-9A-Fa-f]/g, '') || null;
@@ -349,10 +393,10 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
   private requestAttachments(session: Jt808Session, h: Jt808Header, loc: Jt808Location, result: DecodeResult): void {
     const server = this.options.attachServer;
     if (!server) return;
-    for (const a of [loc.adas, loc.dms]) {
+    for (const a of [loc.adas, loc.dms, loc.bsd]) {
       if (!a || a.flag === 2 || a.attachments <= 0) continue;
-      // The alarm number comes back with the files: A… = road camera (ADAS), D… = driver camera (DMS).
-      const alarmNumber = (a === loc.adas ? 'A' : 'D') + randomUUID().replace(/-/g, '').slice(1);
+      // The alarm number comes back with the files: A… = road camera (ADAS), D… = driver camera (DMS), B… = blind spot.
+      const alarmNumber = (a === loc.adas ? 'A' : a === loc.dms ? 'D' : 'B') + randomUUID().replace(/-/g, '').slice(1);
       const body = encodeAlarmAttachRequest({ host: server.host, tcpPort: server.port, ident: a.ident, alarmNumber });
       result.replies.push(encodeMessage(MediaMsg.ALARM_ATTACH_REQUEST, h, this.nextSerial(session), body));
     }
@@ -440,7 +484,20 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
     const videoFlags = videoAlarm && videoAlarm.length >= 4 ? videoAlarm.readUInt32BE(0) : 0;
     // ADAS / DMS: flag 1 = event started, 0 = instantaneous; 2 (ended) is not a new event.
     const adas = loc.adas && loc.adas.flag !== 2 ? (ADAS_TYPES[loc.adas.type] ?? `adas_${loc.adas.type}`) : null;
-    const dms = loc.dms && loc.dms.flag !== 2 ? (DMS_TYPES[loc.dms.type] ?? `dms_${loc.dms.type}`) : null;
+    const abnormal = loc.extras.get(0x18);
+    const abnormalFlags = abnormal && abnormal.length >= 2 ? abnormal.readUInt16BE(0) : 0;
+    const dms = loc.dms && loc.dms.flag !== 2 ? (DMS_TYPES[loc.dms.type] ?? `dms_${loc.dms.type}`) : (ABNORMAL_DRIVING.find(([b]) => bit(abnormalFlags, b))?.[1] ?? null);
+    // Per-channel video faults (0x15 signal lost, 0x16 covered: bit n = channel n+1) and storage faults (0x17: bits
+    // 0–11 main disks, 12–15 backup disks).
+    const dword = (id: number) => { const v = loc.extras.get(id); return v && v.length >= 4 ? v.readUInt32BE(0) : 0; };
+    const storage = loc.extras.get(0x17);
+    const storageFlags = storage && storage.length >= 2 ? storage.readUInt16BE(0) : 0;
+    const login = session.driverCard;
+    const driverEvent = history ? null : (session.driverEvent ?? null);
+    if (!history) session.driverEvent = null;
+    const volt = session.extVoltage && ctx.receivedAt.getTime() - session.extVoltage.at <= VOLTAGE_FRESH_MS ? session.extVoltage.v : null;
+    const bsd = loc.bsd && loc.bsd.flag !== 2 ? (BSD_TYPES[loc.bsd.type] ?? `bsd_${loc.bsd.type}`) : null;
+    const harsh = loc.harsh && loc.harsh.flag !== 2 && !history ? (HARSH_TYPES[loc.harsh.type] ?? null) : null;
     // 4G ID cards: battery (0x62 or the last heartbeat), temperature (2-byte 0x64), low battery (0x57).
     const card = cardExtras(loc.extras);
 
@@ -458,7 +515,7 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
       valid: bit(loc.status, 1),
       ignition: bit(loc.status, 0),
       attributes: compact({
-        alarm: alarm ?? (card.lowBattery && !history ? 'lowBattery' : null),
+        alarm: alarm ?? harsh ?? (card.lowBattery && !history ? 'lowBattery' : null),
         batteryLevel: card.batteryLevel ?? session.batteryLevel ?? null,
         temp1: card.temperature,
         iccid: session.iccid ?? null,
@@ -473,10 +530,19 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
         // The camera repeats one alarm on every point until it ends: the id lets the processor alert once per alarm.
         adasId: adas ? loc.adas!.alarmId : null,
         dms,
-        dmsLevel: dms ? loc.dms!.level : null,
-        dmsId: dms ? loc.dms!.alarmId : null,
+        dmsLevel: dms ? (loc.dms?.level ?? null) : null,
+        dmsId: dms ? (loc.dms?.alarmId ?? null) : null,
+        bsd,
+        bsdId: bsd ? loc.bsd!.alarmId : null,
         seatbelt: dms === 'seatbelt' ? false : null,
-        event: adas ?? dms ?? null,
+        videoLostCh: channels(dword(0x15)),
+        videoBlockedCh: channels(dword(0x16)),
+        storageFaultDisk: channels(storageFlags, 16),
+        // Camera driver login: driverId is matched to a driver's RFID / card field (DriverIdentification).
+        driverId: login?.id ?? null,
+        driverCardName: login?.name ?? null,
+        extVoltage: volt,
+        event: adas ?? dms ?? driverEvent,
         ...(history ? { reupload: true } : {}),
       }),
       raw: frame.toString('hex'),

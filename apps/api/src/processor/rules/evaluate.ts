@@ -65,6 +65,7 @@ export interface AlertState {
   /** Last JT808 ADAS / DMS alarm id raised, so one alarm repeated on many points alerts once. */
   adasId?: number;
   dmsId?: number;
+  bsdId?: number;
   /** AC on with the ignition off: since when, and whether AC_ON_ENGINE_OFF was raised. */
   acEo?: { since: number; alerted: boolean };
   /** DOOR_OPEN_WHILE_MOVING raised for the current door-open period. */
@@ -226,6 +227,8 @@ const DMS_ALERTS: Record<string, [AlertTypeCode, string]> = {
   lookDown: ['DRIVER_DISTRACTED', 'Driver looking down'],
   calibrationFail: ['CAMERA_FAULT', 'Driver camera calibration failed'],
   seatbelt: ['SEATBELT_OFF', 'Seat belt not worn'],
+  // JT808 DMS 17: the camera saw a different face in the driver seat.
+  driverChange: ['DRIVER_CHANGED', 'Driver changed: a different person is in the driver seat'],
 };
 /** Unknown camera code (dms_22 / adas_9) → the 'other' alert with the code in its text; anything else → null. */
 function otherCamera(type: AlertTypeCode, label: string, value: string): [AlertTypeCode, string] | null {
@@ -239,7 +242,10 @@ const ADAS_ALERTS: Record<string, [AlertTypeCode, string]> = {
   ldw: ['LANE_DEPARTURE', 'Lane departure'],
   laneChange: ['LANE_DEPARTURE', 'Frequent lane changes'],
   hmw: ['TAILGATING', 'Following too close'],
+  // The road camera read a speed-limit sign and the vehicle is above it.
+  roadSignOverspeed: ['OVERSPEED', 'Over the road-sign speed limit'],
 };
+const BSD_WHERE: Record<string, string> = { rear: 'approaching from behind', leftRear: 'on the left rear', rightRear: 'on the right rear' };
 const VIDEO_FAULTS: Record<string, string> = {
   videoSignalLost: 'video signal lost',
   videoSignalBlocked: 'camera covered',
@@ -755,13 +761,26 @@ class Evaluator {
       const adas = ADAS_ALERTS[a.adas] ?? otherCamera('ROAD_CAMERA_OTHER', 'Other road camera alarm', a.adas);
       if (adas) raise(adas[0], `${adas[1]} at ${speed} km/h${atLevel(level)}`, { event: a.adas, source: 'adas' }, level);
     }
+    const bsdId = num(a.bsdId);
+    if (typeof a.bsd === 'string' && (bsdId === null || bsdId !== this.state.bsdId)) {
+      if (bsdId !== null) this.state.bsdId = bsdId;
+      const where = BSD_WHERE[a.bsd] ?? `code ${a.bsd.replace(/^bsd_/, '')}`;
+      raise('BLIND_SPOT', `Blind spot warning: vehicle or person ${where} at ${speed} km/h`, { event: a.bsd, source: 'bsd' });
+    }
+
 
     this.dashcamAlarm();
 
     // Video alarm flags stay set while the fault lasts: alert when a flag appears.
     const flags = typeof a.videoAlarm === 'string' ? a.videoAlarm.split(',').filter((f) => VIDEO_FAULTS[f]) : [];
     const added = flags.filter((f) => !this.state.vid?.includes(f));
-    if (added.length) raise('CAMERA_FAULT', `Camera fault: ${added.map((f) => VIDEO_FAULTS[f]).join(', ')}`, { event: added.join(','), source: 'video' });
+    // JT/T 1078 0x15 / 0x16 / 0x17 name the channel / disk: 'video signal lost (channel 2)'.
+    const where: Record<string, unknown> = { videoSignalLost: a.videoLostCh, videoSignalBlocked: a.videoBlockedCh, storageFault: a.storageFaultDisk };
+    const what = (f: string) => {
+      const at = where[f];
+      return typeof at === 'string' ? `${VIDEO_FAULTS[f]} (${f === 'storageFault' ? 'disk' : 'channel'} ${at})` : VIDEO_FAULTS[f];
+    };
+    if (added.length) raise('CAMERA_FAULT', `Camera fault: ${added.map(what).join(', ')}`, { event: added.join(','), source: 'video' });
     if (flags.length) this.state.vid = flags;
     else delete this.state.vid;
   }
