@@ -1,5 +1,6 @@
-import { get } from 'node:http';
+import { get, request } from 'node:http';
 import { connect } from 'node:net';
+import { AudioPayload, encodeAudioPacket } from './audio-codec';
 import { MediaHub } from './hub';
 import { MediaServer } from './media-server';
 
@@ -59,6 +60,53 @@ describe('MediaServer (sockets)', () => {
         }),
       );
       expect(JSON.parse(status)).toMatchObject({ state: 'streaming', codec: 'h264', frames: 1 });
+      device.destroy();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('talk: plays the cab audio to a listener and sends the user\'s voice back to the dashcam', async () => {
+    const hub = new MediaHub({ maxStreams: 2 });
+    const server = new MediaServer(hub);
+    await server.listen(0, 0);
+    try {
+      const { stream } = hub.open({ uniqueId: '13912345678', channel: 1, kind: 'talk', streamType: 'main' });
+      const { media, http } = server.ports;
+      const heard = new Promise<Buffer>((resolve, reject) => {
+        get({ host: '127.0.0.1', port: http!, path: `/audio/${stream.id}.pcm` }, (res) => {
+          expect(res.statusCode).toBe(200);
+          res.once('data', (c: Buffer) => {
+            res.destroy();
+            resolve(c);
+          });
+        }).on('error', reject);
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      const device = connect(media!, '127.0.0.1');
+      await new Promise((r) => device.once('connect', r));
+      const fromPlatform: Buffer[] = [];
+      device.on('data', (c: Buffer) => fromPlatform.push(c));
+      device.write(encodeAudioPacket({ sequence: 1, payloadType: AudioPayload.G711A, sim: '13912345678', simLength: 6, channel: 1, timestamp: 40, body: Buffer.alloc(320, 0xd5) }));
+      expect((await heard).length).toBe(640);
+
+      const pcm = Buffer.alloc(640 * 3);
+      const reply = await new Promise<{ code: number; body: string }>((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port: http!, path: `/talk/${stream.id}`, method: 'POST' }, (res) => {
+          let b = '';
+          res.on('data', (c) => (b += c));
+          res.on('end', () => resolve({ code: res.statusCode!, body: b }));
+        });
+        req.on('error', reject);
+        req.end(pcm);
+      });
+      expect(reply.code).toBe(200);
+      expect(JSON.parse(reply.body)).toEqual({ frames: 3 });
+      await new Promise((r) => setTimeout(r, 50));
+      const sent = Buffer.concat(fromPlatform);
+      expect(sent.length).toBe(3 * (30 - 4 + 320));
+      expect(sent.subarray(0, 4).toString()).toBe('01cd');
+      expect(sent[15]).toBe(0x30);
       device.destroy();
     } finally {
       await server.close();

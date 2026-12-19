@@ -63,7 +63,7 @@ export class MediaHub {
       if (existing) return { stream: existing, joined: true };
     }
     if (this.streams.size >= this.options.maxStreams) throw new StreamLimitError(this.options.maxStreams);
-    const id = `${req.kind === 'live' ? 'l' : 'p'}${randomBytes(9).toString('base64url')}`;
+    const id = `${req.kind === 'live' ? 'l' : req.kind === 'talk' ? 't' : 'p'}${randomBytes(9).toString('base64url')}`;
     const stream = new MediaStream(id, req.uniqueId, req.channel, req.kind, req.streamType);
     // H.265: end the viewers (the player shows why from the status); the idle sweep then stops the device.
     stream.onUnsupported = () => {
@@ -81,6 +81,22 @@ export class MediaHub {
     stream.addViewer(sink);
     this.emptySince.delete(id);
     return stream;
+  }
+
+  /** Talk stream: a browser listening to the cab (PCM16 LE). */
+  attachAudio(id: string, sink: FlvSink): MediaStream | null {
+    const stream = this.streams.get(id);
+    if (!stream || stream.state === 'closed' || stream.kind !== 'talk') return null;
+    stream.addAudioSink(sink);
+    this.emptySince.delete(id);
+    return stream;
+  }
+
+  detachAudio(id: string, sink: FlvSink, now = Date.now()): void {
+    const stream = this.streams.get(id);
+    if (!stream) return;
+    stream.removeAudioSink(sink);
+    if (!stream.viewerCount) this.emptySince.set(id, now);
   }
 
   detachViewer(id: string, sink: FlvSink, now = Date.now()): void {
@@ -108,9 +124,11 @@ export class MediaHub {
   }
 
   /** The stream a new media connection from this SIM / channel belongs to: the newest one not yet bound. */
-  bind(sim: string, channel: number, bound: Set<string>): MediaStream | null {
-    const candidates = this.list()
-      .filter((s) => s.channel === channel && sameTerminal(s.uniqueId, sim) && s.state !== 'closed')
+  bind(sim: string, channel: number, bound: Set<string>, media: 'video' | 'audio' | 'data' = 'video'): MediaStream | null {
+    const all = this.list().filter((s) => s.channel === channel && sameTerminal(s.uniqueId, sim) && s.state !== 'closed');
+    // Audio-only connections belong to a talk stream, video to live / playback (same channel can carry both at once).
+    const wanted = all.filter((s) => (s.kind === 'talk') === (media === 'audio'));
+    const candidates = (wanted.length ? wanted : all)
       .sort((a, b) => b.createdAt - a.createdAt);
     return candidates.find((s) => !bound.has(s.id)) ?? candidates[0] ?? null;
   }

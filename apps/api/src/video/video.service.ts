@@ -3,6 +3,11 @@ import {
   MANUAL_CAPTURE_TYPE,
   StartLiveVideoRequest,
   StartPlaybackRequest,
+  StartTalkRequest,
+  VIDEO_TALK_DEFAULT_CHANNEL,
+  VIDEO_TALK_MAX_CHANNEL,
+  VideoTalkDto,
+  VideoTalkMode,
   VideoCaptureDto,
   VideoCaptureRequest,
   VideoDownloadDto,
@@ -79,7 +84,7 @@ export interface VideoSessionRecord {
   vehicle: string;
   uniqueId: string;
   channel: number;
-  kind: VideoSessionKind;
+  kind: VideoSessionKind | 'talk';
   /** RTMP sessions: MediaMTX path (`live/<n>/<imei>`) the HLS proxy reads. */
   hlsPath?: string;
 }
@@ -325,6 +330,23 @@ export class VideoService implements OnModuleInit {
     if (t.transport === 'rtmp') return this.rtmpLive(ctx, t, req.channel);
     const r = await this.ask(t.uniqueId, { op: 'live', channel: req.channel, stream: req.stream ?? 'sub' });
     return this.session(ctx, t, 'live', req.channel, r);
+  }
+
+  /** Cab audio (JT/T 1078 dashcams): listen-in, or two-way talk with the driver. */
+  async talk(ctx: AuthContext, objectId: string, req: StartTalkRequest): Promise<VideoTalkDto> {
+    const mode: VideoTalkMode = req.mode === 'talk' ? 'talk' : 'listen';
+    const channel = req.channel ?? VIDEO_TALK_DEFAULT_CHANNEL;
+    if (!Number.isInteger(channel) || channel < 1 || channel > VIDEO_TALK_MAX_CHANNEL) throw new BadRequestException(`Audio channel must be 1–${VIDEO_TALK_MAX_CHANNEL}`);
+    const t = await this.target(ctx, objectId);
+    if (t.transport === 'rtmp') throw videoError('DEVICE_REFUSED', 'Listen and talk work with JT/T 1078 dashcams only. This camera does not support it.');
+    const r = await this.ask(t.uniqueId, { op: 'talk', channel, mode });
+    const sessionId = r.session!.sessionId;
+    const record: VideoSessionRecord = { objectId: t.objectId, companyId: t.companyId, vehicle: t.name, uniqueId: t.uniqueId, channel, kind: 'talk' };
+    await this.redis.client.set(RedisKeys.videoSession(sessionId), JSON.stringify(record), 'EX', SESSION_TTL_SEC);
+    const { token, expiresAt } = signVideoToken({ u: ctx.userId, c: t.companyId, s: sessionId }, this.env.jwtSecret, Date.now(), 3 * 3600);
+    const q = `?token=${encodeURIComponent(token)}`;
+    this.logger.log(`${ctx.userId} started ${mode} ${t.uniqueId} ch${channel} (${sessionId})`);
+    return { sessionId, mode, channel, listenUrl: `/api/video/audio/${sessionId}.pcm${q}`, sendUrl: mode === 'talk' ? `/api/video/talk/${sessionId}${q}` : null, expiresAt: expiresAt.toISOString() };
   }
 
   async playback(ctx: AuthContext, objectId: string, req: StartPlaybackRequest): Promise<VideoSessionDto> {

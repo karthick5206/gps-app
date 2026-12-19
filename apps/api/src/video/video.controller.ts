@@ -3,6 +3,10 @@ import { Throttle } from '@nestjs/throttler';
 import {
   StartLiveVideoRequest,
   StartPlaybackRequest,
+  StartTalkRequest,
+  VIDEO_TALK_MAX_CHANNEL,
+  VideoTalkDto,
+  VideoTalkMode,
   VideoCaptureDto,
   VideoCaptureRequest,
   VideoChannelsDto,
@@ -18,7 +22,7 @@ import {
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Request, Response } from 'express';
-import { get as httpGet } from 'node:http';
+import { get as httpGet, request as httpRequest } from 'node:http';
 import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
 import { AuditService } from '../audit/audit.service';
@@ -59,6 +63,16 @@ class RecordingsQuery {
   @IsISO8601() to!: string;
 }
 
+class TalkDto implements StartTalkRequest {
+  @IsIn(['listen', 'talk']) mode!: VideoTalkMode;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(VIDEO_TALK_MAX_CHANNEL) channel?: number;
+}
+
+/** Up to ~2 s of PCM16 8 kHz per request (base64). */
+class TalkChunkDto {
+  @IsString() @MaxLength(44_000) @Matches(/^[A-Za-z0-9+/]*={0,2}$/) pcm!: string;
+}
+
 class StreamQuery {
   @IsString() @MaxLength(600) token!: string;
 }
@@ -84,6 +98,16 @@ export class VideoController {
   @Post(':objectId/live') @HttpCode(200) @RequirePermission('video', 'view')
   live(@Auth() ctx: AuthContext, @Param('objectId', ParseUUIDPipe) objectId: string, @Body() body: LiveDto): Promise<VideoSessionDto> {
     return this.video.live(ctx, objectId, body);
+  }
+
+  /** Cab audio: listen-in (hear the cab) or two-way talk with the driver (JT/T 1078 dashcams). Audited. */
+  @Post(':objectId/talk') @HttpCode(200) @RequirePermission('video', 'view')
+  async talk(@Auth() ctx: AuthContext, @Param('objectId', ParseUUIDPipe) objectId: string, @Body() body: TalkDto, @Req() req: Request): Promise<VideoTalkDto> {
+    const r = await this.video.talk(ctx, objectId, body);
+    void this.audit
+      .record(ctx, { action: 'CREATE', entity: 'VideoTalk', entityId: objectId, details: { mode: r.mode, channel: r.channel, sessionId: r.sessionId, ip: req.ip ?? null } })
+      .catch((error: Error) => this.logger.error(`Talk audit failed: ${error.message}`));
+    return r;
   }
 
   /** RTMP cameras (Jimi): keep the live stream running for another period. */
@@ -219,5 +243,51 @@ export class VideoController {
         )
         .catch((error: Error) => this.logger.error(`Video audit failed: ${error.message}`));
     });
+  }
+
+  /** Cab audio for a talk session: raw PCM16 LE 8 kHz mono, piped from the gateway's localhost media server. */
+  @Get('audio/:file') @Public()
+  async audio(@Param('file') file: string, @Query() q: StreamQuery, @Res() res: Response): Promise<void> {
+    const sessionId = /^([A-Za-z0-9_-]{4,40})\.pcm$/.exec(file)?.[1];
+    if (!sessionId || !verifyVideoToken(q.token, sessionId, this.env.jwtSecret)) {
+      res.status(401).json({ statusCode: 401, message: 'This audio link has expired. Start again.' });
+      return;
+    }
+    const upstream = httpGet(`${this.video.mediaHttpBase}/audio/${sessionId}.pcm`, (up) => {
+      if (up.statusCode !== 200) {
+        res.status(up.statusCode ?? 502).setHeader('Content-Type', 'application/json');
+        up.pipe(res);
+        return;
+      }
+      res.status(200).set({ 'Content-Type': 'audio/L16;rate=8000;channels=1', 'Cache-Control': 'no-cache, no-store, no-transform', 'X-Accel-Buffering': 'no' });
+      res.flushHeaders();
+      up.pipe(res);
+      up.on('end', () => res.end());
+    });
+    upstream.on('error', (error) => {
+      this.logger.warn(`Media server unreachable for ${sessionId}: ${error.message}`);
+      if (!res.headersSent) res.status(503).json({ statusCode: 503, message: 'The video server is not available' });
+      else res.end();
+    });
+    res.on('close', () => upstream.destroy());
+  }
+
+  /** Two-way talk: one chunk of the user's voice (PCM16 LE 8 kHz mono, base64) for the dashcam speaker. */
+  @Post('talk/:sessionId') @HttpCode(200) @Public()
+  async talkChunk(@Param('sessionId') sessionId: string, @Query() q: StreamQuery, @Body() body: TalkChunkDto, @Res() res: Response): Promise<void> {
+    if (!/^[A-Za-z0-9_-]{4,40}$/.test(sessionId) || !verifyVideoToken(q.token, sessionId, this.env.jwtSecret)) {
+      res.status(401).json({ statusCode: 401, message: 'This talk link has expired. Start again.' });
+      return;
+    }
+    const pcm = Buffer.from(body.pcm, 'base64');
+    const up = httpRequest(`${this.video.mediaHttpBase}/talk/${sessionId}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': pcm.length } }, (r) => {
+      res.status(r.statusCode ?? 502).setHeader('Content-Type', 'application/json');
+      r.pipe(res);
+    });
+    up.on('error', (error) => {
+      this.logger.warn(`Media server unreachable for talk ${sessionId}: ${error.message}`);
+      if (!res.headersSent) res.status(503).json({ statusCode: 503, message: 'The video server is not available' });
+    });
+    up.end(pcm);
   }
 }

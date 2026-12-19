@@ -1,8 +1,10 @@
 import { AvcAccessUnit, AvcParser, flvHeader, flvTag, FlvTagType, avcNaluBody } from './flv';
 import { Jt1078Frame, Jt1078PayloadType } from './packet';
+import { AudioDecoder, AudioEncoder } from './audio-codec';
 
 export type VideoCodec = 'unknown' | 'h264' | 'h265';
-export type StreamKind = 'live' | 'playback';
+/** `talk`: cab listen-in or two-way talk (audio only, PCM16 8 kHz to the browser, see audio-codec.ts). */
+export type StreamKind = 'live' | 'playback' | 'talk';
 export type StreamState = 'starting' | 'streaming' | 'closed';
 
 /** Where FLV bytes go (an HTTP response in production, a fake in tests). */
@@ -42,6 +44,18 @@ export class MediaStream {
   private gop: AvcAccessUnit[] = [];
   private gopBytes = 0;
   private readonly viewers = new Set<Viewer>();
+  /** Talk streams: browsers listening (raw PCM16 LE 8 kHz mono). */
+  private readonly audioSinks = new Set<FlvSink>();
+  /** Talk streams: the terminal's audio codec (1078 payload type) once its first audio frame arrived. */
+  audioPayload: number | null = null;
+  readonly audioDecoder = new AudioDecoder();
+  /** Talk streams: the media connection to send the platform's voice back on. */
+  link: { socket: { write(b: Buffer): boolean; destroyed: boolean }; sim: string; simLength: 6 | 10 } | null = null;
+  talkEncoder: AudioEncoder | null = null;
+  /** listen = cab audio only (data type 3); talk = two-way intercom (data type 2). */
+  talkMode: 'listen' | 'talk' = 'listen';
+  talkSequence = 0;
+  talkClock = 0;
   /** Called when the codec is unsupported (the hub closes the stream). */
   onUnsupported: (() => void) | null = null;
 
@@ -54,7 +68,34 @@ export class MediaStream {
   ) {}
 
   get viewerCount(): number {
-    return this.viewers.size;
+    return this.viewers.size + this.audioSinks.size;
+  }
+
+  addAudioSink(sink: FlvSink): void {
+    this.audioSinks.add(sink);
+  }
+
+  removeAudioSink(sink: FlvSink): void {
+    this.audioSinks.delete(sink);
+  }
+
+  /** Talk stream: one audio frame from the terminal, decoded to PCM for the listeners. */
+  private pushAudio(frame: Jt1078Frame): void {
+    this.lastFrameAt = Date.now();
+    this.frames++;
+    this.bytes += frame.data.length;
+    if (this.state === 'starting') this.state = 'streaming';
+    this.audioPayload = frame.payloadType;
+    const pcm = this.audioDecoder.decode(frame.payloadType, frame.data);
+    if (!pcm?.length) return;
+    for (const sink of this.audioSinks) {
+      if (sink.writableLength > VIEWER_MAX_BACKLOG) {
+        this.audioSinks.delete(sink);
+        sink.destroy();
+        continue;
+      }
+      sink.write(pcm);
+    }
   }
 
   /** Frames of the latest GOP held for late joiners (tests / status). */
@@ -77,7 +118,12 @@ export class MediaStream {
 
   /** Feeds one reassembled 1078 frame. Audio and transparent data are ignored (video-only FLV). */
   push(frame: Jt1078Frame): void {
-    if (this.state === 'closed' || frame.kind !== 'video') return;
+    if (this.state === 'closed') return;
+    if (this.kind === 'talk') {
+      if (frame.kind === 'audio') this.pushAudio(frame);
+      return;
+    }
+    if (frame.kind !== 'video') return;
     this.lastFrameAt = Date.now();
     this.frames++;
     this.bytes += frame.data.length;
@@ -140,6 +186,14 @@ export class MediaStream {
       }
     }
     this.viewers.clear();
+    for (const sink of this.audioSinks) {
+      try {
+        sink.end();
+      } catch {
+        // already gone
+      }
+    }
+    this.audioSinks.clear();
     this.gop = [];
   }
 

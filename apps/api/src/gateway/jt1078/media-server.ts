@@ -1,8 +1,9 @@
 import { Logger } from '@nestjs/common';
 import { createServer as createHttpServer, IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { createServer, Server, Socket } from 'node:net';
+import { AudioEncoder, AudioPayload, encodeAudioPacket, isSupportedAudio, TALK_FRAME_SAMPLES } from './audio-codec';
 import { MediaHub } from './hub';
-import { Jt1078Reassembler, Jt1078Splitter } from './packet';
+import { Jt1078Reassembler, Jt1078Splitter, mediaKind } from './packet';
 import { MediaStream } from './stream';
 
 /** Media connections that never match a requested stream are closed after this many packets. */
@@ -99,7 +100,7 @@ export class MediaServer {
         }
         if (!stream) {
           const busy = new Set([...this.sockets.entries()].filter(([, set]) => set.size).map(([id]) => id));
-          stream = this.hub.bind(p.sim, p.channel, busy) ?? undefined;
+          stream = this.hub.bind(p.sim, p.channel, busy, mediaKind(p.dataType)) ?? undefined;
           if (!stream) {
             this.stats.unknown++;
             if (++unknown >= UNKNOWN_PACKET_LIMIT) {
@@ -110,6 +111,7 @@ export class MediaServer {
             continue;
           }
           bound.set(p.channel, stream);
+          if (stream.kind === 'talk') stream.link = { socket, sim: p.sim, simLength: splitter.simLength ?? 6 };
           const set = this.sockets.get(stream.id) ?? new Set<Socket>();
           set.add(socket);
           this.sockets.set(stream.id, set);
@@ -123,6 +125,10 @@ export class MediaServer {
 
   private onHttp(req: IncomingMessage, res: ServerResponse): void {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    const talkIn = /^\/talk\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    if (talkIn && req.method === 'POST') return this.onTalkUpload(talkIn[1], req, res);
+    const audio = /^\/audio\/([A-Za-z0-9_-]+)\.pcm$/.exec(url.pathname);
+    if (audio && req.method === 'GET') return this.onListen(audio[1], req, res);
     const live = /^\/live\/([A-Za-z0-9_-]+)\.flv$/.exec(url.pathname);
     const status = /^\/status\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
     if (req.method !== 'GET' || (!live && !status)) return json(res, 404, { message: 'Not found' });
@@ -141,7 +147,63 @@ export class MediaServer {
     res.on('close', leave);
     req.on('close', leave);
   }
+
+  /** Cab listen-in: raw PCM16 LE 8 kHz mono, as long as the talk stream runs. */
+  private onListen(id: string, req: IncomingMessage, res: ServerResponse): void {
+    const stream = this.hub.get(id);
+    if (!stream || stream.state === 'closed' || stream.kind !== 'talk') return json(res, 404, { code: 'STREAM_ENDED', message: 'This audio session has ended' });
+    res.writeHead(200, { 'Content-Type': 'audio/L16;rate=8000;channels=1', 'Cache-Control': 'no-cache, no-store, no-transform', Connection: 'close' });
+    res.flushHeaders();
+    this.hub.attachAudio(id, res);
+    const leave = () => this.hub.detachAudio(id, res);
+    res.on('close', leave);
+    req.on('close', leave);
+  }
+
+  /** Two-way talk: PCM16 LE 8 kHz mono from the browser, sent to the terminal in its own codec. */
+  private onTalkUpload(id: string, req: IncomingMessage, res: ServerResponse): void {
+    const parts: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > TALK_MAX_UPLOAD) {
+        json(res, 413, { message: 'Audio chunk too large' });
+        req.destroy();
+        return;
+      }
+      parts.push(c);
+    });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      const r = this.sendTalk(id, Buffer.concat(parts));
+      json(res, r.ok ? 200 : r.status, r.ok ? { frames: r.frames } : { code: r.code, message: r.message });
+    });
+  }
+
+  /** Encodes PCM16 into the terminal's codec and writes 40 ms JT/T 1078 audio packets on its media connection. */
+  sendTalk(id: string, pcm: Buffer): { ok: true; frames: number } | { ok: false; status: number; code: string; message: string } {
+    const stream = this.hub.get(id);
+    if (!stream || stream.state === 'closed' || stream.kind !== 'talk') return { ok: false, status: 404, code: 'STREAM_ENDED', message: 'This talk session has ended' };
+    const link = stream.link;
+    if (!link || link.socket.destroyed) return { ok: false, status: 409, code: 'NOT_CONNECTED', message: 'The dashcam has not opened its audio connection yet. Try again in a few seconds.' };
+    if (!stream.talkEncoder) stream.talkEncoder = new AudioEncoder(stream.audioPayload !== null && isSupportedAudio(stream.audioPayload) ? stream.audioPayload : AudioPayload.G711A, stream.audioDecoder.hisi);
+    const enc = stream.talkEncoder;
+    const step = TALK_FRAME_SAMPLES * 2;
+    let frames = 0;
+    for (let o = 0; o + 1 < pcm.length; o += step) {
+      const chunk = pcm.subarray(o, Math.min(pcm.length, o + step));
+      const body = enc.encode(chunk.length & 1 ? chunk.subarray(0, chunk.length - 1) : chunk);
+      if (!body.length) continue;
+      stream.talkClock += (chunk.length >> 1) / 8;
+      link.socket.write(encodeAudioPacket({ sequence: stream.talkSequence++, payloadType: enc.payloadType, sim: link.sim, simLength: link.simLength, channel: stream.channel, timestamp: stream.talkClock, body }));
+      frames++;
+    }
+    stream.lastFrameAt = Math.max(stream.lastFrameAt, Date.now());
+    return { ok: true, frames };
+  }
 }
+
+export const TALK_MAX_UPLOAD = 64 * 1024;
 
 function json(res: ServerResponse, statusCode: number, body: unknown): void {
   res.writeHead(statusCode, { 'Content-Type': 'application/json' });

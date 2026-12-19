@@ -19,6 +19,29 @@ export interface StartLiveVideoRequest {
   stream?: VideoStreamType;
 }
 
+/** Cab audio: listen = hear the cab (JT/T 1078 data type 3); talk = two-way intercom (data type 2). */
+export type VideoTalkMode = 'listen' | 'talk';
+/** Logical channel most dashcams use for the driver audio / intercom. */
+export const VIDEO_TALK_DEFAULT_CHANNEL = 1;
+/** Highest logical channel accepted for audio (JT/T 1076 table 2 puts audio-only channels up to 36). */
+export const VIDEO_TALK_MAX_CHANNEL = 36;
+
+export interface StartTalkRequest {
+  mode: VideoTalkMode;
+  channel?: number;
+}
+
+export interface VideoTalkDto {
+  sessionId: string;
+  mode: VideoTalkMode;
+  channel: number;
+  /** Cab audio: raw PCM16 little-endian, 8 kHz mono (`/api/video/audio/<id>.pcm?token=…`). */
+  listenUrl: string;
+  /** Talk only: POST JSON `{ pcm: base64 PCM16 LE 8 kHz mono }` here (`/api/video/talk/<id>?token=…`). */
+  sendUrl: string | null;
+  expiresAt: string;
+}
+
 export interface StartPlaybackRequest {
   channel: number;
   /** ISO instants. */

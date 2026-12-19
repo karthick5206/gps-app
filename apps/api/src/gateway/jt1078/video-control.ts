@@ -83,6 +83,22 @@ export class VideoControl {
         }
         return { session: { sessionId: stream.id, codec: stream.codec, joined } };
       }
+      case 'talk': {
+        if (!this.jt808.has(req.uniqueId)) throw new VideoError('DEVICE_OFFLINE', 'The dashcam is offline. Talk needs the device to be connected.');
+        const { stream } = this.hub.open({ uniqueId: req.uniqueId, channel: req.channel, kind: 'talk', streamType: 'main' });
+        stream.talkMode = req.mode;
+        // JT/T 1078 table 17 data type: 2 two-way intercom, 3 listen-in (cab audio only).
+        const body = encodeLiveRequest({ host: this.media.host, tcpPort: this.media.port, channel: req.channel, stream: 'main', dataType: req.mode === 'talk' ? 2 : 3 });
+        const r = await this.ask(req.uniqueId, AvMsg.LIVE_REQUEST, body).catch((e: unknown) => {
+          this.hub.close(stream.id, 'request failed');
+          throw e;
+        });
+        if (!accepted(r.text)) {
+          this.hub.close(stream.id, 'device refused');
+          throw new VideoError('DEVICE_REFUSED', `The dashcam refused the audio request: ${r.text}`);
+        }
+        return { session: { sessionId: stream.id, codec: stream.codec, joined: false } };
+      }
       case 'playback': {
         if (!this.jt808.has(req.uniqueId)) throw new VideoError('DEVICE_OFFLINE', 'The dashcam is offline. Recordings can only be played while it is connected.');
         const { stream } = this.hub.open({ uniqueId: req.uniqueId, channel: req.channel, kind: 'playback', streamType: 'main' });
@@ -125,7 +141,10 @@ export class VideoControl {
     this.logger.log(`Stream ${stream.id} (${stream.uniqueId} ch${stream.channel} ${stream.kind}) closed: ${reason}`);
     if (!this.jt808.has(stream.uniqueId)) return;
     const [msgId, body] =
-      stream.kind === 'live'
+      stream.kind === 'talk'
+        ? // Close only the audio of this channel (a live video on the same channel keeps playing); 4 ends intercom.
+          [AvMsg.LIVE_CONTROL, stream.talkMode === 'talk' ? encodeLiveControl(stream.channel, LiveControl.CLOSE_TALK) : encodeLiveControl(stream.channel, LiveControl.CLOSE, 1)]
+        : stream.kind === 'live'
         ? [AvMsg.LIVE_CONTROL, encodeLiveControl(stream.channel, LiveControl.CLOSE)]
         : [AvMsg.PLAYBACK_CONTROL, encodePlaybackControl(stream.channel, PlaybackControl.STOP)];
     this.jt808.request(stream.uniqueId, hex(msgId, body), 10_000).catch(() => undefined);
