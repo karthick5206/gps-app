@@ -1,12 +1,13 @@
 import type { VideoSessionDto, VideoSessionStatusDto } from '@veetracer/shared';
 import type { TFunction } from 'i18next';
-import { AlertTriangleIcon, RotateCcwIcon, XIcon } from 'lucide-react';
+import { AlertTriangleIcon, RotateCcwIcon, XIcon, ZoomInIcon, ZoomOutIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { panBy, ZOOM_MAX, ZOOM_RESET, zoomAt, zoomTransform, type ZoomView } from './video-zoom';
 
 type Phase = 'starting' | 'connecting' | 'playing' | 'buffering' | 'error' | 'ended';
 
@@ -60,6 +61,9 @@ export function VideoPlayer({
 }) {
   const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<ZoomView>(ZOOM_RESET);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [phase, setPhase] = useState<Phase>('starting');
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -74,8 +78,25 @@ export function VideoPlayer({
     return () => onVideoRef.current?.(null);
   }, []);
 
+  // Digital zoom: the wheel zooms at the pointer (a native listener: React's wheel handler cannot preventDefault).
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!videoRef.current?.videoWidth) return;
+      e.preventDefault();
+      const r = box.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width - 0.5;
+      const fy = (e.clientY - r.top) / r.height - 0.5;
+      setView((v) => zoomAt(v, v.z * (e.deltaY < 0 ? 1.25 : 0.8), fx, fy));
+    };
+    box.addEventListener('wheel', onWheel, { passive: false });
+    return () => box.removeEventListener('wheel', onWheel);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+    setView(ZOOM_RESET);
     let player: { destroy(): void; unload(): void; detachMediaElement(): void } | null = null;
     let sessionId: string | null = null;
     const video = videoRef.current;
@@ -195,8 +216,39 @@ export function VideoPlayer({
           : null;
 
   return (
-    <div className={cn('relative overflow-hidden rounded-lg bg-black', className)}>
-      <video ref={videoRef} className="aspect-video w-full bg-black object-contain" muted playsInline controls={phase === 'playing'} aria-label={label} />
+    <div
+      ref={boxRef}
+      className={cn('relative overflow-hidden rounded-lg bg-black', view.z > 1 && 'cursor-grab touch-none active:cursor-grabbing', className)}
+      onDoubleClick={(e) => {
+        if (!videoRef.current?.videoWidth) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        setView((v) => (v.z > 1 ? ZOOM_RESET : zoomAt(v, 2, (e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5)));
+      }}
+      onPointerDown={(e) => {
+        if (view.z === 1 || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        setView((v) => panBy(v, (e.clientX - d.x) / r.width, (e.clientY - d.y) / r.height));
+        drag.current = { ...d, x: e.clientX, y: e.clientY };
+      }}
+      onPointerUp={() => (drag.current = null)}
+      onPointerCancel={() => (drag.current = null)}
+    >
+      {/* Zoomed: no native controls (they would be scaled and catch the drag); +/- and reset are below. */}
+      <video
+        ref={videoRef}
+        className="aspect-video w-full origin-center bg-black object-contain"
+        style={{ transform: zoomTransform(view) }}
+        muted
+        playsInline
+        controls={phase === 'playing' && view.z === 1}
+        aria-label={label}
+      />
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-black/70 to-transparent px-2 py-1.5 text-xs text-white">
         <span className="truncate font-medium">{label}</span>
         {phase === 'playing' &&
@@ -206,6 +258,23 @@ export function VideoPlayer({
             <span className="rounded bg-destructive px-1.5 py-0.5 text-[10px] font-semibold tracking-wide">LIVE</span>
           ))}
       </div>
+      {(phase === 'playing' || phase === 'buffering') && (
+        <div className={cn('absolute left-1 flex items-center gap-0.5 rounded-md bg-black/50 text-white', view.z === 1 ? 'top-8' : 'bottom-1')}>
+          <Button size="icon-sm" variant="ghost" className="text-white hover:bg-white/20 hover:text-white" onClick={() => setView((v) => zoomAt(v, v.z * 1.5))} disabled={view.z >= ZOOM_MAX} aria-label={t('Zoom in')} title={t('Zoom in (or mouse wheel / double-click)')}>
+            <ZoomInIcon />
+          </Button>
+          {view.z > 1 && (
+            <>
+              <Button size="icon-sm" variant="ghost" className="text-white hover:bg-white/20 hover:text-white" onClick={() => setView((v) => zoomAt(v, v.z / 1.5))} aria-label={t('Zoom out')}>
+                <ZoomOutIcon />
+              </Button>
+              <button type="button" className="px-1.5 text-xs tabular-nums hover:underline" onClick={() => setView(ZOOM_RESET)} title={t('Back to normal size')}>
+                {view.z.toFixed(1)}×
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {onClose && (
         <Button
           size="icon-sm"
