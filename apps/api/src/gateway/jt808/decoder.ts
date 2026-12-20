@@ -87,6 +87,9 @@ const DMS_TYPES: Record<number, string> = {
   8: 'seatbelt',
   16: 'autoCapture',
   17: 'driverChange',
+  // 22 = phone call: the same dashcam (14800018486, 2026-12-20 18:06 UTC, 32 km/h) sent type 22 while the driver
+  // held a phone to his ear; its own photos of that alarm show the call. Until then it came as 'Other (code 22)'.
+  22: 'phone',
 };
 /** Channel numbers (1-based) of the set bits, e.g. 0b101 → '1,3'; null when none. */
 const channels = (flags: number, count = 32): string | null =>

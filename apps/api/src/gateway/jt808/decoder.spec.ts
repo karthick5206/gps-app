@@ -241,6 +241,14 @@ describe('Jt808Decoder', () => {
     expect(r.positions[0].attributes).toMatchObject({ dms: 'seatbelt', seatbelt: false });
   });
 
+  it('DMS type 22 is a phone call (the dashcam photos show the driver on the phone)', () => {
+    const { feed } = harness();
+    const dms = Buffer.alloc(47);
+    dms[5] = 22;
+    const [r] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ clock: NOW, extras: [[0x65, dms]] })));
+    expect(r.positions[0].attributes).toMatchObject({ dms: 'phone' });
+  });
+
   it('marks batch (blind-area) uploads as reupload and never raises alarms from them', () => {
     const { feed } = harness();
     const items = [locationBody({ alarm: 1, clock: NOW }), locationBody({ clock: NOW })];
