@@ -363,14 +363,9 @@ export function AlertBell() {
             (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('li button')?.focus({ preventScroll: true });
           }}
         >
-          <div className="flex items-center gap-2 border-b px-3 py-2.5">
-            <p className="text-sm font-semibold">{t('Alerts')}</p>
-            {state.unread > 0 && <Badge variant="destructive">{t('{{count}} unread', { count: state.unread })}</Badge>}
-            {state.pendingAck > 0 && (
-              <Tooltip content={t('Alerts that still need acknowledgement')}>
-                <Badge variant="warning">{t('{{count}} need acknowledgement', { count: state.pendingAck })}</Badge>
-              </Tooltip>
-            )}
+          {/* Two rows: the badges get their own line, so the icon buttons never spill out of the panel. */}
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b px-3 py-2.5">
+            <p className="me-1 text-sm font-semibold">{t('Alerts')}</p>
             <span className="flex-1" />
             <Tooltip content={state.muted ? t('Sound off — click to turn on') : t('Sound on for Warning and Critical — click to mute')}>
               <Button variant="ghost" size="icon-sm" aria-label={state.muted ? t('Unmute alert sound') : t('Mute alert sound')} aria-pressed={state.muted} onClick={() => alertCenter.setMuted(!state.muted)}>
@@ -411,6 +406,16 @@ export function AlertBell() {
                   {acking ? <Spinner /> : <CheckCheckIcon />}
                 </Button>
               </Tooltip>
+            )}
+            {(state.unread > 0 || state.pendingAck > 0) && (
+              <div className="flex basis-full flex-wrap items-center gap-1.5">
+                {state.unread > 0 && <Badge variant="destructive">{t('{{count}} unread', { count: state.unread })}</Badge>}
+                {state.pendingAck > 0 && (
+                  <Tooltip content={t('Alerts that still need acknowledgement')}>
+                    <Badge variant="warning">{t('{{count}} need acknowledgement', { count: state.pendingAck })}</Badge>
+                  </Tooltip>
+                )}
+              </div>
             )}
           </div>
           <ul className="max-h-[min(28rem,70vh)] overflow-y-auto p-1">
