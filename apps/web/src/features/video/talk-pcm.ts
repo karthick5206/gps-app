@@ -33,3 +33,19 @@ export function toBase64(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
+
+/** Linear-interpolation resampling of float samples (8 kHz speech to the output device rate, e.g. 48 kHz). */
+export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array<ArrayBuffer> {
+  if (fromRate === toRate || !input.length) return new Float32Array(input);
+  const n = Math.max(1, Math.round((input.length * toRate) / fromRate));
+  const out = new Float32Array(n);
+  const step = fromRate / toRate;
+  for (let i = 0; i < n; i++) {
+    const x = i * step;
+    const j = Math.floor(x);
+    const a = input[Math.min(j, input.length - 1)]!;
+    const b = input[Math.min(j + 1, input.length - 1)]!;
+    out[i] = a + (b - a) * (x - j);
+  }
+  return out;
+}

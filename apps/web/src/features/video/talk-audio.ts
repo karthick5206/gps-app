@@ -3,12 +3,16 @@
  * in both directions; these helpers convert to and from Web Audio float samples.
  */
 
-import { pcm16ToFloat, TALK_RATE } from './talk-pcm';
+import { pcm16ToFloat, resampleLinear, TALK_RATE } from './talk-pcm';
 
 export { floatToPcm16, toBase64 } from './talk-pcm';
 import { floatToPcm16 } from './talk-pcm';
 
-/** Plays a stream of PCM16 chunks with a small jitter buffer. */
+/**
+ * Plays a stream of PCM16 chunks with a small jitter buffer. Create it inside the click handler (before any await) and
+ * call resume(): browsers start an AudioContext made outside a user gesture "suspended" (silent). Samples are resampled
+ * to the context's own rate, since not every browser accepts 8 kHz AudioBuffers.
+ */
 export class PcmPlayer {
   private readonly ctx: AudioContext;
   private next = 0;
@@ -18,13 +22,24 @@ export class PcmPlayer {
     this.ctx = new AudioContext();
   }
 
+  /** Starts the audio output; call from the click handler. */
+  resume(): Promise<void> {
+    return this.ctx.state === 'running' ? Promise.resolve() : this.ctx.resume().catch(() => undefined);
+  }
+
+  get state(): AudioContextState {
+    return this.ctx.state;
+  }
+
   push(chunk: Uint8Array): void {
     const joined = this.rest.length ? concat(this.rest, chunk) : chunk;
     const { samples, rest } = pcm16ToFloat(joined);
     this.rest = rest;
     if (!samples.length) return;
-    const buf = this.ctx.createBuffer(1, samples.length, TALK_RATE);
-    buf.copyToChannel(samples, 0);
+    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+    const out = resampleLinear(samples, TALK_RATE, this.ctx.sampleRate);
+    const buf = this.ctx.createBuffer(1, out.length, this.ctx.sampleRate);
+    buf.copyToChannel(out, 0);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.ctx.destination);

@@ -48,10 +48,13 @@ export function CabAudio({ objectId, channels = [] }: { objectId: string; channe
     setPhase('starting');
     setMode(m);
     let mic: MicCapture | null = null;
+    // The audio output is created and started here, inside the click, before any await (browsers keep an AudioContext
+    // made later "suspended": the cab audio arrives but plays silent).
+    const player = new PcmPlayer();
+    void player.resume();
     try {
       const session = await api.post<VideoTalkDto>(`/video/${objectId}/talk`, { mode: m, channel });
       const abort = new AbortController();
-      const player = new PcmPlayer();
       if (m === 'talk' && session.sendUrl) {
         const sendUrl = new URL(session.sendUrl, window.location.origin).toString();
         let warned = false;
@@ -90,6 +93,7 @@ export function CabAudio({ objectId, channels = [] }: { objectId: string; channe
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
       mic?.stop();
+      if (live.current?.player !== player) player.close();
       const msg = (e as Error).name === 'NotAllowedError' ? t('Allow the microphone in your browser to talk to the driver') : videoErrorText(t, e);
       toast.error(msg);
       stop();
