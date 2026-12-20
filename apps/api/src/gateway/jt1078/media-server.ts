@@ -196,13 +196,20 @@ export class MediaServer {
     }
     const enc = stream.talkEncoder;
     stream.talkUploads++;
+    for (let o = 0; o + 1 < pcm.length; o += 2) stream.talkPeak = Math.max(stream.talkPeak, Math.abs(pcm.readInt16LE(o)));
+    // Whole 40 ms frames only (320 samples, e.g. 320 bytes of G.711A), as the terminal sends them: its audio chip drops
+    // odd-sized frames. The remainder waits for the next upload. Timestamps are wall-clock ms like the terminal's own.
     const step = TALK_FRAME_SAMPLES * 2;
+    const all = stream.talkRest.length ? Buffer.concat([stream.talkRest, pcm]) : pcm;
+    const whole = all.length - (all.length % step);
+    stream.talkRest = Buffer.from(all.subarray(whole));
     let frames = 0;
-    for (let o = 0; o + 1 < pcm.length; o += step) {
-      const chunk = pcm.subarray(o, Math.min(pcm.length, o + step));
-      const body = enc.encode(chunk.length & 1 ? chunk.subarray(0, chunk.length - 1) : chunk);
+    for (let o = 0; o < whole; o += step) {
+      const body = enc.encode(all.subarray(o, o + step));
       if (!body.length) continue;
-      stream.talkClock += (chunk.length >> 1) / 8;
+      const now = Date.now();
+      // Paced 40 ms apart; re-anchored on the clock after a pause or when running ahead.
+      stream.talkClock = stream.talkClock && Math.abs(now - stream.talkClock) < 1_000 ? stream.talkClock + TALK_FRAME_SAMPLES / 8 : now;
       link.socket.write(encodeAudioPacket({ sequence: stream.talkSequence++, payloadType: enc.payloadType, sim: link.sim, simLength: link.simLength, channel: stream.channel, timestamp: stream.talkClock, body }));
       frames++;
     }

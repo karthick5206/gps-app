@@ -139,7 +139,7 @@ export class VideoControl {
 
   /** Hub onStop: tell the dashcam to stop sending (best effort; it may already be gone). */
   stopDevice(stream: MediaStream, reason: string): void {
-    const talk = stream.kind === 'talk' ? ` [${stream.talkMode}; dashcam audio ${stream.audioPayload === null ? 'none' : audioName(stream.audioPayload)}, ${stream.frames} frames in; voice ${stream.talkUploads} uploads, ${stream.talkPacketsSent} packets out]` : '';
+    const talk = stream.kind === 'talk' ? ` [${stream.talkMode}; dashcam audio ${stream.audioPayload === null ? 'none' : audioName(stream.audioPayload)}, ${stream.frames} frames in; voice ${stream.talkUploads} uploads, ${stream.talkPacketsSent} packets out, peak level ${stream.talkPeak}/32767]` : '';
     this.logger.log(`Stream ${stream.id} (${stream.uniqueId} ch${stream.channel} ${stream.kind}) closed: ${reason}${talk}`);
     if (!this.jt808.has(stream.uniqueId)) return;
     const [msgId, body] =

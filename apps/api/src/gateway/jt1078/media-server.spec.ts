@@ -131,6 +131,26 @@ describe('MediaServer (sockets)', () => {
     hub.close(stream.id, 'test');
   });
 
+  it('talk: only whole 40 ms frames go to the dashcam (the remainder waits), with wall-clock timestamps', () => {
+    const hub = new MediaHub({ maxStreams: 2 });
+    const server = new MediaServer(hub);
+    const { stream } = hub.open({ uniqueId: '13912345678', channel: 2, kind: 'talk', streamType: 'main' });
+    const written: Buffer[] = [];
+    stream.link = { socket: { write: (b: Buffer) => written.push(b) > 0, destroyed: false }, sim: '13912345678', simLength: 6 };
+    stream.audioPayload = AudioPayload.G711A;
+    const voice = Buffer.alloc(700);
+    voice.writeInt16LE(12000, 0);
+    expect(server.sendTalk(stream.id, voice)).toEqual({ ok: true, frames: 1 }); // 640 sent, 60 kept
+    expect(server.sendTalk(stream.id, Buffer.alloc(580))).toEqual({ ok: true, frames: 1 }); // 60 + 580 = one frame
+    expect(server.sendTalk(stream.id, Buffer.alloc(100))).toEqual({ ok: true, frames: 0 });
+    expect(written.map((b) => b.readUInt16BE(24))).toEqual([320, 320]);
+    const ts = written.map((b) => Number(b.readBigUInt64BE(16)));
+    expect(Math.abs(ts[0]! - Date.now())).toBeLessThan(5_000);
+    expect(ts[1]! - ts[0]!).toBe(40);
+    expect(stream.talkPeak).toBe(12000);
+    hub.close(stream.id, 'test');
+  });
+
   it('answers 404 for unknown streams', async () => {
     const server = new MediaServer(new MediaHub({ maxStreams: 1 }));
     await server.listen(0, 0);

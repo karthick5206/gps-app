@@ -56,9 +56,13 @@ export class MediaStream {
   talkMode: 'listen' | 'talk' = 'listen';
   talkSequence = 0;
   talkClock = 0;
+  /** Talk streams: PCM bytes short of a whole 40 ms frame, carried into the next upload (terminals want fixed frames). */
+  talkRest: Buffer = Buffer.alloc(0);
   /** Talk streams: voice uploads from the browser and 1078 audio packets written to the terminal (close log). */
   talkUploads = 0;
   talkPacketsSent = 0;
+  /** Talk streams: loudest voice sample received from the browser (0 = the microphone sent silence). */
+  talkPeak = 0;
   /** Called when the codec is unsupported (the hub closes the stream). */
   onUnsupported: (() => void) | null = null;
 
