@@ -7,6 +7,7 @@ import { AvMsg, encodeLiveControl, encodeLiveRequest, encodePlaybackControl, enc
 import { Jt808Session } from '../jt808/decoder';
 import { BaseSession } from '../protocol';
 import { DeviceOfflineError, TcpGatewayServer } from '../tcp-server';
+import { audioName } from './audio-codec';
 import { MediaHub, StreamLimitError } from './hub';
 import { MediaStream } from './stream';
 
@@ -138,7 +139,8 @@ export class VideoControl {
 
   /** Hub onStop: tell the dashcam to stop sending (best effort; it may already be gone). */
   stopDevice(stream: MediaStream, reason: string): void {
-    this.logger.log(`Stream ${stream.id} (${stream.uniqueId} ch${stream.channel} ${stream.kind}) closed: ${reason}`);
+    const talk = stream.kind === 'talk' ? ` [${stream.talkMode}; dashcam audio ${stream.audioPayload === null ? 'none' : audioName(stream.audioPayload)}, ${stream.frames} frames in; voice ${stream.talkUploads} uploads, ${stream.talkPacketsSent} packets out]` : '';
+    this.logger.log(`Stream ${stream.id} (${stream.uniqueId} ch${stream.channel} ${stream.kind}) closed: ${reason}${talk}`);
     if (!this.jt808.has(stream.uniqueId)) return;
     const [msgId, body] =
       stream.kind === 'talk'

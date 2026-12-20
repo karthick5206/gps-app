@@ -165,7 +165,7 @@ function LiveView({
         </Button>
       </div>
       <LiveChannels objectId={objectId} vehicle={vehicle} channels={channels} selected={selected} onSelect={setSelected} playing={playing} large={large} />
-      <CabAudio objectId={objectId} />
+      <CabAudio objectId={objectId} channels={channels} />
       {!playing && (
         <p className="text-xs text-muted-foreground">
           {t('Live video uses mobile data on the dashcam SIM (about 256–512 kbps per channel on the sub-stream). It stops automatically when you close it.')}

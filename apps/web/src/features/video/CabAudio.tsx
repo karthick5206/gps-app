@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { api } from '@/lib/api';
 import { MicCapture, PcmPlayer, toBase64 } from './talk-audio';
+import { channelLabel } from './VideoPanel';
 import { videoErrorText } from './VideoPlayer';
 
 type Phase = 'idle' | 'starting' | 'on';
@@ -14,9 +16,12 @@ type Phase = 'idle' | 'starting' | 'on';
 /**
  * Cab audio for JT/T 1078 dashcams: Listen (hear the cab) or Talk (two-way: hear the cab and speak through the dashcam
  * speaker from this computer's microphone). The session ends when the user stops or leaves the page.
+ * With several cameras the user picks which one's microphone / speaker to use (channel 1 by default): on some
+ * 2-camera dashcams the audio sits with the driver camera.
  */
-export function CabAudio({ objectId }: { objectId: string }) {
+export function CabAudio({ objectId, channels = [] }: { objectId: string; channels?: number[] }) {
   const { t } = useTranslation();
+  const [channel, setChannel] = useState(1);
   const [phase, setPhase] = useState<Phase>('idle');
   const [mode, setMode] = useState<VideoTalkMode | null>(null);
   const [heard, setHeard] = useState(false);
@@ -44,7 +49,7 @@ export function CabAudio({ objectId }: { objectId: string }) {
     setMode(m);
     let mic: MicCapture | null = null;
     try {
-      const session = await api.post<VideoTalkDto>(`/video/${objectId}/talk`, { mode: m });
+      const session = await api.post<VideoTalkDto>(`/video/${objectId}/talk`, { mode: m, channel });
       const abort = new AbortController();
       const player = new PcmPlayer();
       if (m === 'talk' && session.sendUrl) {
@@ -96,6 +101,20 @@ export function CabAudio({ objectId }: { objectId: string }) {
       <span className="text-sm font-medium">{t('Cab audio')}</span>
       {phase === 'idle' ? (
         <>
+          {channels.length > 1 && (
+            <Select value={String(channel)} onValueChange={(v) => setChannel(Number(v))}>
+              <SelectTrigger className="h-8 w-40" aria-label={t('Audio from camera')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {channels.map((ch) => (
+                  <SelectItem key={ch} value={String(ch)}>
+                    {channelLabel(t, ch, channels.length)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button size="sm" variant="outline" onClick={() => void start('listen')} title={t('Hear the sound inside the vehicle')}>
             <EarIcon /> {t('Listen')}
           </Button>

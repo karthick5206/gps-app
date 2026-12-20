@@ -12,6 +12,11 @@ export const AUDIO_RATE = 8000;
 /** Samples per packet sent to the terminal (40 ms). */
 export const TALK_FRAME_SAMPLES = 320;
 
+/** Log name of a 1078 audio payload type. */
+export function audioName(pt: number): string {
+  return pt === AudioPayload.G711A ? 'G.711A' : pt === AudioPayload.G711U ? 'G.711U' : pt === AudioPayload.G726 ? 'G.726' : pt === AudioPayload.ADPCM ? 'ADPCM' : `payload type ${pt}`;
+}
+
 export function isSupportedAudio(pt: number): boolean {
   return pt === AudioPayload.G711A || pt === AudioPayload.G711U || pt === AudioPayload.G726 || pt === AudioPayload.ADPCM;
 }

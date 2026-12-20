@@ -113,6 +113,24 @@ describe('MediaServer (sockets)', () => {
     }
   });
 
+  it("talk: the voice follows the dashcam's codec once its cab audio arrives (mic started first)", () => {
+    const hub = new MediaHub({ maxStreams: 2 });
+    const server = new MediaServer(hub);
+    const { stream } = hub.open({ uniqueId: '13912345678', channel: 1, kind: 'talk', streamType: 'main' });
+    const written: Buffer[] = [];
+    stream.link = { socket: { write: (b: Buffer) => written.push(b) > 0, destroyed: false }, sim: '13912345678', simLength: 6 };
+    // No cab audio yet: G.711A.
+    expect(server.sendTalk(stream.id, Buffer.alloc(640))).toEqual({ ok: true, frames: 1 });
+    expect(written[0]![5]! & 0x7f).toBe(AudioPayload.G711A);
+    // The dashcam turns out to speak G.726: the next upload is G.726, not G.711A for the rest of the session.
+    stream.audioPayload = AudioPayload.G726;
+    expect(server.sendTalk(stream.id, Buffer.alloc(640))).toEqual({ ok: true, frames: 1 });
+    expect(written[1]![5]! & 0x7f).toBe(AudioPayload.G726);
+    expect(written[1]!.length).toBe(30 - 4 + 160);
+    expect([stream.talkUploads, stream.talkPacketsSent]).toEqual([2, 2]);
+    hub.close(stream.id, 'test');
+  });
+
   it('answers 404 for unknown streams', async () => {
     const server = new MediaServer(new MediaHub({ maxStreams: 1 }));
     await server.listen(0, 0);

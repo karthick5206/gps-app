@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { createServer as createHttpServer, IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
 import { createServer, Server, Socket } from 'node:net';
-import { AudioEncoder, AudioPayload, encodeAudioPacket, isSupportedAudio, TALK_FRAME_SAMPLES } from './audio-codec';
+import { AudioEncoder, audioName, AudioPayload, encodeAudioPacket, isSupportedAudio, TALK_FRAME_SAMPLES } from './audio-codec';
 import { MediaHub } from './hub';
 import { Jt1078Reassembler, Jt1078Splitter, mediaKind } from './packet';
 import { MediaStream } from './stream';
@@ -186,8 +186,16 @@ export class MediaServer {
     if (!stream || stream.state === 'closed' || stream.kind !== 'talk') return { ok: false, status: 404, code: 'STREAM_ENDED', message: 'This talk session has ended' };
     const link = stream.link;
     if (!link || link.socket.destroyed) return { ok: false, status: 409, code: 'NOT_CONNECTED', message: 'The dashcam has not opened its audio connection yet. Try again in a few seconds.' };
-    if (!stream.talkEncoder) stream.talkEncoder = new AudioEncoder(stream.audioPayload !== null && isSupportedAudio(stream.audioPayload) ? stream.audioPayload : AudioPayload.G711A, stream.audioDecoder.hisi);
+    // Answer in the terminal's own codec. The browser's microphone usually starts before the first cab-audio frame
+    // arrives, so the codec (and HiSilicon header) is re-checked on every upload instead of fixed on the first one.
+    const payload = stream.audioPayload !== null && isSupportedAudio(stream.audioPayload) ? stream.audioPayload : AudioPayload.G711A;
+    const hisi = stream.audioDecoder.hisi;
+    if (!stream.talkEncoder || stream.talkEncoder.payloadType !== payload || stream.talkEncoder.hisi !== hisi) {
+      this.logger.log(`Talk ${id}: voice to ${stream.uniqueId} ch${stream.channel} as ${audioName(payload)}${hisi ? ' with HiSilicon header' : ''}${stream.audioPayload === null ? ' (no cab audio from the dashcam yet)' : ''}`);
+      stream.talkEncoder = new AudioEncoder(payload, hisi);
+    }
     const enc = stream.talkEncoder;
+    stream.talkUploads++;
     const step = TALK_FRAME_SAMPLES * 2;
     let frames = 0;
     for (let o = 0; o + 1 < pcm.length; o += step) {
@@ -198,6 +206,7 @@ export class MediaServer {
       link.socket.write(encodeAudioPacket({ sequence: stream.talkSequence++, payloadType: enc.payloadType, sim: link.sim, simLength: link.simLength, channel: stream.channel, timestamp: stream.talkClock, body }));
       frames++;
     }
+    stream.talkPacketsSent += frames;
     stream.lastFrameAt = Math.max(stream.lastFrameAt, Date.now());
     return { ok: true, frames };
   }
