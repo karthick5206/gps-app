@@ -20,14 +20,15 @@ const SIREN_REPEAT_MS = 3000;
  */
 export function SosBellMirror() {
   const { t } = useTranslation();
-  const { can } = useAuth();
+  const { can, me } = useAuth();
+  const support = !!me?.user.isSuperAdmin;
   const navigate = useNavigate();
   useSosSocket();
   const lane = useSosLane();
   const seen = useRef<Set<string> | null>(null);
   const openCount = lane.data?.openCount ?? 0;
   // QA B8: the siren only for SOS the caller can acknowledge (view-only staff: banner + toast, no siren loop).
-  const actionable = actionableOpenCount(lane.data?.items);
+  const actionable = actionableOpenCount(lane.data?.items, support);
 
   // Siren + toast once per new OPEN SOS (not for the ones already open when the page loaded: the banner shows them).
   useEffect(() => {
@@ -43,8 +44,8 @@ export function SosBellMirror() {
       const i = items.find((x) => x.id === id)!;
       toast.error(t('SOS raised'), { id: `sos-${id}`, description: i.raiserLabel, duration: 15_000, action: { label: t('Open'), onClick: () => navigate(INCIDENTS_PATH) } });
     }
-    if (sirenIds(fresh, items).length) playSiren(true);
-  }, [lane.data, navigate, t]);
+    if (sirenIds(fresh, items, support).length) playSiren(true);
+  }, [lane.data, navigate, t, support]);
 
   // Repeat the siren while any SOS the caller can acknowledge is OPEN (stops on acknowledgement).
   useEffect(() => {
@@ -95,7 +96,8 @@ function writeHidden(ids: Set<string>) {
  */
 export function SosBanner() {
   const { t } = useTranslation();
-  const { can } = useAuth();
+  const { can, me } = useAuth();
+  const support = !!me?.user.isSuperAdmin;
   const { pathname } = useLocation();
   const lane = useSosLane();
   const [now, setNow] = useState(() => Date.now());
@@ -111,7 +113,7 @@ export function SosBanner() {
       writeHidden(pruned);
     }
   }, [items, hidden]);
-  const top = bannerIncident(items, hidden);
+  const top = bannerIncident(items, hidden, support);
   const hide = (id: string) => {
     const next = new Set(hidden).add(id);
     setHidden(next);
@@ -151,8 +153,8 @@ export function SosBanner() {
             <Link to={INCIDENTS_PATH}>{t('Open lane')}</Link>
           </Button>
         )}
-        {!top.canAct && (
-          <Tooltip content={t('You can view this SOS but not acknowledge it. Hide it from this banner; it stays in the lane.')}>
+        {(!top.canAct || support) && (
+          <Tooltip content={top.canAct ? t("Hide it from this banner; it stays in the lane until the company's desk or you acknowledge it.") : t('You can view this SOS but not acknowledge it. Hide it from this banner; it stays in the lane.')}>
             <Button size="sm" variant="ghost" className="text-destructive-foreground hover:bg-destructive-foreground/10" onClick={() => hide(top.id)}>
               {t('Hide')}
             </Button>

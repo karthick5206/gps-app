@@ -152,18 +152,23 @@ d(`v1.14.0 security fix round on ${dbName}`, () => {
     expect(rows.map((r) => ({ companyId: r.companyId, userId: r.userId, changes: r.changes }))).toEqual([
       { companyId: w.cust, userId: w.support, changes: { what: 'incident-detail', actingCompanyId: w.platform, superAdmin: true, reason: REASON } },
     ]);
-    // Never acknowledge / resolve: 403 FORBIDDEN_GRANT on the platform and switched into the customer; nothing changed.
+    // 2026-12-20: support may acknowledge / resolve, but only with a reason (400 REASON_REQUIRED, nothing changed).
     for (const c of [support, supportSwitched]) {
-      expect(await errOf(() => incidentsCtl.ack(c, incidentId, { note: 'Called the rider' }))).toEqual({ status: 403, code: 'FORBIDDEN_GRANT' });
-      expect(await errOf(() => incidentsCtl.resolve(c, incidentId, { resolution: 'FALSE_ALARM', note: 'x' }))).toEqual({ status: 403, code: 'FORBIDDEN_GRANT' });
+      expect(await errOf(() => incidentsCtl.ack(c, incidentId, { note: 'Called the rider' }))).toEqual({ status: 400, code: 'REASON_REQUIRED' });
+      expect(await errOf(() => incidentsCtl.resolve(c, incidentId, { resolution: 'FALSE_ALARM', note: 'x' }))).toEqual({ status: 400, code: 'REASON_REQUIRED' });
     }
     expect((await prisma.transportIncident.findUniqueOrThrow({ where: { id: incidentId } })).status).toBe('OPEN');
+    expect((await incidentsCtl.ack(support, incidentId, { note: 'Called the rider' }, encodeURIComponent(REASON))).status).toBe('ACKNOWLEDGED');
+    // The action is in the CUSTOMER's audit log with superAdmin, the acting company and the reason.
+    const act = await prisma.auditLog.findFirstOrThrow({ where: { entity: 'TransportIncident', entityId: incidentId, action: 'UPDATE' } });
+    expect(act).toMatchObject({ companyId: w.cust, userId: w.support });
+    expect(act.changes).toMatchObject({ status: { from: 'OPEN', to: 'ACKNOWLEDGED' }, superAdmin: { to: true }, actingCompanyId: { to: w.platform }, reason: { to: REASON } });
     // The provider's read (MANAGE_INCIDENTS) is also logged in the customer's log, with the acting company.
     await incidentsCtl.detail(provDesk(), incidentId);
     const prov = await prisma.auditLog.findFirstOrThrow({ where: { entity: 'TransportIncident', entityId: incidentId, userId: w.provDesk } });
     expect(prov).toMatchObject({ companyId: w.cust, changes: { what: 'incident-detail', actingCompanyId: w.prov } });
-    // The customer's own dispatcher still acknowledges (own log, no acting company).
-    expect((await incidentsCtl.ack(custDesk, incidentId, { note: 'Called the rider' })).status).toBe('ACKNOWLEDGED');
+    // The customer's own dispatcher still resolves (no reason needed).
+    expect((await incidentsCtl.resolve(custDesk, incidentId, { resolution: 'FALSE_ALARM', note: 'Pressed by mistake' })).status).toBe('RESOLVED');
   });
 
   it('QA B8: canAct is true only with manage access and etms_incidents:edit', async () => {
@@ -171,7 +176,7 @@ d(`v1.14.0 security fix round on ${dbName}`, () => {
     const itemOf = async (c: unknown) => (await incidentsCtl.list(c as never, { open: '1' })).items.find((i) => i.id === incidentId)!;
     expect((await itemOf(custDesk)).canAct).toBe(true);
     expect((await itemOf(provDesk())).canAct).toBe(true); // MANAGE_INCIDENTS
-    expect((await itemOf(support)).canAct).toBe(false); // VeeTrax support: view only (M1)
+    expect((await itemOf(support)).canAct).toBe(true); // VeeTrax support acts too (with a reason; 2026-12-20)
     expect((await itemOf(ctx(w.custDesk, w.cust, { etms_incidents: ['view'] }))).canAct).toBe(false); // no edit right
     await prisma.transportServiceAgreement.update({ where: { id: w.agreement }, data: { grants: ['RECEIVE_INCIDENTS'] } });
     try {

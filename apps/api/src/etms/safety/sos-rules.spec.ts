@@ -73,11 +73,11 @@ describe('ETMS SOS rules (WP 5.4)', () => {
       expect(incidentAccess(ctx('other'), pax, NOW)).toBe('none');
     });
 
-    it("M1: the Super Admin is view only: every incident on the platform, the switched-in company's own, never manage", () => {
-      expect(incidentAccess({ companyId: 'platform', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, pax, NOW)).toBe('view');
-      expect(incidentAccess({ companyId: 'platform', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, drv, NOW)).toBe('view');
-      expect(incidentAccess({ companyId: 'cust', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, pax, NOW)).toBe('view');
-      expect(incidentAccess({ companyId: 'prov', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, drv, NOW)).toBe('view');
+    it("M1 (2026-12-20): the Super Admin manages every incident on the platform and the switched-in company's own, nothing else", () => {
+      expect(incidentAccess({ companyId: 'platform', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, pax, NOW)).toBe('manage');
+      expect(incidentAccess({ companyId: 'platform', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, drv, NOW)).toBe('manage');
+      expect(incidentAccess({ companyId: 'cust', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, pax, NOW)).toBe('manage');
+      expect(incidentAccess({ companyId: 'prov', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, drv, NOW)).toBe('manage');
       expect(incidentAccess({ companyId: 'other', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, pax, NOW)).toBe('none');
       expect(incidentListWhere({ companyId: 'platform', homeCompanyId: 'platform', isSuperAdmin: true, agreements: [] }, NOW)).toEqual({});
     });

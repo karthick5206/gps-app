@@ -132,12 +132,14 @@ function unnarrowed<T extends ScopeCtx>(ctx: T): T {
 export type IncidentAccess = 'none' | 'view' | 'manage';
 
 export function incidentAccess(ctx: ScopeCtx, row: Pick<IncidentRef, 'raiserType' | 'providerCompanyId' | 'customerCompanyId'>, now: number = Date.now()): IncidentAccess {
-  // Security review M1 (doc 10 §2.3, doc 05 §6 "Incident / SOS: V PLAT (reason)"): VeeTrax support is view only. On the
-  // platform it sees every incident; switched into a company it sees that company's incidents. It never acknowledges
-  // or resolves an SOS (the data owner's dispatchers do); reading the detail needs X-Access-Reason (controller).
+  // Security review M1 (doc 10 §2.3, doc 05 §6 "Incident / SOS: V PLAT (reason)"): on the platform VeeTrax support sees
+  // every incident; switched into a company it sees that company's incidents. Product decision 2026-12-20 (replaces
+  // the earlier view-only rule): support may also acknowledge / resolve, so an SOS whose company has no dispatcher on
+  // duty can still be closed. Every detail read and every action needs X-Access-Reason and is logged in the data
+  // owner's audit log (incidents.service).
   if (ctx.isSuperAdmin) {
-    if (!ctx.homeCompanyId || ctx.companyId === ctx.homeCompanyId) return 'view';
-    return companyAccess(unnarrowed(ctx), row, now) === 'none' ? 'none' : 'view';
+    if (!ctx.homeCompanyId || ctx.companyId === ctx.homeCompanyId) return 'manage';
+    return companyAccess(unnarrowed(ctx), row, now) === 'none' ? 'none' : 'manage';
   }
   return companyAccess(unnarrowed(ctx), row, now);
 }
@@ -155,8 +157,7 @@ function companyAccess(ctx: ScopeCtx, row: Pick<IncidentRef, 'raiserType' | 'pro
 
 /** List where-clause matching incidentAccess != 'none' (the service re-checks each row in code). */
 export function incidentListWhere(ctx: ScopeCtx & Pick<AuthContext, 'allCompanies' | 'homeCompanyId'>, now: number = Date.now()): Prisma.TransportIncidentWhereInput {
-  // Super Admin on the platform (not switched into a company): every incident (support, view only). Switched: that
-  // company's incidents (still view only, see incidentAccess).
+  // Super Admin on the platform (not switched into a company): every incident. Switched: that company's incidents.
   if (ctx.isSuperAdmin && (ctx.allCompanies || ctx.companyId === ctx.homeCompanyId)) return {};
   const granted = (unnarrowed(ctx).agreements ?? [])
     .filter((a) => a.customerCompanyId !== ctx.companyId && a.validFrom <= now && (a.validTo === null || a.validTo > now))

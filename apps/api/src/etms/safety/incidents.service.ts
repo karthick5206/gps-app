@@ -97,29 +97,35 @@ export class IncidentsService {
     };
   }
 
-  async ack(ctx: AuthContext, id: string, body: unknown): Promise<IncidentDetail> {
+  async ack(ctx: AuthContext, id: string, body: unknown, access: { reasonHeader?: string } = {}): Promise<IncidentDetail> {
     const note = cleanNote((body as { note?: unknown } | null)?.note, SOS_LIMITS.ackNoteMax);
     if (!note) throw new BadRequestException({ message: 'Write what was done (a note is required)', code: 'NOTE_REQUIRED' });
     const { row } = await this.load(ctx, id, 'manage');
-    if (row.status === 'ACKNOWLEDGED') return this.detail(ctx, id); // idempotent: someone (or this user) already did
+    // VeeTrax support acts only with a reason (400 REASON_REQUIRED; the web asks for it and retries).
+    const reason = requireSupportReason(ctx, access.reasonHeader, incidentOwner(ctx, row));
+    if (row.status === 'ACKNOWLEDGED') return this.detail(ctx, id, access); // idempotent: someone (or this user) already did
     if (row.status !== 'OPEN') throw new ConflictException({ message: 'This incident is already resolved', code: 'INVALID_TRANSITION' });
-    await this.transition(ctx, row, 'ACKNOWLEDGED', note, null);
-    return this.detail(ctx, id);
+    await this.transition(ctx, row, 'ACKNOWLEDGED', note, null, reason);
+    return this.detail(ctx, id, access);
   }
 
-  async resolve(ctx: AuthContext, id: string, body: unknown): Promise<IncidentDetail> {
+  async resolve(ctx: AuthContext, id: string, body: unknown, access: { reasonHeader?: string } = {}): Promise<IncidentDetail> {
     const b = (body ?? {}) as { note?: unknown; resolution?: unknown };
     if (!isResolution(b.resolution)) throw new BadRequestException({ message: 'Choose an outcome', code: 'VALIDATION' });
     const note = cleanNote(b.note, SOS_LIMITS.resolveNoteMax);
     if (!note) throw new BadRequestException({ message: 'Write what happened (a note is required)', code: 'NOTE_REQUIRED' });
     const { row } = await this.load(ctx, id, 'manage');
+    const reason = requireSupportReason(ctx, access.reasonHeader, incidentOwner(ctx, row));
     if (row.status === 'RESOLVED') throw new ConflictException({ message: 'This incident is already resolved', code: 'INVALID_TRANSITION' });
-    await this.transition(ctx, row, 'RESOLVED', note, b.resolution);
-    return this.detail(ctx, id);
+    await this.transition(ctx, row, 'RESOLVED', note, b.resolution, reason);
+    return this.detail(ctx, id, access);
   }
 
-  /** Compare-and-set + event + audit + outbox in one transaction; a lost race answers 409 (or the ack replay above). */
-  private async transition(ctx: AuthContext, row: Row, to: 'ACKNOWLEDGED' | 'RESOLVED', note: string, resolution: IncidentResolution | null): Promise<void> {
+  /**
+   * Compare-and-set + event + audit + outbox in one transaction; a lost race answers 409 (or the ack replay above).
+   * VeeTrax support's action is audited in the data owner's log (with the acting company and reason), like its reads.
+   */
+  private async transition(ctx: AuthContext, row: Row, to: 'ACKNOWLEDGED' | 'RESOLVED', note: string, resolution: IncidentResolution | null, reason: string | null = null): Promise<void> {
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
       const data: Prisma.TransportIncidentUpdateManyMutationInput =
@@ -129,10 +135,21 @@ export class IncidentsService {
       const r = await tx.transportIncident.updateMany({ where: { id: row.id, status: row.status }, data });
       if (!r.count) throw new ConflictException({ message: 'Changed by someone else meanwhile; reload', code: 'INVALID_TRANSITION' });
       await tx.transportIncidentEvent.create({ data: { incidentId: row.id, kind: to, actorType: 'DISPATCHER', actorUserId: ctx.userId, note, data: resolution ? { resolution } : {} } });
-      await this.audit.record(ctx, { action: 'UPDATE', entity: INCIDENT_ENTITY, entityId: row.id, before: { status: row.status }, after: { status: to, note, ...(resolution ? { resolution } : {}) } }, tx);
+      const owner = incidentOwner(ctx, row);
+      const after = {
+        status: to,
+        note,
+        ...(resolution ? { resolution } : {}),
+        ...(ctx.isSuperAdmin ? { superAdmin: true } : {}),
+        ...(ctx.isSuperAdmin && owner !== ctx.companyId ? { actingCompanyId: ctx.companyId } : {}),
+        ...(reason ? { reason: reason.slice(0, 300) } : {}),
+      };
+      const entry = { action: 'UPDATE' as const, entity: INCIDENT_ENTITY, entityId: row.id, before: { status: row.status }, after };
+      if (ctx.isSuperAdmin) await this.audit.recordFor(ctx, owner, entry, tx);
+      else await this.audit.record(ctx, entry, tx);
       await tx.outboxEvent.create({
         data: {
-          companyId: ctx.companyId,
+          companyId: ctx.isSuperAdmin ? owner : ctx.companyId,
           providerCompanyId: row.providerCompanyId,
           customerCompanyId: row.customerCompanyId,
           type: to === 'ACKNOWLEDGED' ? SOS_OUTBOX_TYPES.acknowledged : SOS_OUTBOX_TYPES.resolved,
@@ -166,7 +183,6 @@ export class IncidentsService {
     const access = row ? incidentAccess(ctx, row) : 'none';
     if (!row || access === 'none') throw transportNotFound();
     if (need === 'manage' && access !== 'manage') {
-      if (ctx.isSuperAdmin) throw new ForbiddenException({ message: "VeeTrax support can view incidents but not act on them; the company's dispatchers acknowledge and resolve", code: 'FORBIDDEN_GRANT' });
       throw new ForbiddenException({ message: 'Your agreement with this customer allows viewing incidents only', code: 'FORBIDDEN_GRANT' });
     }
     return { row, access };

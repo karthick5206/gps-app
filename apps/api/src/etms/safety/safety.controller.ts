@@ -59,7 +59,7 @@ export class DriverSosController {
 
 /**
  * /api/transport/incidents (doc 05 §2.10; WP 5.4): the dispatcher's SOS lane. etms_incidents:view (list, detail) and
- * :edit (acknowledge with a note, resolve with an outcome + note; never VeeTrax support, M1). Rows outside the caller's incident scope are 404;
+ * :edit (acknowledge with a note, resolve with an outcome + note; VeeTrax support too, with a reason). Rows outside the caller's incident scope are 404;
  * agreement rows without MANAGE_INCIDENTS are 403 FORBIDDEN_GRANT on writes.
  */
 @Controller('transport/incidents')
@@ -79,13 +79,14 @@ export class IncidentsController {
     return this.incidents.detail(ctx, id, { reasonHeader: reason });
   }
 
+  /** VeeTrax support (Super Admin) acknowledges / resolves only with X-Access-Reason (400 REASON_REQUIRED), logged in the owner's audit log. */
   @Post(':id/ack') @HttpCode(200) @RequirePermission('etms_incidents', 'edit')
-  ack(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown): Promise<IncidentDetail> {
-    return this.incidents.ack(ctx, id, body);
+  ack(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown, @Headers('x-access-reason') reason?: string): Promise<IncidentDetail> {
+    return this.incidents.ack(ctx, id, body, { reasonHeader: reason });
   }
 
   @Post(':id/resolve') @HttpCode(200) @RequirePermission('etms_incidents', 'edit')
-  resolve(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown): Promise<IncidentDetail> {
-    return this.incidents.resolve(ctx, id, body);
+  resolve(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown, @Headers('x-access-reason') reason?: string): Promise<IncidentDetail> {
+    return this.incidents.resolve(ctx, id, body, { reasonHeader: reason });
   }
 }

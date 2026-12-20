@@ -36,13 +36,15 @@ export function sortLane<T extends Pick<IncidentListItem, 'status' | 'receivedAt
 /**
  * The SOS the top banner shows: the oldest OPEN one. One the caller can act on stays until acknowledged; a view-only
  * one (VeeTrax support, RECEIVE_INCIDENTS partners) can be hidden from the banner — it stays in the lane and the bell,
- * since this caller can never acknowledge it and the banner would otherwise never go away.
+ * since this caller can never acknowledge it and the banner would otherwise never go away. `support` (VeeTrax Super
+ * Admin, who may act on every company's SOS since 2026-12-20 but is not the company's desk): every SOS can be hidden.
  */
 export function bannerIncident<T extends Pick<IncidentListItem, 'id' | 'status' | 'receivedAt' | 'canAct'>>(
   items: readonly T[] | undefined,
   hidden: ReadonlySet<string> = new Set(),
+  support = false,
 ): T | null {
-  return sortLane((items ?? []).filter((i) => i.status === 'OPEN' && (i.canAct || !hidden.has(i.id))))[0] ?? null;
+  return sortLane((items ?? []).filter((i) => i.status === 'OPEN' && ((i.canAct && !support) || !hidden.has(i.id))))[0] ?? null;
 }
 
 /** Hidden view-only banner ids kept only while those SOS are still open (the stored list never grows without bound). */
@@ -69,7 +71,9 @@ export function newOpenIds(previous: ReadonlySet<string>, items: readonly Pick<I
  * QA B8: the siren is for people who can act. It rings (once per new SOS, then repeating) only for OPEN incidents the
  * caller may acknowledge; view-only staff still get the banner, the toast and the lane, without the siren loop.
  */
-export function sirenIds(ids: readonly string[], items: readonly Pick<IncidentListItem, 'id' | 'canAct'>[]): string[] {
+export function sirenIds(ids: readonly string[], items: readonly Pick<IncidentListItem, 'id' | 'canAct'>[], support = false): string[] {
+  // VeeTrax support can act on every company's SOS but is not the desk on duty: no siren (banner, toast, lane only).
+  if (support) return [];
   return ids.filter((id) => items.find((i) => i.id === id)?.canAct === true);
 }
 
@@ -92,7 +96,8 @@ export function sosAnnouncement<T extends Pick<IncidentListItem, 'id' | 'status'
   return { seen, initialOpen: null, fresh: items.filter((i) => freshIds.includes(i.id)) };
 }
 
-export function actionableOpenCount(items: readonly Pick<IncidentListItem, 'status' | 'canAct'>[] | undefined): number {
+export function actionableOpenCount(items: readonly Pick<IncidentListItem, 'status' | 'canAct'>[] | undefined, support = false): number {
+  if (support) return 0;
   return (items ?? []).filter((i) => i.status === 'OPEN' && i.canAct).length;
 }
 
