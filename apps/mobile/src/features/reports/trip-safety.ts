@@ -15,6 +15,7 @@ export const TRIP_SAFETY_HEADERS: Record<TripSafetyType, string> = {
   FORWARD_COLLISION_WARNING: 'Collision warning',
   LANE_DEPARTURE: 'Lane departure',
   TAILGATING: 'Too close',
+  BLIND_SPOT: 'Blind spot',
   OVERSPEED: 'Overspeed',
   HARSH_BRAKING: 'Harsh braking',
   HARSH_ACCELERATION: 'Harsh accel.',

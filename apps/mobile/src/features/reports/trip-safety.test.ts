@@ -20,7 +20,7 @@ test('breakdown keeps column order and skips zeros', () => {
     ['OVERSPEED', 1],
   ]);
   assert.deepEqual(violationBreakdown(undefined), []);
-  assert.equal(Object.keys(TRIP_SAFETY_HEADERS).length, 15);
+  assert.equal(Object.keys(TRIP_SAFETY_HEADERS).length, 16);
 });
 
 test('score bands match the web thresholds', () => {
