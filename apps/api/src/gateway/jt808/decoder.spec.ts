@@ -259,6 +259,47 @@ describe('Jt808Decoder', () => {
     expect(r.positions.every((p) => p.attributes.reupload === true && p.attributes.alarm === undefined)).toBe(true);
   });
 
+  const batchOf = (type: number, items: Buffer[]) => Buffer.concat([Buffer.from([0, items.length, type]), ...items.flatMap((i) => [Buffer.from([0, i.length]), i])]);
+
+  it('normal batch (type 0): a recent SOS still alerts, points over 10 minutes old are history', () => {
+    const { feed } = harness();
+    const items = [locationBody({ alarm: 1, clock: plus(-60) }), locationBody({ clock: plus(-1) }), locationBody({ alarm: 1, clock: NOW })];
+    const [r] = feed(encodeMessage(Jt808Msg.BATCH, T2013, 1, batchOf(0, items)));
+    expect(r.positions.map((p) => [p.attributes.alarm, p.attributes.reupload])).toEqual([[undefined, true], [undefined, undefined], ['sos', undefined]]);
+  });
+
+  it('an older batch point does not make a standing alarm rise again', () => {
+    const { feed } = harness();
+    const [a] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 1, locationBody({ alarm: 1, clock: NOW })));
+    expect(a.positions[0].attributes.alarm).toBe('sos');
+    feed(encodeMessage(Jt808Msg.BATCH, T2013, 2, batchOf(0, [locationBody({ clock: plus(-1) })])));
+    const [b] = feed(encodeMessage(Jt808Msg.LOCATION, T2013, 3, locationBody({ alarm: 1, clock: NOW })));
+    expect(b.positions[0].attributes.alarm).toBeUndefined();
+  });
+
+  it.each([['2013', 20, 7, 0], ['2013 as printed', 20, 7, 8], ['2019', 30, 30, 0]])('reads model and firmware (0x0107, %s layout)', (_n, modelLen, idLen, pad) => {
+    const { decoder, session, feed } = harness();
+    feed(encodeMessage(Jt808Msg.HEARTBEAT, T2013, 1, Buffer.alloc(0)));
+    expect(decodeMessage(split808(decoder.encodeCommand('#8107', session, 77)).frames[0]).header.msgId).toBe(0x8107);
+    const fixed = (s: string, n: number) => { const b = Buffer.alloc(n); b.write(s, 'latin1'); return b; };
+    const body = Buffer.concat([Buffer.from([0, 1]), fixed('ACME', 5), fixed('DC-200', modelLen), fixed('ID1', idLen), Buffer.alloc(pad),
+      Buffer.from('89911234567890123456', 'hex'), Buffer.from([2]), Buffer.from('H1'), Buffer.from([4]), Buffer.from('V2.3'), Buffer.from([1, 0x20])]);
+    const [r] = feed(encodeMessage(Jt808Msg.ATTRIBUTES_RESPONSE, T2013, 2, body));
+    expect(r.commandResponses).toEqual([expect.objectContaining({ ref: 77, text: 'Maker: ACME, Model: DC-200, ID: ID1, Hardware: H1, Firmware: V2.3, SIM: 89911234567890123456' })]);
+  });
+
+  it('reads settings (0x8106 → 0x0104) and hides dial-up passwords', () => {
+    const { decoder, session, feed } = harness();
+    feed(encodeMessage(Jt808Msg.HEARTBEAT, T2013, 1, Buffer.alloc(0)));
+    const q = decodeMessage(split808(decoder.encodeCommand('#8106', session, 78)).frames[0]);
+    expect(q.body.length).toBe(1 + q.body[0] * 4);
+    const param = (id: number, v: Buffer) => { const h = Buffer.alloc(5); h.writeUInt32BE(id, 0); h[4] = v.length; return Buffer.concat([h, v]); };
+    const head = Buffer.from([q.header.serial >> 8, q.header.serial & 0xff, 3]);
+    const body = Buffer.concat([head, param(0x13, Buffer.from('10.0.0.1')), param(0x18, Buffer.from([0, 0, 0x1a, 0x98])), param(0x12, Buffer.from('secret'))]);
+    const [r] = feed(encodeMessage(Jt808Msg.PARAMS_RESPONSE, T2013, 2, body));
+    expect(r.commandResponses?.[0]).toMatchObject({ ref: 78, text: 'Main server: 10.0.0.1, TCP port: 6808, 0x0012: (hidden)' });
+  });
+
   it('reassembles sub-packaged messages', () => {
     const { feed } = harness();
     const body = locationBody({ clock: NOW });

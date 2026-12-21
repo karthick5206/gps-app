@@ -12,7 +12,11 @@ import {
   Jt808Msg,
   JT808_MAX_FRAME_BYTES,
   parseBatch,
+  DEFAULT_PARAMETER_QUERY,
+  encodeParameterQuery,
   parseDriverId,
+  parseParameters,
+  parseTerminalAttributes,
   parseLocation,
   parseTerminalResponse,
   platformResponse,
@@ -27,6 +31,8 @@ export const JT808_PROTOCOL = 'jt808';
 const CLOCK_ZONES = [480, 330, 0];
 /** A real-time fix within this window of server time decides the device clock zone. */
 const CLOCK_DECISION_WINDOW_MS = 20 * 60_000;
+/** Points of a normal batch (0x0704 type 0) older than this are stored history: no alarms from them. */
+const LIVE_BATCH_MAX_AGE_MS = 10 * 60_000;
 
 /** Alarm DWORD bits (JT/T 808 table 24) → normalised alarm names; earlier entries win when several bits rise at once. */
 const ALARM_BITS: [bit: number, name: string][] = [
@@ -109,6 +115,10 @@ export interface Jt808Session extends BaseSession {
   clockZone: number | null;
   /** Last alarm DWORD, so a persistent alarm bit is reported once when it rises. */
   alarmFlags: number;
+  /** Device clock (ms) of the point alarmFlags came from: an older batch point must not reset it. */
+  alarmFlagsAt?: number;
+  /** Gateway ref of the latest 0x8107 query (its 0x0107 answer carries no reply serial). */
+  attributesRef?: number | null;
   /** Platform serial of a command → gateway ref, matched by the 0x0001 reply. */
   commandRefs: Map<number, number>;
   /** Header of the latest frame, echoed in commands (2013 vs 2019 format, BCD terminal id). */
@@ -177,7 +187,7 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
   }
 
   /**
-   * '#8201' → location query, '#8105:<cmd>' → terminal control (4 reset, 5 factory reset), '#<msgId>:<hex body>' → raw
+   * '#8201' → location query, '#8107' → model / firmware, '#8106' → server and reporting settings, '#8105:<cmd>' → terminal control (4 reset, 5 factory reset), '#<msgId>:<hex body>' → raw
    * message; any other text is sent as a 0x8300 text / TTS message.
    */
   encodeCommand(text: string, session: Jt808Session, ref: number): Buffer {
@@ -190,6 +200,8 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
       const msgId = parseInt(raw[1], 16);
       const arg = raw[2] ?? '';
       if (msgId === AvMsg.QUERY_ATTRIBUTES) session.avAttributesRef = ref;
+      if (msgId === 0x8107) session.attributesRef = ref;
+      if (msgId === 0x8106 && !arg) return encodeMessage(msgId, header, serial, encodeParameterQuery(DEFAULT_PARAMETER_QUERY));
       const body = msgId === 0x8105 ? Buffer.from([Number(arg || 4) & 0xff]) : Buffer.from(arg.replace(/\s+/g, ''), 'hex');
       return encodeMessage(msgId, header, serial, body);
     }
@@ -260,7 +272,13 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
       }
       case Jt808Msg.BATCH: {
         const batch = parseBatch(body);
-        for (const loc of batch.items) result.positions.push(this.position(session, loc, true, ctx, frame));
+        // Type 1 = stored while offline. Type 0 = normal points sent together: these are live and still alert.
+        for (const loc of batch.items) {
+          const age = ctx.receivedAt.getTime() - this.fixTime(session, loc, batch.history, ctx).getTime();
+          const history = batch.history || age > LIVE_BATCH_MAX_AGE_MS;
+          result.positions.push(this.position(session, loc, history, ctx, frame));
+          if (!history) this.requestAttachments(session, h, loc, result);
+        }
         ack();
         break;
       }
@@ -270,6 +288,28 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
           const outcome = ['OK', 'Failed', 'Wrong message', 'Not supported'][r.result] ?? `Result ${r.result}`;
           this.commandReply(session, r.serial, `${outcome} (0x${r.msgId.toString(16).padStart(4, '0')})`, result);
         }
+        break;
+      }
+      case Jt808Msg.ATTRIBUTES_RESPONSE: {
+        const a = parseTerminalAttributes(body);
+        if (!a) ctx.unparsed('terminal attributes in an unknown layout', frame, session.uniqueId);
+        else {
+          if (a.iccid) session.iccid = a.iccid;
+          if (session.attributesRef != null) {
+            const text = [['Maker', a.manufacturer], ['Model', a.model], ['ID', a.terminalId], ['Hardware', a.hardware], ['Firmware', a.firmware], ['SIM', a.iccid]]
+              .filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(', ');
+            (result.commandResponses ??= []).push({ ref: session.attributesRef, text: text || 'No details reported', data: a });
+            session.attributesRef = null;
+          }
+        }
+        ack();
+        break;
+      }
+      case Jt808Msg.PARAMS_RESPONSE: {
+        const p = parseParameters(body);
+        if (!p) throw new Jt808DecodeError('parameter response too short');
+        this.commandReply(session, p.serial, p.items.map((i) => `${i.name}: ${i.value}`).join(', ') || 'No settings reported', result, p.items);
+        ack();
         break;
       }
       case AvMsg.RESOURCE_LIST: {
@@ -479,7 +519,10 @@ export class Jt808Decoder implements ProtocolDecoder<Jt808Session> {
   private position(session: Jt808Session, loc: Jt808Location, history: boolean, ctx: DecodeContext, frame: Buffer): NormalizedPosition {
     // Alarms: report a bit once when it rises (terminals keep it set until the condition clears / is confirmed).
     const risen = (loc.alarmFlags & ~session.alarmFlags) >>> 0;
-    if (!history) session.alarmFlags = loc.alarmFlags;
+    if (!history && loc.time.getTime() >= (session.alarmFlagsAt ?? 0)) {
+      session.alarmFlags = loc.alarmFlags;
+      session.alarmFlagsAt = loc.time.getTime();
+    }
     const unknownBit = Array.from({ length: 32 }, (_, b) => b).find((b) => bit((risen & ~KNOWN_ALARM_MASK) >>> 0, b));
     const alarm = history ? null : (ALARM_BITS.find(([b]) => bit(risen, b))?.[1] ?? (unknownBit !== undefined ? `alarm_bit${unknownBit}` : null));
 

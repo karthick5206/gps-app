@@ -408,6 +408,92 @@ export function parseBatch(b: Buffer): { history: boolean; items: Jt808Location[
   return { history, items };
 }
 
+/** 0x0107 terminal attributes (answer to 0x8107). */
+export interface Jt808Attributes {
+  manufacturer: string | null;
+  model: string | null;
+  terminalId: string | null;
+  iccid: string | null;
+  hardware: string | null;
+  firmware: string | null;
+}
+
+/**
+ * [model, terminal id, padding] sizes seen in the standard's versions: 2013 (20 / 7), the same with the ICCID at byte 42
+ * as the English 2013 text prints it, 2019 (30 / 30) and 2011 (8 / 7).
+ */
+const ATTRIBUTE_LAYOUTS = [[20, 7, 0], [20, 7, 8], [30, 30, 0], [8, 7, 0]] as const;
+
+export function parseTerminalAttributes(b: Buffer): Jt808Attributes | null {
+  const text = (v: Buffer) => clean(gbk(v));
+  for (const [modelLen, idLen, pad] of ATTRIBUTE_LAYOUTS) {
+    const iccidAt = 7 + modelLen + idLen + pad;
+    const hwAt = iccidAt + 10;
+    if (b.length <= hwAt) continue;
+    const fwAt = hwAt + 1 + b[hwAt];
+    // The two version lengths must lead exactly to the closing GNSS + communication module bytes.
+    if (b.length <= fwAt || fwAt + 1 + b[fwAt] + 2 !== b.length) continue;
+    const iccid = b.subarray(iccidAt, hwAt).toString('hex');
+    return {
+      manufacturer: text(b.subarray(2, 7)),
+      model: text(b.subarray(7, 7 + modelLen)),
+      terminalId: text(b.subarray(7 + modelLen, 7 + modelLen + idLen)),
+      iccid: /^0*$/.test(iccid) ? null : iccid,
+      hardware: text(b.subarray(hwAt + 1, fwAt)),
+      firmware: text(b.subarray(fwAt + 1, b.length - 2)),
+    };
+  }
+  return null;
+}
+
+/** Terminal parameters (table 12) worth naming; anything else is shown as 0x<id>. */
+const PARAMETER_NAMES: Record<number, string> = {
+  0x0001: 'Heartbeat (s)',
+  0x0010: 'APN',
+  0x0013: 'Main server',
+  0x0017: 'Backup server',
+  0x0018: 'TCP port',
+  0x0020: 'Report strategy',
+  0x0027: 'Interval asleep (s)',
+  0x0029: 'Interval (s)',
+  0x002c: 'Distance (m)',
+  0x0055: 'Max speed (km/h)',
+  0x0083: 'Plate',
+};
+const STRING_PARAMETERS = new Set([0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x1a, 0x1d, 0x40, 0x41, 0x42, 0x43, 0x44, 0x48, 0x49, 0x83]);
+/** Dial-up passwords: never shown or stored. */
+const SECRET_PARAMETERS = new Set([0x12, 0x16]);
+/** Asked by '#8106' without a list: servers, port, heartbeat and reporting intervals. */
+export const DEFAULT_PARAMETER_QUERY = [0x0001, 0x0013, 0x0017, 0x0018, 0x0020, 0x0027, 0x0029, 0x002c];
+
+export function encodeParameterQuery(ids: readonly number[]): Buffer {
+  const b = Buffer.alloc(1 + ids.length * 4);
+  b[0] = ids.length;
+  ids.forEach((id, i) => b.writeUInt32BE(id, 1 + i * 4));
+  return b;
+}
+
+/** 0x0104: reply serial WORD, count BYTE, [id DWORD, length BYTE, value]… */
+export function parseParameters(b: Buffer): { serial: number; items: { id: string; name: string; value: string }[] } | null {
+  if (b.length < 3) return null;
+  const items: { id: string; name: string; value: string }[] = [];
+  let o = 3;
+  while (o + 5 <= b.length) {
+    const id = b.readUInt32BE(o);
+    const len = b[o + 4];
+    const v = b.subarray(o + 5, o + 5 + len);
+    if (v.length < len) break;
+    o += 5 + len;
+    const hex = `0x${id.toString(16).padStart(4, '0')}`;
+    const value = SECRET_PARAMETERS.has(id) ? '(hidden)'
+      : STRING_PARAMETERS.has(id) ? (clean(gbk(v)) ?? '')
+      : len === 1 || len === 2 || len === 4 ? String(v.readUIntBE(0, len))
+      : v.toString('hex');
+    items.push({ id: hex, name: PARAMETER_NAMES[id] ?? hex, value });
+  }
+  return { serial: b.readUInt16BE(0), items };
+}
+
 /** 0x0001 terminal general response to our commands: reply serial(2) reply msgId(2) result(1). */
 export function parseTerminalResponse(b: Buffer): { serial: number; msgId: number; result: number } | null {
   if (b.length < 5) return null;
