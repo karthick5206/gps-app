@@ -166,7 +166,7 @@ export class ArattaiSettingsController {
   async test(@Body() b: TestBody): Promise<{ sent: boolean; error: string | null }> {
     if (b.kind === 'alert') {
       try {
-        await this.messages.arattai.sendAlert(b.mobile, { alert: 'Test alert', vehicle: 'VeeTrax test', time: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }), details: 'This is a test message from VeeTrax Platform Settings.' });
+        await this.messages.arattai.sendAlert(b.mobile, { alert: 'Test alert', vehicle: 'VeeTrax test', time: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }), details: 'Test message from VeeTrax Platform Settings' });
         return { sent: true, error: null };
       } catch (e) {
         return { sent: false, error: (e as Error).message };

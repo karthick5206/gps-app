@@ -13,6 +13,20 @@ export const ARATTAI_API = process.env.ARATTAI_API_URL ?? 'https://business.arat
 /** Send messages; read the company and business numbers so Connect can fill in their ids. */
 export const ARATTAI_SCOPE = 'ArattaiBusiness.messages.CREATE,ArattaiBusiness.companies.READ,ArattaiBusiness.businesses.READ';
 const TIMEOUT_MS = 10_000;
+/**
+ * Longest template variable we send. Arattai refuses the whole message (400 invalid_input, param "variables") when one
+ * is too long: tested on 2026-12-21, 50 characters accepted, 54 refused.
+ */
+export const ARATTAI_VARIABLE_MAX = 50;
+
+/** One line of at most ARATTAI_VARIABLE_MAX characters, cut at a word where possible and ended with "…". */
+export function arattaiVariable(raw: string): string {
+  const s = raw.replace(/\s+/g, ' ').trim();
+  if (s.length <= ARATTAI_VARIABLE_MAX) return s;
+  const head = s.slice(0, ARATTAI_VARIABLE_MAX - 1);
+  const space = s[head.length] === ' ' ? head.length : head.lastIndexOf(' ');
+  return `${(space >= 30 ? head.slice(0, space) : head).replace(/[\s,;:·(—-]+$/, '')}…`;
+}
 
 /** The Arattai part of the messaging settings. */
 export interface ArattaiConfig {
@@ -117,9 +131,9 @@ export class ArattaiOtp {
         body: JSON.stringify({ id: templateId, phone_number: phone, language: c.language || 'en', variables }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { code?: string; message?: string; error?: string };
+        const body = (await res.json().catch(() => ({}))) as { code?: string; message?: string; error?: string; param?: string };
         if (res.status === 401) this.reset();
-        error = `Arattai ${res.status}: ${body.code ?? body.error ?? ''} ${body.message ?? ''}`.trim();
+        error = `Arattai ${res.status}: ${body.code ?? body.error ?? ''} ${body.message ?? ''}${body.param ? ` (${body.param})` : ''}`.trim();
       }
     } catch (e) {
       error = (e as Error).name === 'AbortError' ? 'Arattai did not answer in 10 seconds' : (e as Error).message;
@@ -145,9 +159,7 @@ export class ArattaiOtp {
     const c = await this.config();
     if (!arattaiReady(c)) throw new Error('Arattai is switched off or not connected');
     if (!c!.alertTemplateId) throw new Error('No Arattai alert template set (Platform Settings → Messaging)');
-    // Template variables have limits: keep each short.
-    const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-    const r = await this.post('/api/v1/transactions', c!, c!.alertTemplateId, mobile, { alert: cut(v.alert, 60), vehicle: cut(v.vehicle, 60), time: cut(v.time, 40), details: cut(v.details, 300) });
+    const r = await this.post('/api/v1/transactions', c!, c!.alertTemplateId, mobile, { alert: arattaiVariable(v.alert), vehicle: arattaiVariable(v.vehicle), time: arattaiVariable(v.time), details: arattaiVariable(v.details) });
     if (!r.sent) throw new Error(r.error ?? 'Arattai send failed');
   }
 

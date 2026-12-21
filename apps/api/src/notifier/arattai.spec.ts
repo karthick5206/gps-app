@@ -1,4 +1,4 @@
-import { arattaiConfig, arattaiPhone, arattaiReady, ArattaiOtp } from './arattai';
+import { arattaiConfig, arattaiPhone, arattaiReady, ArattaiOtp, arattaiVariable } from './arattai';
 
 const ready = { id: 'default', smsEnabled: true, emailEnabled: true, whatsappEnabled: false, arattaiEnabled: true, arattaiCompanyId: 'c1', arattaiBusinessNumberId: 'b1', arattaiOtpTemplateId: 't1', arattaiAlertTemplateId: 'a1', arattaiLanguage: 'en', arattaiClientId: 'id', arattaiClientSecret: 'secret', arattaiRefreshToken: 'rt', arattaiOauthState: null, arattaiConnectedAt: null, arattaiLastSentAt: null, arattaiLastError: null, updatedAt: new Date() };
 const cfg = arattaiConfig(ready as never)!;
@@ -59,5 +59,28 @@ describe('Arattai OTP', () => {
     const send = calls.find((c) => c.url.endsWith('/api/v1/transactions'))!;
     expect(JSON.parse(send.init.body as string)).toEqual({ id: 'a1', phone_number: '91-9876543210', language: 'en', variables: { alert: 'Overspeed', vehicle: 'TN 22 BJ 9784', time: '9 Nov 20:10', details: '84 km/h near Alandur' } });
     await expect(new ArattaiOtp(fakePrisma({ ...ready, arattaiAlertTemplateId: '' }), http).sendAlert('919876543210', { alert: 'a', vehicle: 'v', time: 't', details: 'd' })).rejects.toThrow(/alert template/);
+  });
+});
+
+describe('arattaiVariable (Arattai refuses the message when a variable is over 50 characters)', () => {
+  it('keeps short texts, puts them on one line', () => {
+    expect(arattaiVariable('Overspeed: 102 km/h (limit 100 km/h)')).toBe('Overspeed: 102 km/h (limit 100 km/h)');
+    expect(arattaiVariable('a\n b')).toBe('a b');
+    expect(arattaiVariable('x'.repeat(50))).toBe('x'.repeat(50));
+  });
+  it('cuts long real alerts at a word, never over 50', () => {
+    const cut = arattaiVariable('Parking mode breach: ignition on, moving at 45 km/h, 2917 m from where it was parked');
+    expect(cut).toBe('Parking mode breach: ignition on, moving at 45…');
+    expect(arattaiVariable('x'.repeat(80))).toHaveLength(50);
+  });
+  it('sendAlert sends the cut text; the refused parameter is shown in the error', async () => {
+    let body = '';
+    const http = (async (url: string, init: RequestInit) => {
+      if (url.includes('token')) return new Response(JSON.stringify({ access_token: 'AT' }));
+      body = init.body as string;
+      return new Response(JSON.stringify({ code: 'invalid_input', param: 'variables', message: 'bad' }), { status: 400 });
+    }) as typeof fetch;
+    await expect(new ArattaiOtp(fakePrisma(ready), http).sendAlert('919876543210', { alert: 'a', vehicle: 'v', time: 't', details: 'word '.repeat(40) })).rejects.toThrow('Arattai 400: invalid_input bad (variables)');
+    expect(JSON.parse(body).variables.details.length).toBeLessThanOrEqual(50);
   });
 });
