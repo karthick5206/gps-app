@@ -1410,6 +1410,7 @@ export const HI: Record<string, string> = {
   'Driver for {{name}}': '{{name}} के लिए ड्राइवर',
   'Driver monitoring (cabin camera) and harsh driving events for each vehicle.': 'हर वाहन के लिए ड्राइवर निगरानी (केबिन कैमरा) और कठोर ड्राइविंग घटनाएँ।',
   'Driver not in seat': 'ड्राइवर सीट पर नहीं',
+  'Driver abnormal / not detected': 'ड्राइवर असामान्य / पहचान नहीं हुई',
   'Driver removed from the vehicle': 'ड्राइवर को वाहन से हटाया गया',
   'Driver safety': 'ड्राइवर सुरक्षा',
   'ADAS (road camera)': 'ADAS (सड़क कैमरा)',

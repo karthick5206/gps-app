@@ -1410,6 +1410,7 @@ export const TA: Record<string, string> = {
   'Driver for {{name}}': '{{name}}-க்கான ஓட்டுநர்',
   'Driver monitoring (cabin camera) and harsh driving events for each vehicle.': 'ஒவ்வொரு வாகனத்திற்கும் ஓட்டுநர் கண்காணிப்பு (கேபின் கேமரா) மற்றும் கடுமையான ஓட்டுதல் நிகழ்வுகள்.',
   'Driver not in seat': 'ஓட்டுநர் இருக்கையில் இல்லை',
+  'Driver abnormal / not detected': 'ஓட்டுநர் அசாதாரணம் / கண்டறியப்படவில்லை',
   'Driver removed from the vehicle': 'ஓட்டுநர் வாகனத்திலிருந்து நீக்கப்பட்டார்',
   'Driver safety': 'ஓட்டுநர் பாதுகாப்பு',
   'ADAS (road camera)': 'ADAS (சாலை கேமரா)',

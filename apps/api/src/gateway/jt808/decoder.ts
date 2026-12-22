@@ -87,6 +87,8 @@ const DMS_TYPES: Record<number, string> = {
   2: 'phone',
   3: 'smoking',
   4: 'distraction',
+  // 5 = 'driver abnormal' in both the Shanghai and Shaanxi standards: the camera can't find a normal face in the seat
+  // (no driver, face turned away or tilted back, glare). Not only 'seat empty'.
   5: 'driverAbsent',
   // 8 = no seat belt: a JT808 dashcam (14800018486, 2026-12-19) sent type 8 while the driver had no belt on, and its
   // own photos are stamped BELT. Earlier this was guessed as 'camera blocked'.
@@ -96,6 +98,13 @@ const DMS_TYPES: Record<number, string> = {
   // 22 = phone call: the same dashcam (14800018486, 2026-12-20 18:06 UTC, 32 km/h) sent type 22 while the driver
   // held a phone to his ear; its own photos of that alarm show the call. Until then it came as 'Other (code 22)'.
   22: 'phone',
+  // Shanghai standard (DashcamProtocol/README.md): 10 no seat belt, 11 hands off the wheel, 42 driver camera covered,
+  // 43 infrared-blocking sunglasses. 6 and 7 are the maker's own there (Shaanxi: 6 identity mismatch, 7 seat belt), so
+  // they stay 'other' until the maker's list says what this camera means by them.
+  10: 'seatbelt',
+  11: 'handsOff',
+  42: 'cameraBlocked',
+  43: 'irSunglasses',
 };
 /** Channel numbers (1-based) of the set bits, e.g. 0b101 → '1,3'; null when none. */
 const channels = (flags: number, count = 32): string | null =>

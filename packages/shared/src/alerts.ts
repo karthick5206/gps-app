@@ -233,7 +233,7 @@ export const ALERT_TYPES: readonly AlertTypeDef[] = [
   { code: 'DRIVER_PHONE', label: 'Driver using phone', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'DRIVER_SMOKING', label: 'Driver smoking', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   { code: 'DRIVER_DISTRACTED', label: 'Driver distracted', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
-  { code: 'DRIVER_ABSENT', label: 'Driver not in seat', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
+  { code: 'DRIVER_ABSENT', label: 'Driver abnormal / not detected', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [DASHCAM_LEVEL_PARAM], placeholders: [] },
   // Seat belt unplugged while driving (driver camera; Jimi JC400 / JC261 alarm 0xA7).
   { code: 'SEATBELT_OFF', label: 'Seat belt not worn', category: 'DMS (driver camera)', capability: 'dms', defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   // A driver / road camera alarm code VeeTrax does not know yet (e.g. JT808 DMS 22): raised, never dropped.

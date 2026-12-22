@@ -220,7 +220,9 @@ const DMS_ALERTS: Record<string, [AlertTypeCode, string]> = {
   phone: ['DRIVER_PHONE', 'Driver using a phone'],
   smoking: ['DRIVER_SMOKING', 'Driver smoking'],
   distraction: ['DRIVER_DISTRACTED', 'Driver distracted'],
-  driverAbsent: ['DRIVER_ABSENT', 'Driver not detected in the seat'],
+  driverAbsent: ['DRIVER_ABSENT', 'Driver abnormal or not detected'],
+  handsOff: ['DRIVER_CAMERA_OTHER', 'Hands off the steering wheel'],
+  irSunglasses: ['DRIVER_CAMERA_OTHER', 'Driver wearing infrared-blocking sunglasses'],
   cameraBlocked: ['CAMERA_FAULT', 'Driver camera blocked'],
   // Jimi dashcams (JC400 / JC261, GT06 decoder 0x95)
   yawn: ['DRIVER_FATIGUE', 'Driver yawning'],
