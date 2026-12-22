@@ -7,6 +7,7 @@ import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
 import { TrackerCheckinBody, TrackerVisitBody, TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
 import { MobileTrackerService } from './mobile-tracker.service';
+import { RequestCreateBody } from '../attendance/attendance-requests.controller';
 
 /** VeeTrax Tracker app (docs/mobile-tracker/API.md): activation by OTP and position upload with the phone's token. */
 @Controller('tracker/v1')
@@ -78,6 +79,22 @@ export class MobileTrackerController {
   @Public() @Post('checkin') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 5 } })
   checkin(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerCheckinBody) {
     return this.service.safeCheckin(authorization, body.kind);
+  }
+
+  /** Leave / work from home / permission: the employee's requests and leave balance, a new request, taking one back. */
+  @Public() @Get('attendance/requests') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  attendanceRequests(@Headers('authorization') authorization?: string) {
+    return this.service.attendanceRequests(authorization);
+  }
+
+  @Public() @Post('attendance/requests') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  attendanceRequest(@Headers('authorization') authorization: string | undefined, @Body() body: RequestCreateBody) {
+    return this.service.attendanceRequest(authorization, body);
+  }
+
+  @Public() @Post('attendance/requests/:id/cancel') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  attendanceRequestCancel(@Headers('authorization') authorization: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.attendanceRequestCancel(authorization, id);
   }
 
   @Public() @Put('attendance/outing') @Throttle({ default: { ttl: 60_000, limit: 20 } })

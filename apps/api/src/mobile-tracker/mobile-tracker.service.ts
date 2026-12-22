@@ -1,8 +1,9 @@
-import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention, PhoneVisitsDto, SafeCheckinKind, VisitOutcome } from '@veetracer/shared';
+import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention, PhoneRequestsDto, PhoneVisitsDto, SafeCheckinKind, VisitOutcome } from '@veetracer/shared';
 import { VISIT_MIN_SEC } from '@veetracer/shared';
 import { companyFeatures } from '../common/company-features';
 import { addDays, isDayKey, localDayKey, localMidnight } from '../summarizer/tz';
 import { AttendanceService } from '../attendance/attendance.service';
+import { AttendanceRequestsService, type RequestBody } from '../attendance/attendance-requests.service';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { MobileTrackerStatusDto, sanitizeTrackerEvents, sanitizeTrackerHealth, TrackerEventKind, TrackerHealth } from '@veetracer/shared';
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
@@ -97,6 +98,7 @@ export class MobileTrackerService {
     private readonly alerts: OfflineAlertService,
     @Optional() private readonly attendance?: AttendanceService,
     @Optional() private readonly photos?: ObjectPhotosService,
+    @Optional() private readonly requests?: AttendanceRequestsService,
   ) {}
 
   /** Latest attendance notice per phone: uploads come every few seconds, the answer changes far less often. */
@@ -710,6 +712,26 @@ export class MobileTrackerService {
     if (!target) throw new BadRequestException('This phone is not assigned to a person yet.');
     await this.alerts.safeCheckin({ ...target, mobile: formatMobile(s.uniqueId) }, kind, Date.now());
     return { ok: true };
+  }
+
+  private requireRequests(): AttendanceRequestsService {
+    if (!this.requests) throw new NotFoundException('Requests are not available');
+    return this.requests;
+  }
+
+  async attendanceRequests(authorization: string | undefined): Promise<PhoneRequestsDto> {
+    const s = await this.session(authorization);
+    return this.requireRequests().phoneList(s.deviceId);
+  }
+
+  async attendanceRequest(authorization: string | undefined, body: RequestBody): Promise<PhoneRequestsDto> {
+    const s = await this.session(authorization);
+    return this.requireRequests().phoneCreate(s.deviceId, body);
+  }
+
+  async attendanceRequestCancel(authorization: string | undefined, id: string): Promise<PhoneRequestsDto> {
+    const s = await this.session(authorization);
+    return this.requireRequests().phoneCancel(s.deviceId, id);
   }
 
   async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {

@@ -1,5 +1,6 @@
 import { ALERT_TYPE_MAP, type AlertSeverity, type AlertTypeCode } from '@veetracer/shared';
 import {
+  CalendarCheckIcon,
   AirVentIcon,
   ArrowDownToDotIcon,
   DoorClosedIcon,
@@ -108,6 +109,7 @@ export const ALERT_ICON: Record<AlertTypeCode, LucideIcon> = {
   ATTENDANCE_ABSENT: LogOutIcon,
   ATTENDANCE_LEFT_SITE: LogOutIcon,
   ATTENDANCE_STILL_OUT: LogOutIcon,
+  ATTENDANCE_REQUEST: CalendarCheckIcon,
   HARSH_ACCELERATION: GaugeIcon,
   HARSH_BRAKING: OctagonMinusIcon,
   HARSH_CORNERING: CornerUpRightIcon,

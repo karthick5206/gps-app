@@ -103,6 +103,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile" options={{ title: S.profileTitle }} />
           <Stack.Screen name="checkin-camera" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
           <Stack.Screen name="features" options={{ title: S.featuresTitle }} />
+          <Stack.Screen name="request" options={{ title: S.requestLeaveTitle }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="activate" options={{ headerShown: false }} />

@@ -15,7 +15,7 @@ const shift = (m: string, by: number) => {
   return ym(new Date(y, mo - 1 + by, 1));
 };
 
-type Kind = 'present' | 'late' | 'half' | 'absent' | 'off' | 'none';
+type Kind = 'present' | 'late' | 'half' | 'absent' | 'off' | 'leave' | 'none';
 
 /**
  * The employee's own month (GET /attendance/month): a day per square coloured present / late / half day / absent /
@@ -59,6 +59,7 @@ export function MonthCalendar() {
     half: { bg: c.primarySoft, fg: c.primary },
     absent: { bg: c.dangerSoft, fg: c.danger },
     off: { bg: c.idleSoft, fg: c.muted },
+    leave: { bg: c.idleSoft, fg: c.primary },
     none: { bg: 'transparent', fg: c.muted },
   };
   const byDay = new Map((data?.days ?? []).map((d) => [d.day, d]));
@@ -72,7 +73,7 @@ export function MonthCalendar() {
   for (let d = 1; d <= daysIn; d++) {
     const key = `${month}-${String(d).padStart(2, '0')}`;
     const r = byDay.get(key);
-    const kind: Kind = !r ? 'none' : r.halfDay ? 'half' : r.status === 'PRESENT' ? 'present' : r.status === 'LATE' ? 'late' : r.status === 'ABSENT' ? 'absent' : r.status === 'DAY_OFF' ? 'off' : 'none';
+    const kind: Kind = !r ? 'none' : r.leave && !r.leaveHalf && r.status === 'DAY_OFF' ? 'leave' : r.halfDay ? 'half' : r.status === 'PRESENT' ? 'present' : r.status === 'LATE' ? 'late' : r.status === 'ABSENT' ? 'absent' : r.status === 'DAY_OFF' ? 'off' : 'none';
     cells.push({ key, n: String(d), kind, today: key === todayKey });
   }
   const label = new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -117,6 +118,7 @@ export function MonthCalendar() {
               [t.late, S.dayKinds.late, c.accentText],
               [t.halfDay, S.dayKinds.half, c.primary],
               [t.absent, S.dayKinds.absent, c.danger],
+              ...(t.leave ? ([[t.leave, S.dayKinds.leave, c.primary]] as const) : []),
             ] as const
           ).map(([n, l, color]) => (
             <View key={l} style={styles.total}>

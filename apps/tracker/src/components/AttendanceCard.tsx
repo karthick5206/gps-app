@@ -67,7 +67,8 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   };
 
   // Video check-ins happen on their own screen; the card refreshes when it comes back to the foreground or on its timer.
-  const proof = a?.proof ?? 'PHOTO';
+  // Work from home: the check-in is a photo taken wherever the employee works.
+  const proof = a?.wfh ? 'PHOTO' : (a?.proof ?? 'PHOTO');
   const recordVideo = () => router.push({ pathname: '/checkin-camera', params: proof === 'PHOTO_AND_VIDEO' ? { auto: '1' } : {} });
 
   const takeSelfie = async () => {
@@ -79,6 +80,8 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   };
 
   // Attendance tab: says so when the company has not switched attendance on (home shows nothing).
+  // A whole day of approved leave: nothing to do today.
+  if (!a?.enabled && a?.leave) return <Card><Body>{S.onLeaveToday(a.leave)}</Body></Card>;
   if (!a?.enabled) return a && offText ? <Card><Body muted>{offText}</Body></Card> : null;
   const out = a.outings[0];
   const shift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? [clock(a.shiftStartMin), clock(a.shiftEndMin)] : null;
@@ -139,7 +142,13 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
           )}
         </View>
       </View>
-      {!a.firstIn ? <Body muted style={styles.small}>{S.notCheckedIn}</Body> : null}
+      {a.wfh || a.leave ? (
+        <View style={styles.done}>
+          {a.wfh ? <Chip label={S.wfhToday} tone="primary" /> : null}
+          {a.leave ? <Chip label={S.onLeaveHalfToday(a.leave, a.leaveHalf === 'FIRST')} tone="idle" /> : null}
+        </View>
+      ) : null}
+      {!a.firstIn && !a.wfh ? <Body muted style={styles.small}>{S.notCheckedIn}</Body> : null}
 
       {/* Time worked against the shift length; green and full once the shift is done. */}
       {progress ? (
@@ -163,7 +172,7 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         <View style={[styles.box, { backgroundColor: c.primarySoft, borderColor: c.primary }]}>
           <View style={styles.boxHead}>
             {proof === 'PHOTO' ? <Camera color={c.primary} size={22} /> : <Video color={c.primary} size={22} />}
-            <Body style={{ flex: 1 }}>{proof === 'PHOTO' ? S.selfieBody : proof === 'PHOTO_AND_VIDEO' ? S.autoVideoBody : S.videoBody}</Body>
+            <Body style={{ flex: 1 }}>{a.wfh ? S.wfhSelfieBody : proof === 'PHOTO' ? S.selfieBody : proof === 'PHOTO_AND_VIDEO' ? S.autoVideoBody : S.videoBody}</Body>
           </View>
           {proof === 'PHOTO' ? (
             <Button title={S.selfieButton} busy={busy} icon={<Camera color={c.primaryText} size={18} />} onPress={() => void takeSelfie()} />

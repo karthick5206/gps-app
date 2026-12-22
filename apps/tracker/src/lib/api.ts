@@ -115,14 +115,75 @@ export interface PhoneAttendance {
   lastOut?: string | null;
   /** Minutes worked so far today; older servers send nothing. */
   workedMin?: number;
+  /** Approved work from home today (the selfie is taken where the employee is); older servers send nothing. */
+  wfh?: boolean;
+  /** Approved leave today: the leave type's name, and the half for a half day. */
+  leave?: string | null;
+  leaveHalf?: 'FIRST' | 'SECOND' | null;
 }
 
 /** GET /attendance/month (packages/shared PhoneAttendanceMonthDto): the employee's own month; older servers: 404. */
 export interface PhoneAttendanceMonth {
   enabled: boolean;
   month: string;
-  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number }[];
-  totals: { present: number; late: number; halfDay: number; absent: number };
+  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: 'FIRST' | 'SECOND' | null; wfh?: boolean }[];
+  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number };
+}
+
+/** Leave / work from home / permission (packages/shared attendance-requests.ts PhoneRequestsDto); older servers: 404. */
+export type RequestKind = 'LEAVE' | 'WFH' | 'PERMISSION';
+export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+export interface PhoneRequest {
+  id: string;
+  kind: RequestKind;
+  leaveTypeId: string | null;
+  leaveTypeName: string | null;
+  fromDay: string;
+  toDay: string;
+  half: 'FIRST' | 'SECOND' | null;
+  fromMin: number | null;
+  toMin: number | null;
+  days: number;
+  reason: string | null;
+  status: RequestStatus;
+  createdAt: string;
+  byAdmin: boolean;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+export interface PhoneLeaveType {
+  id: string;
+  name: string;
+  code: string;
+  daysPerYear: number | null;
+  paid: boolean;
+  halfDayAllowed: boolean;
+  /** Days left this leave year; null = no limit. */
+  left: number | null;
+}
+export interface PhoneRequests {
+  enabled: boolean;
+  today: string;
+  leaveOn: boolean;
+  wfhOn: boolean;
+  permissionOn: boolean;
+  permissionMaxMin: number;
+  permissionMaxPerMonth: number;
+  backDays: number;
+  leaveTypes: PhoneLeaveType[];
+  year: { from: string; to: string; label: string } | null;
+  balances: { leaveTypeId: string; name: string; code: string; perYear: number | null; adjusted: number; used: number; pending: number; left: number | null }[];
+  requests: PhoneRequest[];
+}
+export interface NewRequest {
+  kind: RequestKind;
+  leaveTypeId?: string | null;
+  fromDay: string;
+  toDay?: string | null;
+  half?: 'FIRST' | 'SECOND' | null;
+  fromMin?: number | null;
+  toMin?: number | null;
+  reason?: string | null;
 }
 
 /** Location photo note (packages/shared/src/photo-notes.ts PhotoNoteDto; the fields this app shows). */
@@ -252,6 +313,9 @@ export const api = {
   me: (token: string) => request<MeResponse>('GET', '/me', undefined, token),
   attendance: (token: string) => request<PhoneAttendance>('GET', '/attendance', undefined, token),
   attendanceMonth: (token: string, month: string) => request<PhoneAttendanceMonth>('GET', `/attendance/month?month=${month}`, undefined, token),
+  requests: (token: string) => request<PhoneRequests>('GET', '/attendance/requests', undefined, token),
+  sendRequest: (token: string, body: NewRequest) => request<PhoneRequests>('POST', '/attendance/requests', body, token),
+  cancelRequest: (token: string, id: string) => request<PhoneRequests>('POST', `/attendance/requests/${id}/cancel`, {}, token),
   visits: (token: string) => request<PhoneVisits>('GET', '/visits', undefined, token),
   saveVisit: (token: string, body: { startTime: string; outcome: VisitOutcome; note?: string }) => request<PhoneVisits>('PUT', '/visits', body, token),
   safeCheckin: (token: string, kind: 'SAFE' | 'HOME') => request<{ ok: true }>('POST', '/checkin', { kind }, token),

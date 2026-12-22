@@ -396,6 +396,8 @@ model TrackedObject {
   sharedWith            VehicleShare[]
   attendanceOutings     AttendanceOuting[]
   attendanceSelfies     AttendanceSelfie[]
+  attendanceRequests    AttendanceRequest[]
+  leaveAdjustments      LeaveAdjustment[]
   stockMovements        StockMovement[]
   /// ETMS E2: seats / wheelchair spaces (side table, doc 15 §7.3).
   transportProfile      TransportVehicleProfile?
@@ -1323,6 +1325,8 @@ model AttendanceSettings {
   /// Privacy hours: staff phones (Tracker app 1.7+) send their location only during their shift ± workHoursMarginMin.
   trackWorkHoursOnly Boolean  @default(false)
   workHoursMarginMin Int      @default(60)
+  /// Leave / work from home / permission requests (AttendanceRequestPolicy); null = the defaults.
+  requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 }
@@ -1393,6 +1397,65 @@ model AttendanceSelfie {
 
   @@id([objectId, day])
   @@index([takenAt])
+}
+
+/// A staff member's request from the Tracker app (or entered by an admin): LEAVE (whole days or a half day), WFH
+/// (work from home days) or PERMISSION (a few hours on one day). Only APPROVED requests change attendance.
+model AttendanceRequest {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @db.Uuid
+  objectId        String    @db.Uuid
+  /// LEAVE / WFH / PERMISSION
+  kind            String
+  /// LEAVE: the company's leave type id (AttendanceRequestPolicy.leaveTypes).
+  leaveTypeId     String?
+  /// Local days, YYYY-MM-DD; PERMISSION: fromDay = toDay.
+  fromDay         String
+  toDay           String
+  /// LEAVE on one day only: FIRST / SECOND half; null = whole days.
+  half            String?
+  /// PERMISSION: minutes after midnight.
+  fromMin         Int?
+  toMin           Int?
+  /// LEAVE: working days counted against the balance (0.5 for a half day); WFH: working days; PERMISSION: 0.
+  days            Float     @default(0)
+  reason          String?
+  /// PENDING / APPROVED / REJECTED / CANCELLED
+  status          String    @default("PENDING")
+  /// Entered by an admin (then approved at once); null = asked from the Tracker app.
+  createdById     String?   @db.Uuid
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  decidedById     String?   @db.Uuid
+  decidedAt       DateTime? @db.Timestamptz(3)
+  decisionNote    String?
+  /// The decision was sent to the phone as a notification.
+  phoneNotifiedAt DateTime? @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+
+  object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status, fromDay])
+  @@index([objectId, fromDay])
+}
+
+/// Extra (or fewer) leave days for one person, leave type and leave year: opening balance when joining or moving from
+/// another system, compensatory off earned, carry-forward. Added to the yearly days of the leave type.
+model LeaveAdjustment {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  objectId    String   @db.Uuid
+  leaveTypeId String
+  /// The first day of the leave year, YYYY-MM-DD.
+  yearStart   String
+  days        Float
+  note        String?
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@index([objectId, yearStart])
+  @@index([companyId])
 }
 
 /// An admin's decision about time outside the work site; leftAt is the exit it belongs to.

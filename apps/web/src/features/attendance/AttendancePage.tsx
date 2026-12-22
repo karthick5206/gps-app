@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   attendanceSettingsError,
   formatMinutes,
+  requestPolicyError,
   WEEKDAY_SHORT,
   WEEKDAYS,
   type AttendanceDayDto,
@@ -43,6 +44,7 @@ import { useAddress } from '@/features/geocoding/use-address';
 import { cn } from '@/lib/utils';
 import { calendarDays, change, daysIn, employeeStats, employeeSummary, MAX_PERIOD_DAYS, monthlyTrend, previousRange, teamFigures, trendRange } from './employee-stats';
 import { DaySpanChart, HoursChart, LateByWeekday, StatusSplit, TimeAway, TrendCharts, type ChartFormat } from './EmployeeCharts';
+import { RequestPolicySettings, RequestsTab } from './RequestsTab';
 
 const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
   PRESENT: { label: 'Present', cls: 'bg-success-soft text-success-fg' },
@@ -53,6 +55,9 @@ const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
   UPCOMING: { label: 'Not started', cls: 'bg-muted text-muted-foreground' },
 };
 const HALF_DAY = { label: 'Half day', cls: 'bg-info-soft text-info-fg' };
+const ON_LEAVE = { label: 'On leave', cls: 'bg-primary/10 text-primary' };
+/** A whole day of approved leave (shown as a day off to older apps). */
+const isLeaveDay = (r: AttendanceRowDto) => !!r.leave && !r.leave.half && r.status === 'DAY_OFF';
 const LIVE: Record<AttendanceLiveState, { label: string; cls: string; dot: string; tile: string }> = {
   INSIDE: { label: 'Inside', cls: 'text-success-fg', dot: 'bg-success', tile: 'bg-success-soft text-success-fg' },
   OUT: { label: 'Out now', cls: 'text-destructive-fg', dot: 'bg-destructive', tile: 'bg-destructive/10 text-destructive-fg' },
@@ -86,8 +91,14 @@ const toMin = (hhmm: string) => {
 
 function StatusBadge({ r }: { r: AttendanceRowDto }) {
   const { t } = useTranslation();
-  const s = r.halfDay ? HALF_DAY : STATUS[r.status];
-  return <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.cls)}>{t(s.label)}</span>;
+  const s = isLeaveDay(r) ? ON_LEAVE : r.halfDay ? HALF_DAY : STATUS[r.status];
+  const extra = [r.leave && (r.leave.half ? `${r.leave.name} (${t(r.leave.half === 'FIRST' ? 'first half' : 'second half')})` : r.leave.name), r.wfh && t('Work from home'), r.permissionMin ? `${t('Permission')} ${r.permissionMin} min` : null].filter(Boolean);
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.cls)}>{t(s.label)}</span>
+      {extra.length > 0 && <span className="text-xs text-muted-foreground">{extra.join(' · ')}</span>}
+    </span>
+  );
 }
 
 /** Address on the first line, then "lat, lng · within N m · View on map". Wraps cleanly in narrow dialogs. */
@@ -343,7 +354,7 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
   );
 }
 
-const statusKey = (r: AttendanceRowDto) => (r.halfDay ? 'HALF_DAY' : r.status);
+const statusKey = (r: AttendanceRowDto) => (isLeaveDay(r) ? 'LEAVE' : r.halfDay ? 'HALF_DAY' : r.status);
 
 /** Name search and status filter over the rows shown, with a count per status. */
 function useRowFilter(rows: AttendanceRowDto[]) {
@@ -397,7 +408,7 @@ function LiveStrip({ f }: { f: ReturnType<typeof useRowFilter> }) {
 
 function RowFilter({ f, total }: { f: ReturnType<typeof useRowFilter>; total: number }) {
   const { t } = useTranslation();
-  const chips = [...(Object.keys(STATUS) as AttendanceStatus[]).map((k) => [k, STATUS[k]] as const), ['HALF_DAY', HALF_DAY] as const].filter(([k]) => f.counts.get(k));
+  const chips = [...(Object.keys(STATUS) as AttendanceStatus[]).map((k) => [k, STATUS[k]] as const), ['HALF_DAY', HALF_DAY] as const, ['LEAVE', ON_LEAVE] as const].filter(([k]) => f.counts.get(k));
   if (!total) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -720,7 +731,7 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
     onError: (e) => toast.error(errorMessage(e)),
   });
   if (!s) return <Skeleton className="h-60" />;
-  const error = attendanceSettingsError(s);
+  const error = attendanceSettingsError(s) ?? (s.requests ? requestPolicyError(s.requests) : null);
   const set = (p: Partial<AttendanceSettingsDto>) => setS({ ...s, ...p });
   const setShift = (id: string, p: Partial<AttendanceShiftDto>) => set({ shifts: s.shifts.map((x) => (x.id === id ? { ...x, ...p } : x)) });
   const addShift = () => set({ shifts: [...s.shifts, { id: crypto.randomUUID(), name: '', days: s.days, startMin: s.startMin, endMin: s.endMin, branchIds: [], objectIds: [] }] });
@@ -775,6 +786,8 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
           </Select>
         </Field>
       )}
+
+      <RequestPolicySettings value={s.requests} onChange={(requests) => set({ requests })} disabled={!canEdit} />
 
       <div className="space-y-3 border-t pt-4">
         <h3 className="font-medium">{t('Default shift')}</h3>
@@ -1323,7 +1336,10 @@ export function AttendancePage() {
   const canEdit = can('attendance', 'edit');
   // ?tab=employee&objectId=… (e.g. from Ask VeeTrax) opens that person's Employee view.
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (params.get('tab') === 'employee' ? 'employee' : 'today'));
+  const [tab, setTab] = useState(() => (params.get('tab') === 'employee' ? 'employee' : params.get('tab') === 'requests' ? 'requests' : 'today'));
+  const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: ({ signal }) => api.get<AttendanceSettingsDto>('/attendance/settings', undefined, signal) });
+  const waiting = useQuery({ queryKey: ['attendance-requests', 'PENDING', '__all__'], queryFn: ({ signal }) => api.get<{ id: string }[]>('/attendance/requests', { status: 'PENDING' }, signal), refetchInterval: 60_000 });
+  const pending = waiting.data?.length ?? 0;
   const [employee, setEmployee] = useState<string | null>(() => params.get('objectId'));
   // A link followed while this page is already open (Ask VeeTrax).
   useEffect(() => {
@@ -1343,6 +1359,10 @@ export function AttendancePage() {
         <TabsList>
           <TabsTrigger value="today">{t('Today')}</TabsTrigger>
           <TabsTrigger value="sheet">{t('Timesheet')}</TabsTrigger>
+          <TabsTrigger value="requests">
+            {t('Requests')}
+            {pending > 0 && <span className="ml-1.5 rounded-full bg-warning-soft px-1.5 text-xs font-semibold text-warning-fg tabular-nums">{pending}</span>}
+          </TabsTrigger>
           <TabsTrigger value="employee">{t('Employee')}</TabsTrigger>
           <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>
         </TabsList>
@@ -1351,6 +1371,9 @@ export function AttendancePage() {
         </TabsContent>
         <TabsContent value="sheet" className="pt-3">
           <TimesheetTab canEdit={canEdit} />
+        </TabsContent>
+        <TabsContent value="requests" className="pt-3">
+          <RequestsTab canEdit={canEdit} policy={settings.data?.requests} />
         </TabsContent>
         <TabsContent value="employee" className="pt-3">
           <EmployeeTab canEdit={canEdit} objectId={employee} onObjectId={setEmployee} />

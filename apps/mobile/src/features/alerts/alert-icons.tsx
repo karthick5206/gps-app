@@ -2,6 +2,7 @@ import type { AlertSeverity, AlertTypeCode } from '@veetracer/shared';
 import { View } from 'react-native';
 import {
   AirVentIcon,
+  CalendarCheckIcon,
   ArrowDownToDotIcon,
   DoorClosedIcon,
   DoorOpenIcon,
@@ -107,6 +108,7 @@ export const ALERT_ICON: Record<AlertTypeCode, LucideIcon> = {
   ATTENDANCE_ABSENT: LogOutIcon,
   ATTENDANCE_LEFT_SITE: LogOutIcon,
   ATTENDANCE_STILL_OUT: LogOutIcon,
+  ATTENDANCE_REQUEST: CalendarCheckIcon,
   HARSH_ACCELERATION: GaugeIcon,
   HARSH_BRAKING: OctagonMinusIcon,
   HARSH_CORNERING: CornerUpRightIcon,

@@ -8,6 +8,14 @@ import {
   ATTENDANCE_SELFIE_KEEP_DAYS,
   attendanceSettingsError,
   DEFAULT_ATTENDANCE,
+  DEFAULT_REQUEST_POLICY,
+  halfShift,
+  requestDaysLabel,
+  requestPolicyError,
+  shiftWithPermissions,
+  type AttendanceRequestPolicy,
+  type AttendanceRowLeave,
+  type LeaveHalf,
   phoneAttention,
   shiftOf,
   workWindowFor,
@@ -104,7 +112,47 @@ interface SavedDay {
   overrideNote: string | null;
 }
 
-type AlertType = 'ATTENDANCE_NOT_ARRIVED' | 'ATTENDANCE_ABSENT' | 'ATTENDANCE_LEFT_SITE' | 'ATTENDANCE_STILL_OUT';
+export type AttendanceAlertType = 'ATTENDANCE_NOT_ARRIVED' | 'ATTENDANCE_ABSENT' | 'ATTENDANCE_LEFT_SITE' | 'ATTENDANCE_STILL_OUT' | 'ATTENDANCE_REQUEST';
+type AlertType = AttendanceAlertType;
+
+/** The stored request policy over the defaults (older rows: none). */
+export function policyOf(v: unknown): AttendanceRequestPolicy {
+  const o = v && typeof v === 'object' ? (v as Partial<AttendanceRequestPolicy>) : {};
+  return { ...DEFAULT_REQUEST_POLICY, ...o, leaveTypes: Array.isArray(o.leaveTypes) ? o.leaveTypes : DEFAULT_REQUEST_POLICY.leaveTypes };
+}
+
+/** An approved request as it changes one day. */
+interface DayRequest {
+  kind: string;
+  leaveTypeId: string | null;
+  half: string | null;
+  fromMin: number | null;
+  toMin: number | null;
+  fromDay: string;
+  toDay: string;
+}
+
+/**
+ * A person's rules for one day with their approved requests: a half day of leave keeps half the shift (and half the
+ * hours), permissions at the start / end shorten the shift and those in the middle are excused, and work from home
+ * earns no overtime.
+ */
+export function rulesWithRequests<R extends { startMin: number; endMin: number; halfDayMin: number; fullDayMin: number; overtimeOn?: boolean }>(rules: R, reqs: readonly DayRequest[]): { rules: R; excused: { fromMin: number; toMin: number }[]; permissionMin: number } {
+  let r = { ...rules };
+  const leave = reqs.find((x) => x.kind === 'LEAVE');
+  if (leave?.half) r = { ...r, ...halfShift(r.startMin, r.endMin, leave.half as LeaveHalf), fullDayMin: Math.round(r.fullDayMin / 2), halfDayMin: Math.round(r.halfDayMin / 2) };
+  const perms = reqs.filter((x) => x.kind === 'PERMISSION' && x.fromMin !== null && x.toMin !== null).map((x) => ({ fromMin: x.fromMin!, toMin: x.toMin! }));
+  const permissionMin = perms.reduce((sum, p) => sum + Math.max(0, p.toMin - p.fromMin), 0);
+  let excused: { fromMin: number; toMin: number }[] = [];
+  if (perms.length) {
+    const x = shiftWithPermissions(r.startMin, r.endMin, perms);
+    excused = x.excused;
+    const middle = excused.reduce((sum, p) => sum + (p.toMin - p.fromMin), 0);
+    r = { ...r, startMin: x.startMin, endMin: x.endMin, fullDayMin: Math.max(0, r.fullDayMin - middle) };
+  }
+  if (reqs.some((x) => x.kind === 'WFH')) r = { ...r, overtimeOn: false };
+  return { rules: r, excused, permissionMin };
+}
 
 const rulesFor = (s: Settings, p: Pick<Staff, 'id' | 'branchId'>): DayRules => {
   const shift = shiftOf(s, p.id, p.branchId);
@@ -172,7 +220,7 @@ export class AttendanceService {
 
   async settings(companyId: string): Promise<Settings> {
     const r = await this.prisma.attendanceSettings.findUnique({ where: { companyId } });
-    if (!r) return { ...DEFAULT_ATTENDANCE };
+    if (!r) return { ...DEFAULT_ATTENDANCE, requests: policyOf(null) };
     return {
       enabled: r.enabled,
       geofenceIds: r.geofenceIds,
@@ -197,13 +245,19 @@ export class AttendanceService {
       overtimeOn: r.overtimeOn,
       trackWorkHoursOnly: r.trackWorkHoursOnly,
       workHoursMarginMin: r.workHoursMarginMin,
+      requests: policyOf(r.requestPolicy),
     };
   }
 
   async saveSettings(ctx: AuthContext, s: Settings): Promise<Settings> {
-    const error = attendanceSettingsError(s);
+    const error = attendanceSettingsError(s) ?? (s.requests ? requestPolicyError(s.requests) : null);
     if (error) throw new BadRequestException(error);
     const before = await this.settings(ctx.companyId);
+    const p = s.requests ?? before.requests ?? policyOf(null);
+    const requests: AttendanceRequestPolicy = {
+      ...p,
+      leaveTypes: p.leaveTypes.map((t) => ({ id: t.id, name: t.name.trim(), code: t.code.trim().toUpperCase(), daysPerYear: t.daysPerYear, paid: !!t.paid, halfDayAllowed: !!t.halfDayAllowed, active: !!t.active })),
+    };
     if (s.graceMin !== before.graceMin && !ctx.isSuperAdmin) throw new ForbiddenException('Only Super Admin can change the grace period');
     const shifts = s.shifts.map((x) => ({ id: x.id || randomUUID(), name: x.name.trim(), days: [...new Set(x.days)].sort(), startMin: x.startMin, endMin: x.endMin, branchIds: [...new Set(x.branchIds)], objectIds: [...new Set(x.objectIds)], breakMin: x.breakMin ?? null, travelMaxMin: x.travelMaxMin ?? null }));
     const data = {
@@ -230,6 +284,7 @@ export class AttendanceService {
       overtimeOn: s.overtimeOn ?? before.overtimeOn ?? true,
       trackWorkHoursOnly: s.trackWorkHoursOnly ?? before.trackWorkHoursOnly ?? false,
       workHoursMarginMin: s.workHoursMarginMin ?? before.workHoursMarginMin ?? 60,
+      requestPolicy: requests as unknown as Prisma.InputJsonValue,
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -295,7 +350,7 @@ export class AttendanceService {
     const dayEnd = localMidnight(addDays(day, 1), tz);
     const ids = staff.map((x) => x.id);
     const branchIds = [...new Set(staff.map((p) => p.branchId).filter((b): b is string => !!b))];
-    const [visits, sites, decisions, branches, signal, selfies] = await Promise.all([
+    const [visits, sites, decisions, branches, signal, selfies, approved] = await Promise.all([
       s.geofenceIds.length
         ? this.prisma.geofenceVisit.findMany({
             where: { companyId, objectId: { in: ids }, geofenceId: { in: s.geofenceIds }, enterTime: { lt: new Date(dayEnd) }, OR: [{ exitTime: null }, { exitTime: { gt: new Date(dayStart) } }] },
@@ -307,7 +362,9 @@ export class AttendanceService {
       branchIds.length ? this.prisma.branch.findMany({ where: { id: { in: branchIds } }, select: { id: true, name: true } }) : [],
       withSignal ? this.dataPauses(ids, dayStart, Math.min(now, dayEnd), Math.min(s.noSignalMin, ...[...saved.values()].map((x) => (x.rules as DayRules | null)?.noSignalMin ?? s.noSignalMin))) : null,
       this.prisma.attendanceSelfie.findMany({ where: { objectId: { in: ids }, day }, select: { objectId: true, takenAt: true, lat: true, lng: true, videoAt: true } }),
+      this.prisma.attendanceRequest.findMany({ where: { objectId: { in: ids }, status: 'APPROVED', fromDay: { lte: day }, toDay: { gte: day } }, select: { objectId: true, kind: true, leaveTypeId: true, half: true, fromMin: true, toMin: true, fromDay: true, toDay: true } }),
     ]);
+    const leaveTypes = new Map((s.requests ?? policyOf(null)).leaveTypes.map((t) => [t.id, t]));
     const selfieAt = new Map(selfies.map((x) => [x.objectId, x.takenAt]));
     const videoAt = new Map(selfies.filter((x) => x.videoAt).map((x) => [x.objectId, x.videoAt!]));
     const wantsVideo = s.selfieRequired && (s.checkInProof ?? 'PHOTO') !== 'PHOTO';
@@ -316,6 +373,13 @@ export class AttendanceService {
     const branchName = new Map(branches.map((b) => [b.id, b.name]));
     for (const p of staff) {
       const rules = (saved.get(p.id)?.rules as DayRules | null | undefined) ?? rulesFor(s, p);
+      const reqs = approved.filter((x) => x.objectId === p.id);
+      const leaveReq = reqs.find((x) => x.kind === 'LEAVE') ?? null;
+      const wfh = reqs.some((x) => x.kind === 'WFH');
+      const adjusted = rulesWithRequests(rules, reqs);
+      const w = windowOf(adjusted.rules, day, tz);
+      const at = (min: number) => zonedTimeToUtc(day, Math.floor(min / 60), min % 60, tz);
+      if (adjusted.excused.length) w.excused = adjusted.excused.map((x) => ({ from: at(x.fromMin), to: at(x.toMin) }));
       const mine = visits
         .filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null))
         .map((v) => ({
@@ -325,10 +389,18 @@ export class AttendanceService {
           enterFix: fix(v.enterLat, v.enterLng, v.enterAccM),
           exitFix: fix(v.exitLat, v.exitLng, v.exitAccM),
         }));
+      // Work from home: the day starts with the check-in selfie and runs to the shift end, less any time without data.
+      const homeSelfie = wfh ? selfieAt.get(p.id) : undefined;
+      if (homeSelfie) mine.push({ enter: homeSelfie.getTime(), exit: now < w.end ? null : Math.max(w.end, homeSelfie.getTime()), site: 'Work from home', enterFix: selfieFix.get(p.id) ?? null, exitFix: null });
       const taken = new Map(decisions.filter((d) => d.objectId === p.id).map((d) => [d.leftAt.getTime(), { kind: d.kind as OutingKind, note: d.note, employeeKind: d.employeeKind as OutingKind | null, employeeNote: d.employeeNote, decidedByAdmin: !!d.decidedById }]));
       const mineSignal = signal?.get(p.id);
       const gaps = signal ? signalGaps(mineSignal?.pauses ?? [], mineSignal?.first ?? null, mineSignal?.last ?? null, dayStart, Math.min(now, dayEnd), rules.noSignalMin * 60_000) : [];
-      const r = attendanceOf(mine, windowOf(rules, day, tz), now, gaps, taken);
+      const computed = attendanceOf(mine, w, now, gaps, taken);
+      // A whole day of leave with nobody at work shows as a day off (the leave field says which); coming in anyway counts.
+      const wholeLeave = !!leaveReq && !leaveReq.half && w.workingDay && computed.firstIn === null;
+      const r = wholeLeave ? { ...computed, status: 'DAY_OFF' as AttendanceStatus, halfDay: false, lateMin: 0, earlyMin: 0, overtimeMin: 0 } : computed;
+      const type = leaveReq?.leaveTypeId ? leaveTypes.get(leaveReq.leaveTypeId) : undefined;
+      const leave: AttendanceRowLeave | null = leaveReq ? { typeId: leaveReq.leaveTypeId ?? '', name: type?.name ?? leaveReq.leaveTypeId ?? 'Leave', code: type?.code ?? '', paid: type?.paid ?? true, half: (leaveReq.half as LeaveHalf | null) ?? null } : null;
       out.set(p.id, {
         rules,
         row: {
@@ -360,9 +432,12 @@ export class AttendanceService {
           correctionNote: null,
           selfieAt: iso(selfieAt.get(p.id)?.getTime() ?? null),
           selfieFix: selfieFix.get(p.id) ?? null,
-          selfieMissing: s.selfieRequired && !!r.firstIn && r.status !== 'DAY_OFF' && !selfieAt.has(p.id),
+          selfieMissing: (s.selfieRequired && !!r.firstIn && r.status !== 'DAY_OFF' && !selfieAt.has(p.id)) || (wfh && w.workingDay && !wholeLeave && now >= w.start && !selfieAt.has(p.id)),
           videoAt: iso(videoAt.get(p.id)?.getTime() ?? null),
-          videoMissing: wantsVideo && !!r.firstIn && r.status !== 'DAY_OFF' && !videoAt.has(p.id),
+          videoMissing: wantsVideo && !wfh && !!r.firstIn && r.status !== 'DAY_OFF' && !videoAt.has(p.id),
+          leave,
+          wfh,
+          permissionMin: adjusted.permissionMin,
         },
       });
     }
@@ -388,11 +463,15 @@ export class AttendanceService {
     const rows = s.enabled ? await this.compute(ctx.companyId, s, await this.staff(ctx.companyId, s, ctx, branchId), day, tz, now) : [];
     const counts = { PRESENT: 0, LATE: 0, NOT_ARRIVED: 0, ABSENT: 0, DAY_OFF: 0, UPCOMING: 0 } as Record<AttendanceStatus, number>;
     let halfDays = 0;
+    let onLeave = 0;
+    let wfh = 0;
     for (const r of rows) {
-      if (r.halfDay) halfDays++;
+      if (r.wfh) wfh++;
+      if (r.leave && !r.leave.half && r.status === 'DAY_OFF') onLeave++;
+      else if (r.halfDay) halfDays++;
       else counts[r.status]++;
     }
-    return { day, enabled: s.enabled, workingDay: s.days.includes(new Date(`${day}T12:00:00Z`).getUTCDay()), rows, counts, halfDays };
+    return { day, enabled: s.enabled, workingDay: s.days.includes(new Date(`${day}T12:00:00Z`).getUTCDay()), rows, counts, halfDays, onLeave, wfh };
   }
 
   /**
@@ -483,6 +562,43 @@ export class AttendanceService {
 
   // ───────────── the employee's phone ─────────────
 
+  /**
+   * Works out again the saved past days of one person from `fromDay` to `toDay` (after a request was approved or
+   * cancelled), so the saved figures follow the decision. Today and later days are always worked out fresh.
+   */
+  async reworkSavedDays(companyId: string, objectId: string, fromDay: string, toDay: string, now = Date.now()): Promise<number> {
+    const s = await this.settings(companyId);
+    if (!s.enabled) return 0;
+    const tz = await this.tz(companyId);
+    const yesterday = addDays(localDayKey(now, tz), -1);
+    const end = toDay < yesterday ? toDay : yesterday;
+    if (end < fromDay) return 0;
+    const p = (await this.staff(companyId, s)).find((x) => x.id === objectId);
+    if (!p) return 0;
+    const rows = await this.prisma.attendanceDay.findMany({ where: { objectId, day: { gte: fromDay, lte: end } }, select: { objectId: true, day: true, row: true, rules: true, overrideStatus: true, overrideNote: true } });
+    let n = 0;
+    for (const saved of rows) {
+      if (!saved.row) continue;
+      const fresh = (await this.workOut(companyId, s, [p], saved.day, tz, now, new Map([[p.id, saved]]))).get(p.id);
+      if (fresh) await this.saveDay(companyId, p.id, saved.day, fresh.row, fresh.rules), n++;
+    }
+    return n;
+  }
+
+  /** Staff covered by attendance (in the caller's scope when given), with their branch and tracker. */
+  async staffOf(companyId: string, ctx?: AuthContext): Promise<{ id: string; name: string; plateNumber: string | null; branchId: string | null; deviceId: string | null }[]> {
+    return this.staff(companyId, await this.settings(companyId), ctx);
+  }
+
+  async timezone(companyId: string): Promise<string> {
+    return this.tz(companyId);
+  }
+
+  /** The person a phone tracks (with the company's settings and today), when attendance covers them. */
+  async phonePerson(deviceId: string) {
+    return this.coveredPerson(deviceId);
+  }
+
   /** The person a phone tracks, when attendance covers them. */
   private async coveredPerson(deviceId: string): Promise<{ s: Settings; p: Staff; companyId: string; tz: string; day: string; now: number } | null> {
     const a = await this.prisma.deviceAssignment.findFirst({ where: { deviceId, toTime: null }, select: { object: { select: { id: true, name: true, plateNumber: true, branchId: true, companyId: true, type: true, isActive: true } } } });
@@ -511,15 +627,17 @@ export class AttendanceService {
     const c = await this.coveredPerson(deviceId);
     if (!c) return OFF;
     const r = await this.phoneRow(c);
-    if (r.status === 'DAY_OFF') return OFF;
+    // A whole day of leave: nothing to do today (older apps see attendance off; newer ones show the leave).
+    if (r.status === 'DAY_OFF') return r.leave ? { ...OFF, leave: r.leave.name, leaveHalf: null } : OFF;
     const shift = shiftOf(c.s, c.p.id, c.p.branchId);
+    const wfhSelfie = !!r.wfh && !r.selfieAt && c.now < zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz) && c.now >= zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - 60 * 60_000;
     return {
       enabled: true,
       firstIn: r.firstIn,
       state: r.state,
       site: r.site,
       outings: r.outings.filter((o) => !o.employeeKind && !o.decidedByAdmin && !o.auto).map((o) => ({ leftAt: o.leftAt, returnedAt: o.returnedAt, minutes: o.minutes, site: o.site })).reverse(),
-      selfieNeeded: !!r.selfieMissing && r.state === 'INSIDE',
+      selfieNeeded: wfhSelfie || (!r.wfh && !!r.selfieMissing && r.state === 'INSIDE'),
       selfieAt: r.selfieAt ?? null,
       proof: c.s.checkInProof ?? 'PHOTO',
       videoNeeded: !!r.videoMissing && r.state === 'INSIDE',
@@ -528,6 +646,9 @@ export class AttendanceService {
       shiftEndMin: shift.endMin,
       lastOut: r.lastOut,
       workedMin: r.workedMin,
+      wfh: !!r.wfh,
+      leave: r.leave?.name ?? null,
+      leaveHalf: r.leave?.half ?? null,
     };
   }
 
@@ -550,10 +671,13 @@ export class AttendanceService {
     const days: PhoneAttendanceMonthDto['days'] = [];
     for (let d = `${m}-01`; d <= end; d = addDays(d, 1)) {
       const r = (await this.compute(c.companyId, c.s, [c.p], d, c.tz, c.now))[0];
-      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin });
+      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin, leave: r.leave?.name ?? null, leaveHalf: r.leave?.half ?? null, wfh: !!r.wfh });
     }
-    const totals = { present: 0, late: 0, halfDay: 0, absent: 0 };
+    const totals = { present: 0, late: 0, halfDay: 0, absent: 0, leave: 0, wfh: 0 };
     for (const d of days) {
+      if (d.wfh) totals.wfh++;
+      if (d.leave && !d.leaveHalf && d.status === 'DAY_OFF') totals.leave++;
+      else if (d.leave && d.leaveHalf) totals.leave += 0.5;
       if (d.halfDay) totals.halfDay++;
       else if (d.status === 'PRESENT') totals.present++;
       else if (d.status === 'LATE') totals.late++;
@@ -571,7 +695,23 @@ export class AttendanceService {
       const q = localParts(Date.parse(iso), c.tz);
       return `${String(q.hour).padStart(2, '0')}:${String(q.minute).padStart(2, '0')}`;
     };
-    return phoneAttention(await this.phoneStatus(deviceId), c.day, { nowMin: p.hour * 60 + p.minute, hhmm });
+    const base = phoneAttention(await this.phoneStatus(deviceId), c.day, { nowMin: p.hour * 60 + p.minute, hhmm });
+    if (base && !base.id.startsWith('summary:')) return base;
+    return (await this.requestNotice(c.p.id, c.now, c.s.requests ?? policyOf(null))) ?? base;
+  }
+
+  /** A decision on one of the employee's requests not yet sent to the phone (last 3 days), marked as sent. */
+  private async requestNotice(objectId: string, now: number, policy: AttendanceRequestPolicy): Promise<PhoneAttention | null> {
+    const r = await this.prisma.attendanceRequest.findFirst({
+      where: { objectId, status: { in: ['APPROVED', 'REJECTED'] }, phoneNotifiedAt: null, decidedAt: { gte: new Date(now - 3 * 86_400_000) } },
+      orderBy: { decidedAt: 'desc' },
+    });
+    if (!r) return null;
+    await this.prisma.attendanceRequest.update({ where: { id: r.id }, data: { phoneNotifiedAt: new Date(now) } });
+    const what = r.kind === 'WFH' ? 'Work from home' : r.kind === 'PERMISSION' ? 'Permission' : (policy.leaveTypes.find((t) => t.id === r.leaveTypeId)?.name ?? 'Leave');
+    const when = requestDaysLabel(r.fromDay, r.toDay);
+    const title = r.status === 'APPROVED' ? (r.createdById ? `${what} added by your administrator` : `${what} approved`) : `${what} not approved`;
+    return { id: `request:${r.id}:${r.status}`, title, text: r.decisionNote ? `${when}: ${r.decisionNote}` : `${when}. Open VeeTrax Tracker to see your requests.` };
   }
 
   /** The employee's answer about today's time outside. It counts until an admin decides otherwise. */
@@ -593,14 +733,16 @@ export class AttendanceService {
   /** Today's check-in selfie. Only while inside the work site, so it shows the person there. */
   async phoneSelfie(deviceId: string, file: { buffer: Buffer; mimetype?: string } | undefined): Promise<PhoneAttendanceDto> {
     const c = await this.coveredPerson(deviceId);
-    if (!c?.s.selfieRequired) throw new BadRequestException('A selfie is not needed');
+    if (!c) throw new BadRequestException('A selfie is not needed');
+    const r = await this.phoneRow(c);
+    if (!c.s.selfieRequired && !r.wfh) throw new BadRequestException('A selfie is not needed');
     if (!file?.buffer?.length) throw new BadRequestException('Take a photo');
     if (file.buffer.length > SELFIE_MAX_BYTES) throw new BadRequestException('The photo is larger than 8 MB');
     const mime = (file.mimetype ?? '').toLowerCase();
     const type = SELFIE_TYPES[mime];
     if (!type || !type.sig(file.buffer)) throw new BadRequestException('Upload a photo (JPEG, PNG, WebP)');
-    const r = await this.phoneRow(c);
-    if (r.state !== 'INSIDE') throw new BadRequestException('Take the selfie at your work site');
+    // Work from home: the selfie is the check-in, taken wherever the employee works today.
+    if (r.state !== 'INSIDE' && !r.wfh) throw new BadRequestException('Take the selfie at your work site');
     const dir = join(SELFIE_DIR, c.companyId);
     await mkdir(dir, { recursive: true });
     const key = { objectId_day: { objectId: c.p.id, day: c.day } };
@@ -745,13 +887,16 @@ export class AttendanceService {
         if (r.status === 'NOT_ARRIVED' || (r.status === 'ABSENT' && !r.firstIn)) {
           const type = r.status === 'NOT_ARRIVED' ? 'ATTENDANCE_NOT_ARRIVED' : 'ATTENDANCE_ABSENT';
           if (!(await claim(`vt:attendance:${type}:${r.objectId}:${day}`))) continue;
-          await this.raise(companyId, p, type, type === 'ATTENDANCE_ABSENT' ? 'Did not come to any work site today' : `Not at a work site ${s.graceMin} min after the start time`, now, null);
+          const message = r.wfh
+            ? type === 'ATTENDANCE_ABSENT' ? 'Working from home: no check-in selfie today' : `Working from home: no check-in selfie ${s.graceMin} min after the start time`
+            : type === 'ATTENDANCE_ABSENT' ? 'Did not come to any work site today' : `Not at a work site ${s.graceMin} min after the start time`;
+          await this.raise(companyId, p, type, message, now, null);
           raised++;
           continue;
         }
         // Time outside only matters on a working day while the shift runs, and not once it is approved.
         const out = r.outings[r.outings.length - 1];
-        if (r.status === 'DAY_OFF' || r.state !== 'OUT' || !out || out.returnedAt !== null || out.kind === 'OFFICIAL') continue;
+        if (r.status === 'DAY_OFF' || r.state !== 'OUT' || !out || out.returnedAt !== null || out.kind === 'OFFICIAL' || out.auto === 'PERMISSION') continue;
         const left = clock.format(new Date(out.leftAt));
         const where = out.site ?? 'the work site';
         if (await claim(`vt:attendance:ATTENDANCE_LEFT_SITE:${r.objectId}:${out.leftAt}`)) {
@@ -766,6 +911,11 @@ export class AttendanceService {
     }
     if (raised) this.logger.log(`Attendance: ${raised} alert(s) raised`);
     return raised;
+  }
+
+  /** An attendance alert through the normal pipeline (alert row, live channel, notifier). */
+  async raiseFor(companyId: string, p: Pick<Staff, 'id' | 'name' | 'plateNumber' | 'branchId' | 'deviceId'>, type: AlertType, message: string, now = Date.now()): Promise<void> {
+    await this.raise(companyId, p as Staff, type, message, now, null);
   }
 
   private async raise(companyId: string, p: Staff, type: AlertType, message: string, now: number, at: AttendanceFix | null): Promise<void> {

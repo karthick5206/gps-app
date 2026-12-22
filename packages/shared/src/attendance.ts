@@ -3,6 +3,8 @@
  * work-site geofence. Shifts are set per company, branch or person (company time zone).
  */
 
+import type { AttendanceRequestPolicy, LeaveHalf } from './attendance-requests';
+
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING';
 
 /** Time outside the work site during the shift: not yet explained, approved as official duty, or marked personal. */
@@ -73,6 +75,17 @@ export interface AttendanceSettingsDto {
   selfieRequired: boolean;
   /** What the check-in asks for when selfieRequired is on: a photo, a 10-second video, or both from one recording. */
   checkInProof?: CheckInProof;
+  /** Leave / work from home / permission requests from the Tracker app; absent = DEFAULT_REQUEST_POLICY. */
+  requests?: AttendanceRequestPolicy;
+}
+
+/** Approved leave on a row: the type's name, and the half when it is a half day. */
+export interface AttendanceRowLeave {
+  typeId: string;
+  name: string;
+  code: string;
+  paid: boolean;
+  half: LeaveHalf | null;
 }
 
 export const DEFAULT_ATTENDANCE: AttendanceSettingsDto = {
@@ -130,8 +143,8 @@ export interface AttendanceOutingDto {
   employeeNote?: string | null;
   /** An admin decided: it no longer follows the employee's answer. */
   decidedByAdmin?: boolean;
-  /** Decided by the rules, not asked: TRAVEL = straight from one work site to another. */
-  auto?: 'TRAVEL' | null;
+  /** Decided by the rules, not asked: TRAVEL = straight from one work site to another, PERMISSION = approved permission. */
+  auto?: 'TRAVEL' | 'PERMISSION' | null;
 }
 
 export interface AttendanceRowDto {
@@ -179,6 +192,12 @@ export interface AttendanceRowDto {
   videoMissing?: boolean;
   /** A selfie was asked for and there is none. */
   selfieMissing?: boolean;
+  /** Approved leave that day (whole or half). A whole day of leave shows status DAY_OFF (older apps know it). */
+  leave?: AttendanceRowLeave | null;
+  /** Approved work from home: counted from the check-in selfie and the phone's tracking, not the work site. */
+  wfh?: boolean;
+  /** Approved permission minutes that day. */
+  permissionMin?: number;
 }
 
 export interface AttendanceDayDto {
@@ -189,6 +208,10 @@ export interface AttendanceDayDto {
   /** Half-day rows are counted in halfDays, not under their status. */
   counts: Record<AttendanceStatus, number>;
   halfDays: number;
+  /** Rows on a whole day of leave (counted here, not under DAY_OFF). */
+  onLeave?: number;
+  /** Rows working from home (also counted under their status). */
+  wfh?: number;
 }
 
 /** What the Tracker app shows its employee (GET /tracker/v1/attendance). */
@@ -215,6 +238,11 @@ export interface PhoneAttendanceDto {
   lastOut?: string | null;
   /** Minutes counted as worked so far today (on site + official time outside). */
   workedMin?: number;
+  /** Approved work from home today: the selfie is taken where the employee is, not at a work site. */
+  wfh?: boolean;
+  /** Approved leave today (name of the type), with the half for a half day. */
+  leave?: string | null;
+  leaveHalf?: LeaveHalf | null;
 }
 
 /** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
@@ -222,9 +250,9 @@ export interface PhoneAttendanceMonthDto {
   enabled: boolean;
   /** YYYY-MM (company time zone). */
   month: string;
-  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number }[];
-  /** Half days are counted only in halfDay. */
-  totals: { present: number; late: number; halfDay: number; absent: number };
+  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: LeaveHalf | null; wfh?: boolean }[];
+  /** Half days are counted only in halfDay; whole days of leave only in leave. */
+  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number };
 }
 
 /** A notification the phone should show (in the answer to a position upload). The id says when it is a new one. */
@@ -292,6 +320,8 @@ export interface AttendanceWindow {
   overtimeMinMin?: number;
   /** false = the company doesn't count overtime. */
   overtimeOn?: boolean;
+  /** Approved permissions in the middle of the shift: time out within them is personal, not asked and not alerted. */
+  excused?: TimeSpan[];
 }
 
 /** Fence time counts from this long before the shift until this long after it. */
@@ -301,6 +331,7 @@ export const ATTENDANCE_AFTER_SHIFT_MIN = 6 * 60;
 export const OVERTIME_MIN_MIN = 15;
 
 const MIN = 60_000;
+const PERMISSION_SLACK_MS = 15 * MIN;
 const toMin = (ms: number) => Math.round(ms / MIN);
 const total = (spans: TimeSpan[]) => spans.reduce((sum, x) => sum + (x.to - x.from), 0);
 
@@ -347,7 +378,7 @@ export interface AttendanceDayResult {
   carriedOver: boolean;
   inFix: AttendanceFix | null;
   outFix: AttendanceFix | null;
-  outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | null })[];
+  outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | 'PERMISSION' | null })[];
 }
 
 /**
@@ -412,9 +443,11 @@ export function attendanceOf(
       insideSpans.push({ from: leftAt, to: returnedAt });
       return;
     }
-    const kind = travel ? 'OFFICIAL' : (decision?.kind ?? 'UNEXPLAINED');
+    // Within an approved permission (15 minutes either side): personal time the employee was allowed; nobody is asked.
+    const permitted = !decision && !travel && (w.excused ?? []).some((x) => span.from >= x.from - PERMISSION_SLACK_MS && span.to <= x.to + PERMISSION_SLACK_MS);
+    const kind = travel ? 'OFFICIAL' : permitted ? 'PERSONAL' : (decision?.kind ?? 'UNEXPLAINED');
     counted.push({ span, kind });
-    outings.push({ leftAt, returnedAt, minutes: toMin(span.to - span.from), kind, note: decision?.note ?? null, site: stay.site || null, fix: stay.exitFix ?? null, employeeKind: decision?.employeeKind ?? null, employeeNote: decision?.employeeNote ?? null, decidedByAdmin: decision?.decidedByAdmin ?? false, auto: travel ? 'TRAVEL' : null });
+    outings.push({ leftAt, returnedAt, minutes: toMin(span.to - span.from), kind, note: permitted ? 'Permission' : (decision?.note ?? null), site: stay.site || null, fix: stay.exitFix ?? null, employeeKind: decision?.employeeKind ?? null, employeeNote: decision?.employeeNote ?? null, decidedByAdmin: decision?.decidedByAdmin ?? false, auto: travel ? 'TRAVEL' : permitted ? 'PERMISSION' : null });
   };
   stays.forEach((v, i) => {
     const next = stays[i + 1];

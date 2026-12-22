@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Put, Query, StreamableFile } from '@nestjs/common';
 import { ATTENDANCE_OVERRIDES, CHECK_IN_PROOFS, type CheckInProof, type AttendanceDayDto, type AttendanceFix, type AttendanceOverride, type AttendanceRowDto, type AttendanceSettingsDto, type OutingKind } from '@veetracer/shared';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
 import { Auth, RequirePermission } from '../access/decorators';
 import { csvFile } from '../common/csv';
@@ -17,6 +17,28 @@ class ShiftBody {
   @IsArray() @ArrayMaxSize(5000) @IsUUID('all', { each: true }) objectIds!: string[];
   @IsOptional() @IsInt() @Min(0) @Max(180) breakMin?: number | null;
   @IsOptional() @IsInt() @Min(0) @Max(480) travelMaxMin?: number | null;
+}
+
+class LeaveTypeBody {
+  @IsString() @MaxLength(40) id!: string;
+  @IsString() @MaxLength(40) name!: string;
+  @IsString() @MaxLength(8) code!: string;
+  @IsOptional() @IsNumber() @Min(0) @Max(366) daysPerYear!: number | null;
+  @IsBoolean() paid!: boolean;
+  @IsBoolean() halfDayAllowed!: boolean;
+  @IsBoolean() active!: boolean;
+}
+
+class RequestPolicyBody {
+  @IsBoolean() leaveOn!: boolean;
+  @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => LeaveTypeBody) leaveTypes!: LeaveTypeBody[];
+  @IsInt() @Min(1) @Max(12) leaveYearStartMonth!: number;
+  @IsBoolean() wfhOn!: boolean;
+  @IsInt() @Min(0) @Max(31) wfhMaxPerMonth!: number;
+  @IsBoolean() permissionOn!: boolean;
+  @IsInt() @Min(0) @Max(31) permissionMaxPerMonth!: number;
+  @IsInt() @Min(15) @Max(480) permissionMaxMin!: number;
+  @IsInt() @Min(0) @Max(31) backDays!: number;
 }
 
 class SettingsBody {
@@ -43,6 +65,7 @@ class SettingsBody {
   @IsOptional() @IsBoolean() overtimeOn?: boolean;
   @IsOptional() @IsBoolean() trackWorkHoursOnly?: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(240) workHoursMarginMin?: number;
+  @IsOptional() @ValidateNested() @Type(() => RequestPolicyBody) requests?: RequestPolicyBody;
 }
 
 class SelfieQuery {
@@ -82,7 +105,7 @@ const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en
 const hours = (min: number) => (min / 60).toFixed(2);
 const place = (f: AttendanceFix | null) => (f ? `${f.lat.toFixed(6)}, ${f.lng.toFixed(6)}` : '');
 const metres = (f: AttendanceFix | null) => (f?.accuracyM === null || f?.accuracyM === undefined ? '' : Math.round(f.accuracyM));
-const statusOf = (r: AttendanceRowDto) => (r.halfDay ? 'HALF_DAY' : r.status);
+const statusOf = (r: AttendanceRowDto) => (r.leave && !r.leave.half && r.status === 'DAY_OFF' ? 'LEAVE' : r.halfDay ? 'HALF_DAY' : r.status);
 
 /** Staff attendance: settings, today's board, decisions on time outside, timesheet (JSON / CSV). */
 @Controller('attendance')
@@ -145,6 +168,9 @@ export class AttendanceController {
       { header: 'Late (min)', value: (r) => r.lateMin || '' },
       { header: 'Early leave (min)', value: (r) => r.earlyMin || '' },
       { header: 'Overtime (min)', value: (r) => r.overtimeMin || '' },
+      { header: 'Leave', value: (r) => (r.leave ? `${r.leave.name}${r.leave.half ? (r.leave.half === 'FIRST' ? ' (first half)' : ' (second half)') : ''}${r.leave.paid ? '' : ' - unpaid'}` : '') },
+      { header: 'Work from home', value: (r) => (r.wfh ? 'Yes' : '') },
+      { header: 'Permission (min)', value: (r) => r.permissionMin || '' },
       { header: 'Site', value: (r) => r.site ?? '' },
       { header: 'First in location', value: (r) => place(r.inFix) },
       { header: 'First in accuracy (m)', value: (r) => metres(r.inFix) },
