@@ -77,6 +77,8 @@ export interface AttendanceSettingsDto {
   checkInProof?: CheckInProof;
   /** Leave / work from home / permission requests from the Tracker app; absent = DEFAULT_REQUEST_POLICY. */
   requests?: AttendanceRequestPolicy;
+  /** Check In / Check Out buttons in the Tracker app (inside a work site only); automatic check-in stays as backup. */
+  checkInButtons?: boolean;
 }
 
 /** Approved leave on a row: the type's name, and the half when it is a half day. */
@@ -198,6 +200,15 @@ export interface AttendanceRowDto {
   wfh?: boolean;
   /** Approved permission minutes that day. */
   permissionMin?: number;
+  /** Company holiday that day (its name). With nobody at work the row is DAY_OFF; work on it is overtime. */
+  holiday?: string | null;
+  /** Approved on duty minutes (counted as worked) and on tour (the whole shift counted). */
+  onDutyMin?: number;
+  tour?: boolean;
+  /** In / out times fixed by an approved attendance correction. */
+  correctedByRequest?: boolean;
+  /** Check In / Check Out button presses that day. */
+  punches?: { kind: 'IN' | 'OUT'; at: string }[];
 }
 
 export interface AttendanceDayDto {
@@ -212,6 +223,8 @@ export interface AttendanceDayDto {
   onLeave?: number;
   /** Rows working from home (also counted under their status). */
   wfh?: number;
+  /** Company holiday today (its name). */
+  holiday?: string | null;
 }
 
 /** What the Tracker app shows its employee (GET /tracker/v1/attendance). */
@@ -243,6 +256,15 @@ export interface PhoneAttendanceDto {
   /** Approved leave today (name of the type), with the half for a half day. */
   leave?: string | null;
   leaveHalf?: LeaveHalf | null;
+  /** Company holiday today (its name). */
+  holiday?: string | null;
+  /** On tour today (approved). */
+  tour?: boolean;
+  /** Check In / Check Out buttons are on for this company; punchedIn = the last press today was Check In. */
+  checkInButtons?: boolean;
+  punchedIn?: boolean;
+  /** The last button press today. */
+  lastPunchAt?: string | null;
 }
 
 /** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
@@ -250,9 +272,9 @@ export interface PhoneAttendanceMonthDto {
   enabled: boolean;
   /** YYYY-MM (company time zone). */
   month: string;
-  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: LeaveHalf | null; wfh?: boolean }[];
+  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: LeaveHalf | null; wfh?: boolean; holiday?: string | null; tour?: boolean }[];
   /** Half days are counted only in halfDay; whole days of leave only in leave. */
-  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number };
+  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number; holiday?: number };
 }
 
 /** A notification the phone should show (in the answer to a position upload). The id says when it is a new one. */
@@ -322,6 +344,8 @@ export interface AttendanceWindow {
   overtimeOn?: boolean;
   /** Approved permissions in the middle of the shift: time out within them is personal, not asked and not alerted. */
   excused?: TimeSpan[];
+  /** A company holiday (workingDay is false): time worked counts as overtime. */
+  holiday?: boolean;
 }
 
 /** Fence time counts from this long before the shift until this long after it. */
@@ -500,7 +524,11 @@ export function attendanceOf(
     outFix: open ? null : (last?.exitFix ?? null),
     outings,
   };
-  if (!w.workingDay) return { ...base, status: 'DAY_OFF', halfDay: false, lateMin: 0, earlyMin: 0, overtimeMin: 0 };
+  if (!w.workingDay) {
+    // Work on a company holiday is all overtime (when the company counts overtime and it reaches the minimum).
+    const holidayOt = w.holiday && w.overtimeOn !== false && workedMin >= (w.overtimeMinMin ?? OVERTIME_MIN_MIN) ? workedMin : 0;
+    return { ...base, status: 'DAY_OFF', halfDay: false, lateMin: 0, earlyMin: 0, overtimeMin: holidayOt };
+  }
   if (firstIn === null) {
     const status: AttendanceStatus = now < w.grace ? 'UPCOMING' : now < w.end ? 'NOT_ARRIVED' : 'ABSENT';
     return { ...base, status, halfDay: false, lateMin: 0 };

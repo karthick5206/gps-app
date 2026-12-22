@@ -398,6 +398,8 @@ model TrackedObject {
   attendanceSelfies     AttendanceSelfie[]
   attendanceRequests    AttendanceRequest[]
   leaveAdjustments      LeaveAdjustment[]
+  attendancePunches     AttendancePunch[]
+  noticesSeen           StaffNoticeSeen[]
   stockMovements        StockMovement[]
   /// ETMS E2: seats / wheelchair spaces (side table, doc 15 §7.3).
   transportProfile      TransportVehicleProfile?
@@ -1326,6 +1328,8 @@ model AttendanceSettings {
   trackWorkHoursOnly Boolean  @default(false)
   workHoursMarginMin Int      @default(60)
   /// Leave / work from home / permission requests (AttendanceRequestPolicy); null = the defaults.
+  /// Check In / Check Out buttons in the Tracker app (inside a work site only).
+  checkInButtons     Boolean  @default(false)
   requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
@@ -5109,4 +5113,74 @@ model BusinessExpense {
   updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
 
   @@index([spentOn])
+}
+
+/// Company holidays: a day off for everyone (branchId null) or one branch; work on it is overtime.
+model CompanyHoliday {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  branchId  String?  @db.Uuid
+  /// YYYY-MM-DD, company time.
+  day       String
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([companyId, day])
+}
+
+/// Check In / Check Out button presses in the Tracker app (inside a work site).
+model AttendancePunch {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  objectId  String   @db.Uuid
+  /// YYYY-MM-DD, company time.
+  day       String
+  /// IN | OUT
+  kind      String
+  at        DateTime @db.Timestamptz(3)
+  lat       Float?
+  lng       Float?
+  accM      Float?
+  site      String?
+
+  object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@index([objectId, day])
+}
+
+/// Plain-text notices to staff in the Tracker app (phone notification + Home card).
+model StaffNotice {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  title       String
+  body        String
+  important   Boolean   @default(false)
+  /// ALL | BRANCHES | PEOPLE
+  audience    String    @default("ALL")
+  branchIds   String[]  @default([])
+  objectIds   String[]  @default([])
+  startsAt    DateTime  @db.Timestamptz(3)
+  endsAt      DateTime? @db.Timestamptz(3)
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  seen StaffNoticeSeen[]
+
+  @@index([companyId, startsAt])
+}
+
+/// A person's phone was told about a notice (notifiedAt) and / or they opened it (seenAt).
+model StaffNoticeSeen {
+  noticeId   String    @db.Uuid
+  objectId   String    @db.Uuid
+  notifiedAt DateTime? @db.Timestamptz(3)
+  seenAt     DateTime? @db.Timestamptz(3)
+
+  notice StaffNotice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@id([noticeId, objectId])
+  @@index([objectId])
 }

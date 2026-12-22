@@ -35,6 +35,12 @@ import {
   type PhoneAttendanceMonthDto,
   type PhoneAttention,
   type TimeSpan,
+  REQUEST_KIND_LABELS,
+  holidayError,
+  type AttendanceRequestKind,
+  type CompanyHolidayDto,
+  type GeofenceGeometry,
+  type PhoneHolidaysDto,
 } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -43,6 +49,7 @@ import { join } from 'node:path';
 import { allCompaniesOr, objectScopeWhere } from '../access/access-rules';
 import { AuthContext } from '../access/auth-context';
 import { NOTIFY_STREAM_MAXLEN } from '../alerts/alert-dto';
+import { GEOFENCE_BUFFER_M, signedDistanceM } from '../alerts/logic/geofence-geometry';
 import { AuditService } from '../audit/audit.service';
 import { GeocodingService } from '../geocoding/geocoding.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -150,7 +157,7 @@ export function rulesWithRequests<R extends { startMin: number; endMin: number; 
     const middle = excused.reduce((sum, p) => sum + (p.toMin - p.fromMin), 0);
     r = { ...r, startMin: x.startMin, endMin: x.endMin, fullDayMin: Math.max(0, r.fullDayMin - middle) };
   }
-  if (reqs.some((x) => x.kind === 'WFH')) r = { ...r, overtimeOn: false };
+  if (reqs.some((x) => x.kind === 'WFH' || x.kind === 'TOUR')) r = { ...r, overtimeOn: false };
   return { rules: r, excused, permissionMin };
 }
 
@@ -246,6 +253,7 @@ export class AttendanceService {
       trackWorkHoursOnly: r.trackWorkHoursOnly,
       workHoursMarginMin: r.workHoursMarginMin,
       requests: policyOf(r.requestPolicy),
+      checkInButtons: r.checkInButtons,
     };
   }
 
@@ -285,6 +293,7 @@ export class AttendanceService {
       trackWorkHoursOnly: s.trackWorkHoursOnly ?? before.trackWorkHoursOnly ?? false,
       workHoursMarginMin: s.workHoursMarginMin ?? before.workHoursMarginMin ?? 60,
       requestPolicy: requests as unknown as Prisma.InputJsonValue,
+      checkInButtons: s.checkInButtons ?? before.checkInButtons ?? false,
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -350,7 +359,7 @@ export class AttendanceService {
     const dayEnd = localMidnight(addDays(day, 1), tz);
     const ids = staff.map((x) => x.id);
     const branchIds = [...new Set(staff.map((p) => p.branchId).filter((b): b is string => !!b))];
-    const [visits, sites, decisions, branches, signal, selfies, approved] = await Promise.all([
+    const [visits, sites, decisions, branches, signal, selfies, approved, holidays, punches] = await Promise.all([
       s.geofenceIds.length
         ? this.prisma.geofenceVisit.findMany({
             where: { companyId, objectId: { in: ids }, geofenceId: { in: s.geofenceIds }, enterTime: { lt: new Date(dayEnd) }, OR: [{ exitTime: null }, { exitTime: { gt: new Date(dayStart) } }] },
@@ -363,6 +372,8 @@ export class AttendanceService {
       withSignal ? this.dataPauses(ids, dayStart, Math.min(now, dayEnd), Math.min(s.noSignalMin, ...[...saved.values()].map((x) => (x.rules as DayRules | null)?.noSignalMin ?? s.noSignalMin))) : null,
       this.prisma.attendanceSelfie.findMany({ where: { objectId: { in: ids }, day }, select: { objectId: true, takenAt: true, lat: true, lng: true, videoAt: true } }),
       this.prisma.attendanceRequest.findMany({ where: { objectId: { in: ids }, status: 'APPROVED', fromDay: { lte: day }, toDay: { gte: day } }, select: { objectId: true, kind: true, leaveTypeId: true, half: true, fromMin: true, toMin: true, fromDay: true, toDay: true } }),
+      this.prisma.companyHoliday.findMany({ where: { companyId, day }, select: { branchId: true, name: true } }),
+      s.checkInButtons ? this.prisma.attendancePunch.findMany({ where: { objectId: { in: ids }, day }, orderBy: { at: 'asc' }, select: { objectId: true, kind: true, at: true, lat: true, lng: true, accM: true, site: true } }) : [],
     ]);
     const leaveTypes = new Map((s.requests ?? policyOf(null)).leaveTypes.map((t) => [t.id, t]));
     const selfieAt = new Map(selfies.map((x) => [x.objectId, x.takenAt]));
@@ -380,6 +391,12 @@ export class AttendanceService {
       const w = windowOf(adjusted.rules, day, tz);
       const at = (min: number) => zonedTimeToUtc(day, Math.floor(min / 60), min % 60, tz);
       if (adjusted.excused.length) w.excused = adjusted.excused.map((x) => ({ from: at(x.fromMin), to: at(x.toMin) }));
+      // A company holiday (for everyone or this person's branch) is a day off; work on it counts as overtime.
+      const holiday = holidays.find((h) => !h.branchId || h.branchId === p.branchId)?.name ?? null;
+      if (holiday && w.workingDay) {
+        w.workingDay = false;
+        w.holiday = true;
+      }
       const mine = visits
         .filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null))
         .map((v) => ({
@@ -392,6 +409,29 @@ export class AttendanceService {
       // Work from home: the day starts with the check-in selfie and runs to the shift end, less any time without data.
       const homeSelfie = wfh ? selfieAt.get(p.id) : undefined;
       if (homeSelfie) mine.push({ enter: homeSelfie.getTime(), exit: now < w.end ? null : Math.max(w.end, homeSelfie.getTime()), site: 'Work from home', enterFix: selfieFix.get(p.id) ?? null, exitFix: null });
+      // Approved time away on work counts as if at a site: on tour the whole shift, on duty and corrections their hours.
+      const span = (from: number, to: number, site: string) => {
+        if (now > from) mine.push({ enter: from, exit: now < to ? null : to, site, enterFix: null, exitFix: null });
+      };
+      const tour = reqs.some((x) => x.kind === 'TOUR') && w.workingDay;
+      if (tour) span(w.start, w.end, 'On tour');
+      let onDutyMin = 0;
+      let correctedByRequest = false;
+      for (const x of reqs) {
+        if ((x.kind !== 'ON_DUTY' && x.kind !== 'CORRECTION') || x.fromMin === null || x.toMin === null) continue;
+        span(at(x.fromMin), at(x.toMin), x.kind === 'ON_DUTY' ? 'On duty' : 'Corrected');
+        if (x.kind === 'ON_DUTY') onDutyMin += x.toMin - x.fromMin;
+        else correctedByRequest = true;
+      }
+      // Check In / Check Out buttons: each Check In runs to the next Check Out (or now / the shift end).
+      const myPunches = punches.filter((x) => x.objectId === p.id);
+      for (let i = 0; i < myPunches.length; i++) {
+        const x = myPunches[i];
+        if (x.kind !== 'IN') continue;
+        const outAt = myPunches.slice(i + 1).find((y) => y.kind === 'OUT');
+        const exit = outAt ? outAt.at.getTime() : now < dayEnd ? null : Math.max(w.end, x.at.getTime());
+        mine.push({ enter: x.at.getTime(), exit, site: x.site ?? 'Check In', enterFix: fix(x.lat, x.lng, x.accM), exitFix: outAt ? fix(outAt.lat, outAt.lng, outAt.accM) : null });
+      }
       const taken = new Map(decisions.filter((d) => d.objectId === p.id).map((d) => [d.leftAt.getTime(), { kind: d.kind as OutingKind, note: d.note, employeeKind: d.employeeKind as OutingKind | null, employeeNote: d.employeeNote, decidedByAdmin: !!d.decidedById }]));
       const mineSignal = signal?.get(p.id);
       const gaps = signal ? signalGaps(mineSignal?.pauses ?? [], mineSignal?.first ?? null, mineSignal?.last ?? null, dayStart, Math.min(now, dayEnd), rules.noSignalMin * 60_000) : [];
@@ -438,6 +478,11 @@ export class AttendanceService {
           leave,
           wfh,
           permissionMin: adjusted.permissionMin,
+          holiday,
+          onDutyMin,
+          tour,
+          correctedByRequest,
+          punches: myPunches.map((x) => ({ kind: x.kind as 'IN' | 'OUT', at: x.at.toISOString() })),
         },
       });
     }
@@ -628,7 +673,8 @@ export class AttendanceService {
     if (!c) return OFF;
     const r = await this.phoneRow(c);
     // A whole day of leave: nothing to do today (older apps see attendance off; newer ones show the leave).
-    if (r.status === 'DAY_OFF') return r.leave ? { ...OFF, leave: r.leave.name, leaveHalf: null } : OFF;
+    // A holiday: the same, with its name. Pressing Check In on one still works (work on a holiday is overtime).
+    if (r.status === 'DAY_OFF' && !r.firstIn) return r.leave ? { ...OFF, leave: r.leave.name, leaveHalf: null } : r.holiday ? { ...OFF, holiday: r.holiday, checkInButtons: !!c.s.checkInButtons } : OFF;
     const shift = shiftOf(c.s, c.p.id, c.p.branchId);
     const wfhSelfie = !!r.wfh && !r.selfieAt && c.now < zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz) && c.now >= zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - 60 * 60_000;
     return {
@@ -649,7 +695,84 @@ export class AttendanceService {
       wfh: !!r.wfh,
       leave: r.leave?.name ?? null,
       leaveHalf: r.leave?.half ?? null,
+      holiday: r.holiday ?? null,
+      tour: !!r.tour,
+      checkInButtons: !!c.s.checkInButtons,
+      punchedIn: r.punches?.length ? r.punches[r.punches.length - 1].kind === 'IN' : false,
+      lastPunchAt: r.punches?.length ? r.punches[r.punches.length - 1].at : null,
     };
+  }
+
+  /**
+   * Check In / Check Out button (when the company has them on): only at one of the person's work sites (the phone's
+   * accuracy, up to 75 m, is allowed for), or anywhere on an approved work-from-home / on-tour day.
+   */
+  async phonePunch(deviceId: string, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
+    const c = await this.coveredPerson(deviceId);
+    if (!c) throw new NotFoundException('Attendance is not on for this phone');
+    if (!c.s.checkInButtons) throw new ForbiddenException('Check In / Check Out buttons are not switched on for your company');
+    const row = await this.phoneRow(c);
+    const last = row.punches?.[row.punches.length - 1];
+    if (b.kind === 'IN' && last?.kind === 'IN') throw new ConflictException('You are already checked in');
+    if (b.kind === 'OUT' && last?.kind !== 'IN') throw new ConflictException('Check in first');
+    let site: string | null = null;
+    if (!row.wfh && !row.tour) {
+      if (b.lat == null || b.lng == null) throw new BadRequestException('Turn on location to check in');
+      const fences = c.s.geofenceIds.length ? await this.prisma.geofence.findMany({ where: { id: { in: c.s.geofenceIds } }, select: { name: true, branchId: true, geometry: true } }) : [];
+      const slack = GEOFENCE_BUFFER_M + Math.min(Math.max(b.accuracyM ?? 0, 0), 75);
+      const hit = fences.find((g) => siteCountsFor(c.s, c.p.id, c.p.branchId, g.branchId) && signedDistanceM(g.geometry as unknown as GeofenceGeometry, b.lat!, b.lng!) <= slack);
+      if (!hit) throw new BadRequestException('You are not at your work site. Check in when you get there.');
+      site = hit.name;
+    } else site = row.wfh ? 'Work from home' : 'On tour';
+    await this.prisma.attendancePunch.create({ data: { companyId: c.companyId, objectId: c.p.id, day: c.day, kind: b.kind, at: new Date(c.now), lat: b.lat ?? null, lng: b.lng ?? null, accM: b.accuracyM ?? null, site } });
+    return this.phoneStatus(deviceId);
+  }
+
+  /** Company holidays from today for the phone's person (their branch and company-wide), at most 20. */
+  async phoneHolidays(deviceId: string): Promise<PhoneHolidaysDto> {
+    const c = await this.coveredPerson(deviceId);
+    if (!c) return { holidays: [] };
+    const rows = await this.prisma.companyHoliday.findMany({ where: { companyId: c.companyId, day: { gte: c.day }, OR: [{ branchId: null }, ...(c.p.branchId ? [{ branchId: c.p.branchId }] : [])] }, orderBy: { day: 'asc' }, take: 20, select: { day: true, name: true } });
+    return { holidays: rows };
+  }
+
+  // ───────────── company holidays (web) ─────────────
+
+  async holidays(ctx: AuthContext, year?: string): Promise<CompanyHolidayDto[]> {
+    const y = year && /^\d{4}$/.test(year) ? year : String(new Date().getUTCFullYear());
+    const rows = await this.prisma.companyHoliday.findMany({ where: { companyId: ctx.companyId, day: { gte: `${y}-01-01`, lte: `${y}-12-31` } }, orderBy: { day: 'asc' } });
+    const branchIds = [...new Set(rows.map((r) => r.branchId).filter((x): x is string => !!x))];
+    const branches = branchIds.length ? await this.prisma.branch.findMany({ where: { id: { in: branchIds } }, select: { id: true, name: true } }) : [];
+    const name = new Map(branches.map((b) => [b.id, b.name]));
+    return rows.map((r) => ({ id: r.id, day: r.day, name: r.name, branchId: r.branchId, branchName: r.branchId ? (name.get(r.branchId) ?? null) : null }));
+  }
+
+  async addHoliday(ctx: AuthContext, b: { day: string; name: string; branchId?: string | null }): Promise<CompanyHolidayDto> {
+    const error = holidayError(b);
+    if (error) throw new BadRequestException(error);
+    if (b.branchId && !(await this.prisma.branch.findFirst({ where: { id: b.branchId, companyId: ctx.companyId }, select: { id: true } }))) throw new BadRequestException('Choose one of your branches');
+    const clash = await this.prisma.companyHoliday.findFirst({ where: { companyId: ctx.companyId, day: b.day, branchId: b.branchId ?? null } });
+    if (clash) throw new ConflictException(`${b.day} is already a holiday (${clash.name})`);
+    const r = await this.prisma.companyHoliday.create({ data: { companyId: ctx.companyId, day: b.day, name: b.name.trim(), branchId: b.branchId ?? null } });
+    await this.audit.record(ctx, { action: 'CREATE', entity: 'CompanyHoliday', entityId: r.id, after: { day: r.day, name: r.name, branchId: r.branchId } });
+    await this.reworkHoliday(ctx.companyId, r.day);
+    return (await this.holidays(ctx, r.day.slice(0, 4))).find((x) => x.id === r.id)!;
+  }
+
+  async removeHoliday(ctx: AuthContext, id: string): Promise<void> {
+    const r = await this.prisma.companyHoliday.findFirst({ where: { id, companyId: ctx.companyId } });
+    if (!r) throw new NotFoundException('Holiday not found');
+    await this.prisma.companyHoliday.delete({ where: { id } });
+    await this.audit.record(ctx, { action: 'DELETE', entity: 'CompanyHoliday', entityId: id, before: { day: r.day, name: r.name, branchId: r.branchId } });
+    await this.reworkHoliday(ctx.companyId, r.day);
+  }
+
+  /** A holiday added or removed for a past day: work that day out again for everyone. */
+  private async reworkHoliday(companyId: string, day: string): Promise<void> {
+    const tz = await this.tz(companyId);
+    if (day >= localDayKey(Date.now(), tz)) return;
+    const people = await this.prisma.attendanceDay.findMany({ where: { companyId, day }, select: { objectId: true } });
+    for (const p of people) await this.reworkSavedDays(companyId, p.objectId, day, day);
   }
 
   /**
@@ -671,11 +794,12 @@ export class AttendanceService {
     const days: PhoneAttendanceMonthDto['days'] = [];
     for (let d = `${m}-01`; d <= end; d = addDays(d, 1)) {
       const r = (await this.compute(c.companyId, c.s, [c.p], d, c.tz, c.now))[0];
-      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin, leave: r.leave?.name ?? null, leaveHalf: r.leave?.half ?? null, wfh: !!r.wfh });
+      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin, leave: r.leave?.name ?? null, leaveHalf: r.leave?.half ?? null, wfh: !!r.wfh, holiday: r.holiday ?? null, tour: !!r.tour });
     }
-    const totals = { present: 0, late: 0, halfDay: 0, absent: 0, leave: 0, wfh: 0 };
+    const totals = { present: 0, late: 0, halfDay: 0, absent: 0, leave: 0, wfh: 0, holiday: 0 };
     for (const d of days) {
       if (d.wfh) totals.wfh++;
+      if (d.holiday) totals.holiday++;
       if (d.leave && !d.leaveHalf && d.status === 'DAY_OFF') totals.leave++;
       else if (d.leave && d.leaveHalf) totals.leave += 0.5;
       if (d.halfDay) totals.halfDay++;
@@ -708,7 +832,7 @@ export class AttendanceService {
     });
     if (!r) return null;
     await this.prisma.attendanceRequest.update({ where: { id: r.id }, data: { phoneNotifiedAt: new Date(now) } });
-    const what = r.kind === 'WFH' ? 'Work from home' : r.kind === 'PERMISSION' ? 'Permission' : (policy.leaveTypes.find((t) => t.id === r.leaveTypeId)?.name ?? 'Leave');
+    const what = r.kind !== 'LEAVE' ? (REQUEST_KIND_LABELS[r.kind as AttendanceRequestKind] ?? r.kind) : (policy.leaveTypes.find((t) => t.id === r.leaveTypeId)?.name ?? 'Leave');
     const when = requestDaysLabel(r.fromDay, r.toDay);
     const title = r.status === 'APPROVED' ? (r.createdById ? `${what} added by your administrator` : `${what} approved`) : `${what} not approved`;
     return { id: `request:${r.id}:${r.status}`, title, text: r.decisionNote ? `${when}: ${r.decisionNote}` : `${when}. Open VeeTrax Tracker to see your requests.` };

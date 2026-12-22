@@ -4,6 +4,9 @@ import { companyFeatures } from '../common/company-features';
 import { addDays, isDayKey, localDayKey, localMidnight } from '../summarizer/tz';
 import { AttendanceService } from '../attendance/attendance.service';
 import { AttendanceRequestsService, type RequestBody } from '../attendance/attendance-requests.service';
+import { StaffNoticesService } from '../attendance/staff-notices.service';
+import { renderMonthPdf } from '../attendance/month-pdf';
+import type { PhoneHolidaysDto, PhoneNoticeDto, TrackerAppVersionInfo } from '@veetracer/shared';
 import { BadRequestException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException, Optional } from '@nestjs/common';
 import { MobileTrackerStatusDto, sanitizeTrackerEvents, sanitizeTrackerHealth, TrackerEventKind, TrackerHealth } from '@veetracer/shared';
 import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
@@ -99,7 +102,18 @@ export class MobileTrackerService {
     @Optional() private readonly attendance?: AttendanceService,
     @Optional() private readonly photos?: ObjectPhotosService,
     @Optional() private readonly requests?: AttendanceRequestsService,
+    @Optional() private readonly staffNotices?: StaffNoticesService,
   ) {}
+
+  /** The update prompt: TRACKER_MIN_VERSION (firm) and TRACKER_LATEST_VERSION (gentle), from the server's .env. */
+  private appVersions(): TrackerAppVersionInfo {
+    const v = (x: string | undefined) => (x && /^\d+(\.\d+){0,3}$/.test(x.trim()) ? x.trim() : null);
+    return {
+      minVersion: v(process.env.TRACKER_MIN_VERSION),
+      latestVersion: v(process.env.TRACKER_LATEST_VERSION),
+      url: process.env.TRACKER_UPDATE_URL || 'https://play.google.com/store/apps/details?id=com.sasvata.veetrax.tracker',
+    };
+  }
 
   /** Latest attendance notice per phone: uploads come every few seconds, the answer changes far less often. */
   private readonly notices = new Map<string, { at: number; value: PhoneAttention | null }>();
@@ -542,7 +556,7 @@ export class MobileTrackerService {
     const photoFeatures = device.company ? await trackerPhotoFeatures(this.prisma, device.company, device.uniqueId) : { personPhotos: false, photoNotes: false, canEdit: false };
     // Field-work add-ons (visit log, safe check-in) the phone shows; older apps ignore the list.
     const features = device.company ? companyFeatures(device.company) : [];
-    return { ...this.describe(device), photoFeatures, features, config: await this.configFor(s.deviceId), required: s.required, ...this.server() };
+    return { ...this.describe(device), photoFeatures, features, app: this.appVersions(), config: await this.configFor(s.deviceId), required: s.required, ...this.server() };
   }
 
   /** Validates the points and adds them to the positions stream (the gateway's path into the processor). */
@@ -590,7 +604,7 @@ export class MobileTrackerService {
   private async noticeFor(deviceId: string, now: number): Promise<PhoneAttention | null> {
     const hit = this.notices.get(deviceId);
     if (hit && now - hit.at < NOTICE_CACHE_MS) return hit.value;
-    const value = (await this.attendance?.phoneNotice(deviceId).catch(() => null)) ?? null;
+    const value = (await this.attendance?.phoneNotice(deviceId).catch(() => null)) ?? (await this.staffNotices?.phoneAttention(deviceId).catch(() => null)) ?? null;
     this.notices.set(deviceId, { at: now, value });
     return value;
   }
@@ -732,6 +746,49 @@ export class MobileTrackerService {
   async attendanceRequestCancel(authorization: string | undefined, id: string): Promise<PhoneRequestsDto> {
     const s = await this.session(authorization);
     return this.requireRequests().phoneCancel(s.deviceId, id);
+  }
+
+  async attendancePunch(authorization: string | undefined, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
+    const s = await this.session(authorization);
+    this.notices.delete(s.deviceId);
+    return this.requireAttendance().phonePunch(s.deviceId, b);
+  }
+
+  async attendanceHolidays(authorization: string | undefined): Promise<PhoneHolidaysDto> {
+    const s = await this.session(authorization);
+    return this.requireAttendance().phoneHolidays(s.deviceId);
+  }
+
+  /** A one-time link (10 minutes) to the month as a PDF, opened in the phone's browser. Path only: the app adds its server. */
+  async attendanceMonthPdfLink(authorization: string | undefined, month?: string): Promise<{ path: string }> {
+    const s = await this.session(authorization);
+    const m = await this.requireAttendance().phoneMonth(s.deviceId, month);
+    if (!m.enabled) throw new NotFoundException('Attendance is not on for this phone');
+    const token = randomBytes(24).toString('base64url');
+    await this.redis.client.set(`tracker:month-pdf:${token}`, JSON.stringify({ deviceId: s.deviceId, month: m.month }), 'EX', 600);
+    return { path: `/api/tracker/v1/attendance/month.pdf?t=${token}` };
+  }
+
+  async attendanceMonthPdf(token: string): Promise<{ file: Buffer; name: string }> {
+    const raw = token && /^[A-Za-z0-9_-]{20,64}$/.test(token) ? await this.redis.client.getdel(`tracker:month-pdf:${token}`) : null;
+    if (!raw) throw new NotFoundException('This link has expired. Download it again from the app.');
+    const { deviceId, month } = JSON.parse(raw) as { deviceId: string; month: string };
+    const m = await this.requireAttendance().phoneMonth(deviceId, month);
+    const who = await this.prisma.deviceAssignment.findFirst({ where: { deviceId, toTime: null }, select: { object: { select: { name: true, company: { select: { name: true } } } } } });
+    const file = await renderMonthPdf(m, who?.object.name ?? '', who?.object.company?.name ?? '');
+    return { file, name: `attendance-${m.month}.pdf` };
+  }
+
+  async staffNoticeList(authorization: string | undefined): Promise<{ notices: PhoneNoticeDto[] }> {
+    const s = await this.session(authorization);
+    return this.staffNotices ? this.staffNotices.phoneList(s.deviceId) : { notices: [] };
+  }
+
+  async staffNoticeSeen(authorization: string | undefined, id: string): Promise<{ ok: true }> {
+    const s = await this.session(authorization);
+    if (!this.staffNotices) throw new NotFoundException('Notice not found');
+    await this.staffNotices.phoneSeen(s.deviceId, id);
+    return { ok: true };
   }
 
   async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {

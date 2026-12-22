@@ -5,7 +5,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
-import { TrackerCheckinBody, TrackerVisitBody, TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
+import { TrackerPunchBody, TrackerCheckinBody, TrackerVisitBody, TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
 import { MobileTrackerService } from './mobile-tracker.service';
 import { RequestCreateBody } from '../attendance/attendance-requests.controller';
 
@@ -95,6 +95,40 @@ export class MobileTrackerController {
   @Public() @Post('attendance/requests/:id/cancel') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
   attendanceRequestCancel(@Headers('authorization') authorization: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.attendanceRequestCancel(authorization, id);
+  }
+
+  /** Check In / Check Out buttons (when the company has them on). */
+  @Public() @Post('attendance/punch') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  attendancePunch(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerPunchBody) {
+    return this.service.attendancePunch(authorization, body);
+  }
+
+  @Public() @Get('attendance/holidays') @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  attendanceHolidays(@Headers('authorization') authorization?: string) {
+    return this.service.attendanceHolidays(authorization);
+  }
+
+  /** My month as a PDF: a one-time link the app opens in the browser (no login in the URL itself). */
+  @Public() @Get('attendance/month/pdf-link') @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  attendanceMonthPdfLink(@Headers('authorization') authorization?: string, @Query('month') month?: string) {
+    return this.service.attendanceMonthPdfLink(authorization, month);
+  }
+
+  @Public() @Get('attendance/month.pdf') @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  async attendanceMonthPdf(@Query('t') token?: string): Promise<StreamableFile> {
+    const { file, name } = await this.service.attendanceMonthPdf(token ?? '');
+    return new StreamableFile(file, { type: 'application/pdf', disposition: `inline; filename="${name}"` });
+  }
+
+  /** Notices from the company admin. */
+  @Public() @Get('notices') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  notices(@Headers('authorization') authorization?: string) {
+    return this.service.staffNoticeList(authorization);
+  }
+
+  @Public() @Post('notices/:id/seen') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  noticeSeen(@Headers('authorization') authorization: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.staffNoticeSeen(authorization, id);
   }
 
   @Public() @Put('attendance/outing') @Throttle({ default: { ttl: 60_000, limit: 20 } })

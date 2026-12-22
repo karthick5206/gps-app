@@ -5,8 +5,16 @@
  */
 import { addDays, daysBetween } from './documents';
 
-export type AttendanceRequestKind = 'LEAVE' | 'WFH' | 'PERMISSION';
-export const ATTENDANCE_REQUEST_KINDS: AttendanceRequestKind[] = ['LEAVE', 'WFH', 'PERMISSION'];
+/**
+ * LEAVE (days), WFH (days), PERMISSION (hours on one day, personal), ON_DUTY (hours on one day spent on work away from
+ * the site: counted as worked), TOUR (days away on work: the whole shift counted) and CORRECTION (fix one day's in and
+ * out time, e.g. the phone was off: the time between counts as worked).
+ */
+export type AttendanceRequestKind = 'LEAVE' | 'WFH' | 'PERMISSION' | 'ON_DUTY' | 'TOUR' | 'CORRECTION';
+export const ATTENDANCE_REQUEST_KINDS: AttendanceRequestKind[] = ['LEAVE', 'WFH', 'PERMISSION', 'ON_DUTY', 'TOUR', 'CORRECTION'];
+/** Kinds that cover days (fromDay–toDay); the others are a time range on one day. */
+export const DAY_REQUEST_KINDS: AttendanceRequestKind[] = ['LEAVE', 'WFH', 'TOUR'];
+export const REQUEST_KIND_LABELS: Record<AttendanceRequestKind, string> = { LEAVE: 'Leave', WFH: 'Work from home', PERMISSION: 'Permission', ON_DUTY: 'On duty', TOUR: 'On tour', CORRECTION: 'Attendance correction' };
 export type AttendanceRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 export const ATTENDANCE_REQUEST_STATUSES: AttendanceRequestStatus[] = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'];
 /** Half-day leave: the first or the second half of the shift. */
@@ -57,6 +65,12 @@ export interface AttendanceRequestPolicy {
   permissionMaxMin: number;
   /** Staff may ask for leave or permission up to this many days back (e.g. sick leave after the day); 0 = today on. */
   backDays: number;
+  /** On duty (hours away on work) and on tour (days away on work). Absent = on. */
+  onDutyOn?: boolean;
+  tourOn?: boolean;
+  /** Attendance corrections (fix a past day's in / out time) and how many a month per person. Absent = on, 3. */
+  correctionOn?: boolean;
+  correctionMaxPerMonth?: number;
 }
 
 export const DEFAULT_REQUEST_POLICY: AttendanceRequestPolicy = {
@@ -69,6 +83,10 @@ export const DEFAULT_REQUEST_POLICY: AttendanceRequestPolicy = {
   permissionMaxPerMonth: 2,
   permissionMaxMin: 120,
   backDays: 7,
+  onDutyOn: true,
+  tourOn: true,
+  correctionOn: true,
+  correctionMaxPerMonth: 3,
 };
 
 /** Longest request range: leave / work from home. */
@@ -140,6 +158,10 @@ export interface PhoneRequestsDto {
   permissionMaxMin: number;
   permissionMaxPerMonth: number;
   backDays: number;
+  onDutyOn?: boolean;
+  tourOn?: boolean;
+  correctionOn?: boolean;
+  correctionMaxPerMonth?: number;
   /** Active leave types with this person's balance. */
   leaveTypes: (LeaveTypeDto & { left: number | null })[];
   year: LeaveYear | null;
@@ -198,6 +220,7 @@ export function requestPolicyError(p: AttendanceRequestPolicy): string | null {
   if (!Number.isInteger(p.permissionMaxPerMonth) || p.permissionMaxPerMonth < 0 || p.permissionMaxPerMonth > 31) return 'Permissions a month must be 0–31';
   if (!Number.isInteger(p.permissionMaxMin) || p.permissionMaxMin < 15 || p.permissionMaxMin > 480) return 'The longest permission must be 15–480 minutes';
   if (!Number.isInteger(p.backDays) || p.backDays < 0 || p.backDays > 31) return 'Requests for past days: 0–31 days back';
+  if (p.correctionMaxPerMonth !== undefined && (!Number.isInteger(p.correctionMaxPerMonth) || p.correctionMaxPerMonth < 0 || p.correctionMaxPerMonth > 31)) return 'Corrections a month must be 0–31';
   if (p.leaveTypes.length > 30) return 'At most 30 leave types';
   const ids = new Set<string>();
   const names = new Set<string>();

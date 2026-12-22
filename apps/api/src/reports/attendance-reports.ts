@@ -28,6 +28,16 @@ export interface AttendanceDailyRow {
   selfieLocation: string | null;
   video: string;
   corrected: string;
+  /** Approved leave that day ("Casual leave", "Casual leave (first half)"); empty when none. */
+  leave: string;
+  /** Paid leave (false for loss of pay); null when no leave. */
+  leavePaid: boolean | null;
+  workFromHome: boolean;
+  /** Company holiday name; empty when none. */
+  holiday: string;
+  permissionMin: number;
+  onDutyMin: number;
+  onTour: boolean;
 }
 
 export interface AttendanceSummaryRow {
@@ -70,12 +80,22 @@ export interface AttendancePayrollRow {
   presentDays: number;
   halfDays: number;
   absentDays: number;
-  /** Weekly offs / days off by the shift (or corrected to day off). */
+  /** Weekly offs / days off by the shift (or corrected to day off); leave and holidays are counted apart. */
   weeklyOffs: number;
-  /** Present + half of the half days + weekly offs. */
+  /** Company holidays not worked. */
+  holidays: number;
+  /** Approved paid leave (a half day counts 0.5). */
+  paidLeaveDays: number;
+  /** Approved unpaid leave (loss of pay type). */
+  unpaidLeaveDays: number;
+  /** Present + half of the half days + weekly offs + holidays + paid leave. */
   payableDays: number;
-  /** Loss of pay: absent + half of the half days. */
+  /** Loss of pay: absent + half of the half days + unpaid leave. */
   lopDays: number;
+  workFromHomeDays: number;
+  tourDays: number;
+  onDutyHours: number;
+  permissionHours: number;
   lateDays: number;
   lateMinutes: number;
   earlyLeaveDays: number;
@@ -154,7 +174,14 @@ export function attendanceDailyReport(rows: AttendanceRowDto[], objects: Map<str
     selfie: r.selfieAt ? 'Taken' : r.selfieMissing ? 'Missing' : '',
     selfieLocation: coords(r.selfieFix),
     video: r.videoAt ? 'Recorded' : r.videoMissing ? 'Missing' : '',
-    corrected: r.corrected ? `Yes${r.correctionNote ? `: ${r.correctionNote}` : ''}` : '',
+    corrected: r.corrected ? `Yes${r.correctionNote ? `: ${r.correctionNote}` : ''}` : r.correctedByRequest ? 'Yes: approved correction' : '',
+    leave: r.leave ? `${r.leave.name}${r.leave.half ? (r.leave.half === 'FIRST' ? ' (first half)' : ' (second half)') : ''}` : '',
+    leavePaid: r.leave ? r.leave.paid : null,
+    workFromHome: !!r.wfh,
+    holiday: r.holiday ?? '',
+    permissionMin: r.permissionMin ?? 0,
+    onDutyMin: r.onDutyMin ?? 0,
+    onTour: !!r.tour,
   }));
   all.sort(byNameThenDay);
   const totals = {
@@ -248,11 +275,19 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
   const people = new Map<string, AttendanceRowDto[]>();
   for (const r of rows) people.set(r.objectId, [...(people.get(r.objectId) ?? []), r]);
   const all: AttendancePayrollRow[] = [...people.entries()].map(([objectId, days]) => {
-    const whole = (s: string) => days.filter((d) => !d.halfDay && d.status === s).length;
+    // On a half day of leave the worked half counts 0.5 (the leave is the other half).
+    const part = (d: AttendanceRowDto) => (d.leave?.half ? 0.5 : 1);
+    const whole = (s: string) => days.filter((d) => !d.halfDay && d.status === s).reduce((n, d) => n + part(d), 0);
     const presentDays = whole('PRESENT') + whole('LATE');
-    const halfDays = days.filter((d) => d.halfDay).length;
+    const halfDays = days.filter((d) => d.halfDay).reduce((n, d) => n + part(d), 0);
     const absentDays = whole('ABSENT');
-    const weeklyOffs = whole('DAY_OFF');
+    const off = days.filter((d) => !d.halfDay && d.status === 'DAY_OFF');
+    const onLeave = (d: AttendanceRowDto) => !!d.leave && !d.leave.half;
+    const holidays = off.filter((d) => !onLeave(d) && !!d.holiday).length;
+    const weeklyOffs = off.filter((d) => !onLeave(d) && !d.holiday).length;
+    const leaveDays = (paid: boolean) => days.filter((d) => d.leave && d.leave.paid === paid && (d.leave.half || d.status === 'DAY_OFF')).reduce((n, d) => n + (d.leave!.half ? 0.5 : 1), 0);
+    const paidLeaveDays = leaveDays(true);
+    const unpaidLeaveDays = leaveDays(false);
     return {
       objectId,
       ...who(objects, objectId),
@@ -265,8 +300,15 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
       halfDays,
       absentDays,
       weeklyOffs,
-      payableDays: presentDays + halfDays / 2 + weeklyOffs,
-      lopDays: absentDays + halfDays / 2,
+      holidays,
+      paidLeaveDays,
+      unpaidLeaveDays,
+      payableDays: presentDays + halfDays / 2 + weeklyOffs + holidays + paidLeaveDays,
+      lopDays: absentDays + halfDays / 2 + unpaidLeaveDays,
+      workFromHomeDays: days.filter((d) => d.wfh).length,
+      tourDays: days.filter((d) => d.tour).length,
+      onDutyHours: decimalHours(sum(days, (d) => d.onDutyMin ?? 0)),
+      permissionHours: decimalHours(sum(days, (d) => d.permissionMin ?? 0)),
       lateDays: days.filter((d) => d.lateMin > 0).length,
       lateMinutes: sum(days, (d) => d.lateMin),
       earlyLeaveDays: days.filter((d) => d.earlyMin > 0).length,
@@ -286,6 +328,13 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
     halfDays: sum(all, (r) => r.halfDays),
     absentDays: sum(all, (r) => r.absentDays),
     weeklyOffs: sum(all, (r) => r.weeklyOffs),
+    holidays: sum(all, (r) => r.holidays),
+    paidLeaveDays: sum(all, (r) => r.paidLeaveDays),
+    unpaidLeaveDays: sum(all, (r) => r.unpaidLeaveDays),
+    workFromHomeDays: sum(all, (r) => r.workFromHomeDays),
+    tourDays: sum(all, (r) => r.tourDays),
+    onDutyHours: decimalHours(sum(all, (r) => r.onDutyHours * 60)),
+    permissionHours: decimalHours(sum(all, (r) => r.permissionHours * 60)),
     payableDays: sum(all, (r) => r.payableDays),
     lopDays: sum(all, (r) => r.lopDays),
     lateDays: sum(all, (r) => r.lateDays),

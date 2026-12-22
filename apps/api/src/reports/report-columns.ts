@@ -131,6 +131,12 @@ const ATTENDANCE_DAILY: ReportColumn[] = [
   col<AttendanceDailyRow>({ header: 'Selfie location', width: 22, value: (r) => r.selfieLocation ?? '' }),
   col<AttendanceDailyRow>({ header: 'Video', width: 9, value: (r) => r.video }),
   col<AttendanceDailyRow>({ header: 'Corrected', width: 18, value: (r) => r.corrected }),
+  col<AttendanceDailyRow>({ header: 'Leave', width: 18, value: (r) => r.leave + (r.leavePaid === false ? ' (unpaid)' : '') }),
+  col<AttendanceDailyRow>({ header: 'Work from home', width: 8, value: (r) => (r.workFromHome ? 'Yes' : '') }),
+  col<AttendanceDailyRow>({ header: 'Holiday', width: 14, value: (r) => r.holiday }),
+  col<AttendanceDailyRow>({ header: 'Permission (min)', width: 8, numeric: true, value: (r) => r.permissionMin }),
+  col<AttendanceDailyRow>({ header: 'On duty (min)', width: 8, numeric: true, value: (r) => r.onDutyMin }),
+  col<AttendanceDailyRow>({ header: 'On tour', width: 7, value: (r) => (r.onTour ? 'Yes' : '') }),
 ];
 
 const ATTENDANCE_PAYROLL: ReportColumn[] = [
@@ -144,6 +150,9 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   col<AttendancePayrollRow>({ header: 'Half days', width: 7, numeric: true, value: (r) => r.halfDays, total: (t) => t.halfDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Absent days', width: 7, numeric: true, value: (r) => r.absentDays, total: (t) => t.absentDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Weekly offs', width: 7, numeric: true, value: (r) => r.weeklyOffs, total: (t) => t.weeklyOffs ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Holidays', width: 7, numeric: true, value: (r) => r.holidays, total: (t) => t.holidays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Paid leave', width: 7, numeric: true, value: (r) => r.paidLeaveDays, total: (t) => t.paidLeaveDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Unpaid leave', width: 7, numeric: true, value: (r) => r.unpaidLeaveDays, total: (t) => t.unpaidLeaveDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Payable days', width: 8, numeric: true, value: (r) => r.payableDays, total: (t) => t.payableDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'LOP days', width: 7, numeric: true, value: (r) => r.lopDays, total: (t) => t.lopDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Late days', width: 7, numeric: true, value: (r) => r.lateDays, total: (t) => t.lateDays ?? 0 }),
@@ -155,6 +164,10 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   col<AttendancePayrollRow>({ header: 'Official duty (h)', width: 9, numeric: true, value: (r) => r.officialDutyHours, total: (t) => t.officialDutyHours ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Unexplained (h)', width: 9, numeric: true, value: (r) => r.unexplainedHours, total: (t) => t.unexplainedHours ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Corrected days', width: 8, numeric: true, value: (r) => r.correctedDays, total: (t) => t.correctedDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Work from home days', width: 8, numeric: true, value: (r) => r.workFromHomeDays, total: (t) => t.workFromHomeDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Tour days', width: 7, numeric: true, value: (r) => r.tourDays, total: (t) => t.tourDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'On duty (h)', width: 8, numeric: true, value: (r) => r.onDutyHours, total: (t) => t.onDutyHours ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Permission (h)', width: 8, numeric: true, value: (r) => r.permissionHours, total: (t) => t.permissionHours ?? 0 }),
 ];
 
 const ATTENDANCE_SUMMARY: ReportColumn[] = [

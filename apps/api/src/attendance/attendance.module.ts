@@ -3,10 +3,12 @@ import { AttendanceController } from './attendance.controller';
 import { AttendanceRequestsController } from './attendance-requests.controller';
 import { AttendanceRequestsService } from './attendance-requests.service';
 import { AttendanceService } from './attendance.service';
+import { StaffNoticesController } from './staff-notices.controller';
+import { StaffNoticesService } from './staff-notices.service';
 
 @Module({
-  controllers: [AttendanceController, AttendanceRequestsController],
-  providers: [AttendanceService, AttendanceRequestsService],
-  exports: [AttendanceService, AttendanceRequestsService],
+  controllers: [AttendanceController, AttendanceRequestsController, StaffNoticesController],
+  providers: [AttendanceService, AttendanceRequestsService, StaffNoticesService],
+  exports: [AttendanceService, AttendanceRequestsService, StaffNoticesService],
 })
 export class AttendanceModule {}

@@ -1,8 +1,9 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarCheck, Camera, CheckCircle2, Clock, MapPinOff, Video } from 'lucide-react-native';
-import { Alert, AppState, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Camera, CheckCircle2, LogIn, LogOut, MapPinOff, Video } from 'lucide-react-native';
+import * as Location from 'expo-location';
+import { Alert, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Appear, Body, Button, Card, Chip, Title } from '@/components/ui';
 import { api, ApiError, type PhoneAttendance } from '@/lib/api';
 import { getToken } from '@/lib/state';
@@ -19,6 +20,14 @@ const hm = (min: number) => {
   const m = Math.round(min % 60);
   return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
 };
+/** Today card colours: brand teal by default, purple for work from home, blue for leave, amber for a holiday. */
+const WFH_BG = '#5B21B6';
+const WFH_SOFT = '#EDE9FE';
+const TOUR_BG = '#0E7490';
+const LEAVE_BG = '#1D4ED8';
+const HOLIDAY_BG = '#B45309';
+const HERO_SUB = 'rgba(255,255,255,0.85)';
+const HERO_FG_DARK = '#0F172A';
 const message = (e: unknown) => (e instanceof ApiError ? serverText(e.message) : e instanceof Error ? e.message : String(e));
 
 /** Today's attendance: check-in time, the questions about time outside, and the selfie if the employer asks for one. */
@@ -79,84 +88,143 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
     if (photo) await run((token) => api.sendSelfie(token, photo));
   };
 
+  const punch = async (kind: 'IN' | 'OUT') => {
+    setBusy(true);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      let pos: { lat: number; lng: number; acc: number | null } | null = null;
+      // Work from home / on tour: anywhere is fine, so a missing location is no reason to stop.
+      const anywhere = !!a?.wfh || !!a?.tour;
+      const perm = await Location.requestForegroundPermissionsAsync().catch(() => null);
+      if (perm?.granted) {
+        const fix = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null),
+          new Promise<null>((r) => setTimeout(() => r(null), 15_000)),
+        ]);
+        const last = fix ?? (await Location.getLastKnownPositionAsync({ maxAge: 120_000 }).catch(() => null));
+        if (last) pos = { lat: last.coords.latitude, lng: last.coords.longitude, acc: last.coords.accuracy ?? null };
+      } else if (!anywhere) {
+        Alert.alert(S.checkInButton, S.locationNeeded);
+        return;
+      }
+      if (!pos && !anywhere) {
+        Alert.alert(S.checkInButton, S.locationFailed);
+        return;
+      }
+      setA(await api.punch(token, { kind, lat: pos?.lat ?? null, lng: pos?.lng ?? null, accuracyM: pos?.acc ?? null }));
+    } catch (e) {
+      Alert.alert(kind === 'IN' ? S.checkInButton : S.checkOutButton, message(e));
+      void refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const punchButtons = a?.checkInButtons ? (
+    <View style={{ gap: 6 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ busy }}
+        disabled={busy}
+        onPress={() => void punch(a.punchedIn ? 'OUT' : 'IN')}
+        style={({ pressed }) => [styles.punch, { backgroundColor: '#ffffff', opacity: busy ? 0.6 : pressed ? 0.85 : 1 }]}
+      >
+        {a.punchedIn ? <LogOut color={HERO_FG_DARK} size={20} /> : <LogIn color={HERO_FG_DARK} size={20} />}
+        <Text style={[styles.punchText, { color: HERO_FG_DARK }]}>{a.punchedIn ? S.checkOutButton : S.checkInButton}</Text>
+      </Pressable>
+      {a.lastPunchAt ? <Text style={[styles.heroSub, { color: HERO_SUB }]}>{a.punchedIn ? S.checkedInAt(time(a.lastPunchAt), null) : S.checkedOutAt(time(a.lastPunchAt))}</Text> : null}
+    </View>
+  ) : null;
+
+  const todayText = S.todayLabel(new Date().toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }));
+
+  // A day with nothing to record: approved whole-day leave, or a company holiday (Check In still possible on one).
+  if (!a?.enabled && (a?.leave || a?.holiday)) {
+    return (
+      <View style={[styles.hero, { backgroundColor: a.leave ? LEAVE_BG : HOLIDAY_BG }]}>
+        <Text style={[styles.heroTop, { color: HERO_SUB }]}>{todayText}</Text>
+        <Text style={[styles.heroBig, { color: '#ffffff' }]}>{a.leave ? S.onLeaveToday(a.leave) : S.holidayToday(a.holiday!)}</Text>
+        <Text style={[styles.heroSub, { color: HERO_SUB }]}>{S.holidayBody}</Text>
+        {a.holiday ? punchButtons : null}
+      </View>
+    );
+  }
   // Attendance tab: says so when the company has not switched attendance on (home shows nothing).
-  // A whole day of approved leave: nothing to do today.
-  if (!a?.enabled && a?.leave) return <Card><Body>{S.onLeaveToday(a.leave)}</Body></Card>;
   if (!a?.enabled) return a && offText ? <Card><Body muted>{offText}</Body></Card> : null;
   const out = a.outings[0];
   const shift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? [clock(a.shiftStartMin), clock(a.shiftEndMin)] : null;
-  // Left for the day: the right tile shows the check-out time instead of "Right now".
+  // Left for the day: says when instead of where they are now.
   const checkedOut = !!a.lastOut && a.state !== 'INSIDE';
   const shiftLen = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? (a.shiftEndMin - a.shiftStartMin + 1440) % 1440 || 1440 : 0;
   const progress = a.firstIn && shiftLen && a.workedMin !== undefined ? { worked: a.workedMin, total: shiftLen, pct: Math.min(1, a.workedMin / shiftLen) } : null;
   const now =
-    a.state === 'INSIDE'
-      ? { short: S.inside, long: S.stateInside, dot: c.success, fg: c.successText }
-      : a.state === 'OUT'
-        ? { short: S.outside, long: S.stateOut, dot: c.accent, fg: c.accentText }
-        : a.state === 'NO_SIGNAL'
-          ? { short: S.noSignalShort, long: S.stateNoSignal, dot: c.idle, fg: c.muted }
-          : null;
+    a.state === 'INSIDE' ? { long: S.stateInside, dot: '#86efac' } : a.state === 'OUT' ? { long: S.stateOut, dot: '#fcd34d' } : a.state === 'NO_SIGNAL' ? { long: S.stateNoSignal, dot: '#cbd5e1' } : null;
+  const heroBg = a.wfh ? WFH_BG : a.tour ? TOUR_BG : c.primary;
+  const big = a.firstIn ? S.inSince(time(a.firstIn)) : a.wfh ? S.wfhCardTitle : a.tour ? S.onTourToday : S.notInYet;
+  const sub = a.firstIn
+    ? [progress ? S.workedSoFar(hm(progress.worked)) : null, checkedOut ? S.checkedOutAt(time(a.lastOut!)) : a.site].filter(Boolean).join(' · ')
+    : a.wfh
+      ? S.wfhCardBody
+      : a.tour
+        ? S.onTourBody
+        : S.notCheckedIn;
   return (
     <Card style={styles.card}>
-      <View style={styles.head}>
-        <View style={[styles.icon, { backgroundColor: a.firstIn ? c.successSoft : c.primarySoft }]}>
-          {a.firstIn ? <CalendarCheck color={c.success} size={20} /> : <Clock color={c.primary} size={20} />}
-        </View>
-        <Title>{S.attendanceTitle}</Title>
-        <View style={{ flex: 1 }} />
-        {shift ? (
-          <View style={[styles.shift, { backgroundColor: c.idleSoft }]} accessibilityLabel={S.shiftToday(shift[0], shift[1])}>
-            <Clock color={c.muted} size={14} />
-            <Text style={[styles.shiftText, { color: c.muted }]}>
+      <View style={[styles.hero, { backgroundColor: heroBg }]}>
+        <View style={styles.heroTopRow}>
+          <Text style={[styles.heroTop, { color: HERO_SUB }]}>{todayText}</Text>
+          {shift ? (
+            <Text style={[styles.heroTop, { color: HERO_SUB }]} accessibilityLabel={S.shiftToday(shift[0], shift[1])}>
               {shift[0]}–{shift[1]}
             </Text>
+          ) : null}
+        </View>
+        <Appear play={!!a.firstIn}>
+          <Text style={[styles.heroBig, { color: '#ffffff' }]} accessibilityLiveRegion="polite">
+            {big}
+          </Text>
+        </Appear>
+        {sub ? <Text style={[styles.heroSub, { color: HERO_SUB }]}>{sub}</Text> : null}
+        {progress ? (
+          <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={[styles.fill, { width: `${Math.round(progress.pct * 100)}%`, backgroundColor: progress.pct >= 1 ? '#86efac' : '#ffffff' }]} />
           </View>
         ) : null}
+        {progress ? <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf(hm(progress.worked), hm(progress.total))}</Text> : null}
+        {now && a.firstIn && !checkedOut ? (
+          <View style={styles.nowRow}>
+            <View style={[styles.dot, { backgroundColor: now.dot }]} />
+            <Text style={[styles.heroSmall, { color: '#ffffff' }]}>{now.long}</Text>
+          </View>
+        ) : null}
+        {/* Work from home: the start selfie is the check-in, so the button sits right here. */}
+        {a.wfh && a.selfieNeeded ? (
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takeSelfie()} style={({ pressed }) => [styles.punch, { backgroundColor: '#ffffff', opacity: busy ? 0.6 : pressed ? 0.85 : 1 }]}>
+            <Camera color={WFH_BG} size={20} />
+            <Text style={[styles.punchText, { color: WFH_BG }]}>{S.selfieButton}</Text>
+          </Pressable>
+        ) : null}
+        {punchButtons}
       </View>
 
-      {/* Two tiles: when this person checked in, and where they are now. */}
-      <View style={styles.tiles}>
-        <Appear play={!!a.firstIn} style={[styles.tile, { borderColor: c.border, backgroundColor: a.firstIn ? c.successSoft : c.background }]}>
-          <Text style={[styles.tileLabel, { color: c.muted }]}>{S.checkInLabel}</Text>
-          <Text style={[styles.tileValue, { color: a.firstIn ? c.successText : c.muted }]}>{a.firstIn ? time(a.firstIn) : S.notYet}</Text>
-          {a.firstIn && a.site ? (
-            <Text style={[styles.tileSub, { color: c.successText }]} numberOfLines={1}>
-              {a.site}
-            </Text>
-          ) : null}
-        </Appear>
-        <View style={[styles.tile, { borderColor: c.border, backgroundColor: c.background }]}>
-          <Text style={[styles.tileLabel, { color: c.muted }]}>{checkedOut ? S.checkOutLabel : S.nowLabel}</Text>
-          {checkedOut ? (
-            <Text style={[styles.tileValue, { color: c.text }]}>{time(a.lastOut!)}</Text>
-          ) : now ? (
-            <View style={styles.nowRow}>
-              <View style={[styles.dot, { backgroundColor: now.dot }]} />
-              <Text style={[styles.tileValue, { color: now.fg }]} accessibilityLabel={now.long}>
-                {now.short}
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.tileValue, { color: c.muted }]}>—</Text>
-          )}
-        </View>
-      </View>
-      {a.wfh || a.leave ? (
+      {a.leave ? (
         <View style={styles.done}>
-          {a.wfh ? <Chip label={S.wfhToday} tone="primary" /> : null}
-          {a.leave ? <Chip label={S.onLeaveHalfToday(a.leave, a.leaveHalf === 'FIRST')} tone="idle" /> : null}
+          <Chip label={S.onLeaveHalfToday(a.leave, a.leaveHalf === 'FIRST')} tone="idle" />
         </View>
       ) : null}
-      {!a.firstIn && !a.wfh ? <Body muted style={styles.small}>{S.notCheckedIn}</Body> : null}
 
-      {/* Time worked against the shift length; green and full once the shift is done. */}
-      {progress ? (
-        <View style={styles.progress}>
-          <View style={[styles.track, { backgroundColor: c.idleSoft }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <View style={[styles.fill, { width: `${Math.round(progress.pct * 100)}%`, backgroundColor: progress.pct >= 1 ? c.success : c.primary }]} />
-          </View>
-          <Text style={[styles.progressText, { color: c.muted }]}>{S.workedOf(hm(progress.worked), hm(progress.total))}</Text>
+      {a.wfh ? (
+        <View style={[styles.box, { borderColor: c.border, backgroundColor: c.background }]}>
+          <Text style={[styles.stepsTitle, { color: c.text }]}>{S.wfhStepsTitle}</Text>
+          {[S.wfhStep1, S.wfhStep2, S.wfhStep3].map((t, i) => (
+            <View key={i} style={styles.stepRow}>
+              <View style={[styles.stepN, { backgroundColor: WFH_SOFT }]}>
+                <Text style={{ color: WFH_BG, fontWeight: '800', fontSize: 13 }}>{i + 1}</Text>
+              </View>
+              <Body style={{ flex: 1, fontSize: 14 }}>{t}</Body>
+            </View>
+          ))}
         </View>
       ) : null}
 
@@ -168,7 +236,7 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
       ) : null}
 
       {/* What the employer asks for at check-in: a selfie, or the 10-second video (with or without the auto start). */}
-      {(proof === 'PHOTO' && a.selfieNeeded) || (proof !== 'PHOTO' && (a.selfieNeeded || a.videoNeeded)) ? (
+      {(proof === 'PHOTO' && a.selfieNeeded && !a.wfh) || (proof !== 'PHOTO' && (a.selfieNeeded || a.videoNeeded)) ? (
         <View style={[styles.box, { backgroundColor: c.primarySoft, borderColor: c.primary }]}>
           <View style={styles.boxHead}>
             {proof === 'PHOTO' ? <Camera color={c.primary} size={22} /> : <Video color={c.primary} size={22} />}
@@ -222,6 +290,17 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
 
 const styles = StyleSheet.create({
   card: { gap: 12 },
+  hero: { borderRadius: 14, padding: 16, gap: 8 },
+  heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  heroTop: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  heroBig: { fontSize: 24, fontWeight: '800' },
+  heroSub: { fontSize: 14, fontWeight: '500', lineHeight: 20 },
+  heroSmall: { fontSize: 12, fontWeight: '600' },
+  punch: { minHeight: 52, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 4 },
+  punchText: { fontSize: 16, fontWeight: '800' },
+  stepsTitle: { fontSize: 15, fontWeight: '700' },
+  stepRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  stepN: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   icon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   shift: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },

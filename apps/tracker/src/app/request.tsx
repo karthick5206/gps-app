@@ -54,15 +54,17 @@ function Choice({ options, value, onChange }: { options: { value: string; label:
 export default function RequestScreen() {
   const c = useColors();
   const { kind: kindParam } = useLocalSearchParams<{ kind?: string }>();
-  const kind: RequestKind = kindParam === 'WFH' || kindParam === 'PERMISSION' ? kindParam : 'LEAVE';
+  const kind: RequestKind = (['WFH', 'PERMISSION', 'ON_DUTY', 'TOUR', 'CORRECTION'] as const).find((k) => k === kindParam) ?? 'LEAVE';
+  // One day with a time range (permission, on duty, a correction) or a range of days (leave, work from home, tour).
+  const timed = kind === 'PERMISSION' || kind === 'ON_DUTY' || kind === 'CORRECTION';
   const [info, setInfo] = useState<PhoneRequests | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [typeId, setTypeId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [half, setHalf] = useState<'NONE' | 'FIRST' | 'SECOND'>('NONE');
-  const [fromMin, setFromMin] = useState(9 * 60 + 30);
-  const [toMin, setToMin] = useState(11 * 60 + 30);
+  const [fromMin, setFromMin] = useState(kind === 'CORRECTION' ? 9 * 60 + 30 : 10 * 60);
+  const [toMin, setToMin] = useState(kind === 'CORRECTION' ? 18 * 60 + 30 : 12 * 60);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -82,7 +84,7 @@ export default function RequestScreen() {
     })();
   }, []);
 
-  const title = kind === 'WFH' ? S.requestWfhTitle : kind === 'PERMISSION' ? S.requestPermissionTitle : S.requestLeaveTitle;
+  const title = { LEAVE: S.requestLeaveTitle, WFH: S.requestWfhTitle, PERMISSION: S.requestPermissionTitle, ON_DUTY: S.requestOnDutyTitle, TOUR: S.requestTourTitle, CORRECTION: S.requestCorrectionTitle }[kind];
   if (!info) {
     return (
       <View style={[styles.center, { backgroundColor: c.background }]}>
@@ -94,8 +96,22 @@ export default function RequestScreen() {
 
   const type = info.leaveTypes.find((t) => t.id === typeId);
   const earliest = addDays(info.today, -(kind === 'WFH' ? 0 : info.backDays));
-  const latest = addDays(info.today, 365);
-  const oneDay = kind === 'PERMISSION' || from === to;
+  const latest = kind === 'CORRECTION' ? info.today : addDays(info.today, 365);
+  const oneDay = timed || from === to;
+  const maxLen = kind === 'PERMISSION' ? info.permissionMaxMin : 1440;
+  const span = timed ? 1 : Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
+  const hint =
+    kind === 'PERMISSION'
+      ? `${S.permissionHint(info.permissionMaxMin, info.permissionMaxPerMonth)} ${S.backDaysHint(info.backDays)}`
+      : kind === 'WFH'
+        ? S.wfhAdvanceHint
+        : kind === 'ON_DUTY'
+          ? `${S.onDutyHint} ${S.backDaysHint(info.backDays)}`
+          : kind === 'TOUR'
+            ? `${S.tourHint} ${S.backDaysHint(info.backDays)}`
+            : kind === 'CORRECTION'
+              ? `${S.correctionHint} ${S.correctionLimitHint(info.correctionMaxPerMonth ?? 3)}`
+              : S.backDaysHint(info.backDays);
   const canHalf = kind === 'LEAVE' && !!type?.halfDayAllowed && from === to;
   const setFromDay = (d: string) => {
     setFrom(d);
@@ -111,10 +127,10 @@ export default function RequestScreen() {
         kind,
         leaveTypeId: kind === 'LEAVE' ? typeId : null,
         fromDay: from,
-        toDay: kind === 'PERMISSION' ? from : to,
+        toDay: timed ? from : to,
         half: canHalf && half !== 'NONE' ? half : null,
-        fromMin: kind === 'PERMISSION' ? fromMin : null,
-        toMin: kind === 'PERMISSION' ? toMin : null,
+        fromMin: timed ? fromMin : null,
+        toMin: timed ? toMin : null,
         reason: reason.trim() || null,
       });
       Alert.alert(title, S.requestSent, [{ text: S.ok, onPress: () => router.back() }]);
@@ -137,8 +153,8 @@ export default function RequestScreen() {
             </View>
           ) : null}
 
-          <Stepper label={oneDay && kind === 'PERMISSION' ? S.dateLabel : S.fromDate} value={showDay(from)} onPrev={() => setFromDay(addDays(from, -1))} onNext={() => setFromDay(addDays(from, 1))} prevOff={from <= earliest} nextOff={from >= latest} />
-          {kind !== 'PERMISSION' ? <Stepper label={S.toDate} value={showDay(to)} onPrev={() => setTo(addDays(to, -1))} onNext={() => setTo(addDays(to, 1))} prevOff={to <= from} nextOff={to >= addDays(from, 61)} /> : null}
+          <Stepper label={timed ? S.dateLabel : S.fromDate} value={showDay(from)} onPrev={() => setFromDay(addDays(from, -1))} onNext={() => setFromDay(addDays(from, 1))} prevOff={from <= earliest} nextOff={from >= latest} />
+          {!timed ? <Stepper label={S.toDate} value={showDay(to)} onPrev={() => setTo(addDays(to, -1))} onNext={() => setTo(addDays(to, 1))} prevOff={to <= from} nextOff={to >= addDays(from, 61)} /> : null}
 
           {canHalf ? (
             <Choice
@@ -152,13 +168,13 @@ export default function RequestScreen() {
             />
           ) : null}
 
-          {kind === 'PERMISSION' ? (
+          {timed ? (
             <View style={styles.pair}>
               <View style={{ flex: 1 }}>
-                <Stepper label={S.fromTime} value={clock(fromMin)} onPrev={() => setFromMin(Math.max(0, fromMin - 15))} onNext={() => (setFromMin(fromMin + 15), toMin <= fromMin + 15 && setToMin(fromMin + 30))} nextOff={fromMin >= 1425} />
+                <Stepper label={kind === 'CORRECTION' ? S.timeIn : S.fromTime} value={clock(fromMin)} onPrev={() => setFromMin(Math.max(0, fromMin - 15))} onNext={() => (setFromMin(fromMin + 15), toMin <= fromMin + 15 && setToMin(fromMin + 30))} nextOff={fromMin >= 1425} />
               </View>
               <View style={{ flex: 1 }}>
-                <Stepper label={S.toTime} value={clock(toMin)} onPrev={() => setToMin(toMin - 15)} onNext={() => setToMin(toMin + 15)} prevOff={toMin <= fromMin + 15} nextOff={toMin >= fromMin + info.permissionMaxMin || toMin >= 1440} />
+                <Stepper label={kind === 'CORRECTION' ? S.timeOut : S.toTime} value={clock(toMin)} onPrev={() => setToMin(toMin - 15)} onNext={() => setToMin(toMin + 15)} prevOff={toMin <= fromMin + 15} nextOff={toMin >= fromMin + maxLen || toMin >= 1440} />
               </View>
             </View>
           ) : null}
@@ -168,10 +184,16 @@ export default function RequestScreen() {
             <TextInput value={reason} onChangeText={setReason} maxLength={300} multiline placeholder={S.reasonPlaceholder} placeholderTextColor={c.muted} style={[styles.input, { borderColor: c.border, color: c.text, backgroundColor: c.input }]} />
           </View>
 
-          <Body muted style={{ fontSize: 13 }}>
-            {kind === 'PERMISSION' ? `${S.permissionHint(info.permissionMaxMin, info.permissionMaxPerMonth)} ${S.backDaysHint(info.backDays)}` : kind === 'WFH' ? S.wfhAdvanceHint : S.backDaysHint(info.backDays)}
-          </Body>
-          <Button title={S.sendRequest} busy={busy} disabled={kind === 'LEAVE' && !typeId} onPress={() => void send()} />
+          {/* What this asks for: the days, and for leave how much of the type is left now. */}
+          {!timed ? (
+            <View style={[styles.summary, { backgroundColor: c.primarySoft }]}>
+              <Text style={[styles.summaryBig, { color: c.primary }]}>{canHalf && half !== 'NONE' ? `${S.spanDays(1)} · ${half === 'FIRST' ? S.firstHalf : S.secondHalf}` : S.spanDays(span)}</Text>
+              {kind === 'LEAVE' && type ? <Text style={{ color: c.text, fontSize: 14 }}>{S.leaveLeftNow(type.name, type.left === null ? S.noLimit : String(type.left))}</Text> : null}
+              {span > 1 ? <Text style={{ color: c.muted, fontSize: 12 }}>{S.offDaysNote}</Text> : null}
+            </View>
+          ) : null}
+          <Body muted style={{ fontSize: 13 }}>{hint}</Body>
+          <Button title={S.sendToAdmin} busy={busy} disabled={kind === 'LEAVE' && !typeId} onPress={() => void send()} />
         </Card>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -190,5 +212,7 @@ const styles = StyleSheet.create({
   choiceText: { fontSize: 14, fontWeight: '700' },
   choiceSub: { fontSize: 12 },
   pair: { flexDirection: 'row', gap: 10 },
+  summary: { borderRadius: 12, padding: 12, gap: 4 },
+  summaryBig: { fontSize: 16, fontWeight: '800' },
   input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, minHeight: 72, fontSize: 15, textAlignVertical: 'top' },
 });

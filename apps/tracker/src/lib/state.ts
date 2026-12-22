@@ -23,6 +23,8 @@ export interface SessionInfo {
   photoFeatures?: PhotoFeatures;
   /** Company add-ons from /me (visitLog, safeCheckin, …). */
   features?: string[];
+  /** v1.39 update prompt from /me (absent = no prompt). */
+  app?: { minVersion: string | null; latestVersion: string | null; url: string } | null;
 }
 
 /** Session row from a /me or /activate/verify response. */
@@ -37,6 +39,7 @@ export function sessionFrom(r: {
   licenceEndsAt?: string | null;
   photoFeatures?: PhotoFeatures;
   features?: string[];
+  app?: { minVersion: string | null; latestVersion: string | null; url: string };
 }): SessionInfo {
   return {
     uniqueId: r.uniqueId,
@@ -49,6 +52,7 @@ export function sessionFrom(r: {
     licenceEndsAt: r.licenceEndsAt ?? null,
     photoFeatures: r.photoFeatures,
     features: r.features ?? [],
+    app: r.app ?? null,
   };
 }
 

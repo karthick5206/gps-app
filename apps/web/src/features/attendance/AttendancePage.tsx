@@ -45,6 +45,7 @@ import { cn } from '@/lib/utils';
 import { calendarDays, change, daysIn, employeeStats, employeeSummary, MAX_PERIOD_DAYS, monthlyTrend, previousRange, teamFigures, trendRange } from './employee-stats';
 import { DaySpanChart, HoursChart, LateByWeekday, StatusSplit, TimeAway, TrendCharts, type ChartFormat } from './EmployeeCharts';
 import { RequestPolicySettings, RequestsTab } from './RequestsTab';
+import { HolidaysTab, NoticesTab } from './StaffNoticesTab';
 
 const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
   PRESENT: { label: 'Present', cls: 'bg-success-soft text-success-fg' },
@@ -56,6 +57,9 @@ const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
 };
 const HALF_DAY = { label: 'Half day', cls: 'bg-info-soft text-info-fg' };
 const ON_LEAVE = { label: 'On leave', cls: 'bg-primary/10 text-primary' };
+const HOLIDAY = { label: 'Holiday', cls: 'bg-info-soft text-info-fg' };
+/** A company holiday with nobody at work (a day off with the holiday's name). */
+const isHolidayDay = (r: AttendanceRowDto) => !!r.holiday && r.status === 'DAY_OFF' && !r.leave;
 /** A whole day of approved leave (shown as a day off to older apps). */
 const isLeaveDay = (r: AttendanceRowDto) => !!r.leave && !r.leave.half && r.status === 'DAY_OFF';
 const LIVE: Record<AttendanceLiveState, { label: string; cls: string; dot: string; tile: string }> = {
@@ -91,8 +95,16 @@ const toMin = (hhmm: string) => {
 
 function StatusBadge({ r }: { r: AttendanceRowDto }) {
   const { t } = useTranslation();
-  const s = isLeaveDay(r) ? ON_LEAVE : r.halfDay ? HALF_DAY : STATUS[r.status];
-  const extra = [r.leave && (r.leave.half ? `${r.leave.name} (${t(r.leave.half === 'FIRST' ? 'first half' : 'second half')})` : r.leave.name), r.wfh && t('Work from home'), r.permissionMin ? `${t('Permission')} ${r.permissionMin} min` : null].filter(Boolean);
+  const s = isLeaveDay(r) ? ON_LEAVE : isHolidayDay(r) ? HOLIDAY : r.halfDay ? HALF_DAY : STATUS[r.status];
+  const extra = [
+    r.holiday && (isHolidayDay(r) ? r.holiday : `${t('Holiday')}: ${r.holiday}`),
+    r.leave && (r.leave.half ? `${r.leave.name} (${t(r.leave.half === 'FIRST' ? 'first half' : 'second half')})` : r.leave.name),
+    r.wfh && t('Work from home'),
+    r.tour && t('On tour'),
+    r.onDutyMin ? `${t('On duty')} ${hours(r.onDutyMin)}` : null,
+    r.permissionMin ? `${t('Permission')} ${r.permissionMin} min` : null,
+    r.correctedByRequest && t('Corrected (approved request)'),
+  ].filter(Boolean);
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
       <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.cls)}>{t(s.label)}</span>
@@ -354,7 +366,7 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
   );
 }
 
-const statusKey = (r: AttendanceRowDto) => (isLeaveDay(r) ? 'LEAVE' : r.halfDay ? 'HALF_DAY' : r.status);
+const statusKey = (r: AttendanceRowDto) => (isLeaveDay(r) ? 'LEAVE' : isHolidayDay(r) ? 'HOLIDAY' : r.halfDay ? 'HALF_DAY' : r.status);
 
 /** Name search and status filter over the rows shown, with a count per status. */
 function useRowFilter(rows: AttendanceRowDto[]) {
@@ -408,7 +420,7 @@ function LiveStrip({ f }: { f: ReturnType<typeof useRowFilter> }) {
 
 function RowFilter({ f, total }: { f: ReturnType<typeof useRowFilter>; total: number }) {
   const { t } = useTranslation();
-  const chips = [...(Object.keys(STATUS) as AttendanceStatus[]).map((k) => [k, STATUS[k]] as const), ['HALF_DAY', HALF_DAY] as const, ['LEAVE', ON_LEAVE] as const].filter(([k]) => f.counts.get(k));
+  const chips = [...(Object.keys(STATUS) as AttendanceStatus[]).map((k) => [k, STATUS[k]] as const), ['HALF_DAY', HALF_DAY] as const, ['LEAVE', ON_LEAVE] as const, ['HOLIDAY', HOLIDAY] as const].filter(([k]) => f.counts.get(k));
   if (!total) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -786,6 +798,14 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
           </Select>
         </Field>
       )}
+
+      <label className="flex items-center justify-between gap-3 border-t pt-4">
+        <span>
+          <span className="block font-medium">{t('Check In / Check Out buttons in the Tracker app')}</span>
+          <span className="block text-xs text-muted-foreground">{t('Staff can press Check In and Check Out themselves. The buttons work only inside a work site (anywhere on an approved work-from-home or on-tour day). Automatic check-in from the work site stays on as a backup. Needs Tracker 1.9 or later.')}</span>
+        </span>
+        <Switch checked={!!s.checkInButtons} onCheckedChange={(checkInButtons) => set({ checkInButtons })} disabled={!canEdit} aria-label={t('Check In / Check Out buttons in the Tracker app')} />
+      </label>
 
       <RequestPolicySettings value={s.requests} onChange={(requests) => set({ requests })} disabled={!canEdit} />
 
@@ -1336,7 +1356,10 @@ export function AttendancePage() {
   const canEdit = can('attendance', 'edit');
   // ?tab=employee&objectId=… (e.g. from Ask VeeTrax) opens that person's Employee view.
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (params.get('tab') === 'employee' ? 'employee' : params.get('tab') === 'requests' ? 'requests' : 'today'));
+  const [tab, setTab] = useState(() => {
+    const p = params.get('tab');
+    return p === 'employee' || p === 'requests' || p === 'notices' || p === 'holidays' ? p : 'today';
+  });
   const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: ({ signal }) => api.get<AttendanceSettingsDto>('/attendance/settings', undefined, signal) });
   const waiting = useQuery({ queryKey: ['attendance-requests', 'PENDING', '__all__'], queryFn: ({ signal }) => api.get<{ id: string }[]>('/attendance/requests', { status: 'PENDING' }, signal), refetchInterval: 60_000 });
   const pending = waiting.data?.length ?? 0;
@@ -1356,7 +1379,7 @@ export function AttendancePage() {
     <div className="space-y-4 p-4 sm:p-6">
       <PageHeader title={t('Staff attendance')} description={t('Automatic check-in and check-out when staff with the Tracker app or an ID card reach or leave a work site.')} />
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="max-w-full justify-start overflow-x-auto">
           <TabsTrigger value="today">{t('Today')}</TabsTrigger>
           <TabsTrigger value="sheet">{t('Timesheet')}</TabsTrigger>
           <TabsTrigger value="requests">
@@ -1364,6 +1387,8 @@ export function AttendancePage() {
             {pending > 0 && <span className="ml-1.5 rounded-full bg-warning-soft px-1.5 text-xs font-semibold text-warning-fg tabular-nums">{pending}</span>}
           </TabsTrigger>
           <TabsTrigger value="employee">{t('Employee')}</TabsTrigger>
+          <TabsTrigger value="notices">{t('Notices')}</TabsTrigger>
+          <TabsTrigger value="holidays">{t('Holidays')}</TabsTrigger>
           <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>
         </TabsList>
         <TabsContent value="today" className="pt-3">
@@ -1377,6 +1402,12 @@ export function AttendancePage() {
         </TabsContent>
         <TabsContent value="employee" className="pt-3">
           <EmployeeTab canEdit={canEdit} objectId={employee} onObjectId={setEmployee} />
+        </TabsContent>
+        <TabsContent value="notices" className="pt-3">
+          <NoticesTab canEdit={canEdit} />
+        </TabsContent>
+        <TabsContent value="holidays" className="pt-3">
+          <HolidaysTab canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="settings" className="pt-3">
           <SettingsTab canEdit={canEdit} />

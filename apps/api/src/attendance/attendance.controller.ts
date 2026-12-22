@@ -39,6 +39,10 @@ class RequestPolicyBody {
   @IsInt() @Min(0) @Max(31) permissionMaxPerMonth!: number;
   @IsInt() @Min(15) @Max(480) permissionMaxMin!: number;
   @IsInt() @Min(0) @Max(31) backDays!: number;
+  @IsOptional() @IsBoolean() onDutyOn?: boolean;
+  @IsOptional() @IsBoolean() tourOn?: boolean;
+  @IsOptional() @IsBoolean() correctionOn?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(31) correctionMaxPerMonth?: number;
 }
 
 class SettingsBody {
@@ -66,6 +70,7 @@ class SettingsBody {
   @IsOptional() @IsBoolean() trackWorkHoursOnly?: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(240) workHoursMarginMin?: number;
   @IsOptional() @ValidateNested() @Type(() => RequestPolicyBody) requests?: RequestPolicyBody;
+  @IsOptional() @IsBoolean() checkInButtons?: boolean;
 }
 
 class SelfieQuery {

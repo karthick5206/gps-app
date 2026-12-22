@@ -240,7 +240,7 @@ export function buildOpenApi(serverUrl = '/api'): Json {
       },
       '/v1/attendance/payroll': {
         get: op(
-          'Payroll figures per staff member (payable days, loss of pay, late, early leave, worked and overtime hours)',
+          'Payroll figures per staff member (payable days, loss of pay, paid / unpaid leave, holidays, work from home and tour days, on-duty and permission hours, late, early leave, worked and overtime hours). Paid leave and holidays are payable; unpaid leave is loss of pay',
           'read:attendance',
           [
             q('from', 'First day of the pay period (YYYY-MM-DD, company time zone). At most 62 days', str(undefined, { format: 'date' }), true),
@@ -254,7 +254,7 @@ export function buildOpenApi(serverUrl = '/api'): Json {
       },
       '/v1/attendance/daily': {
         get: op(
-          'Attendance per staff member per day (status, first in, last out, worked / late / early leave / overtime minutes)',
+          'Attendance per staff member per day (status, first in, last out, worked / late / early leave / overtime minutes, approved leave, work from home, holiday, permission and on-duty minutes, on tour)',
           'read:attendance',
           [
             q('from', 'First day (YYYY-MM-DD, company time zone). At most 62 days', str(undefined, { format: 'date' }), true),

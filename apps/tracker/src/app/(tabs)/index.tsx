@@ -3,6 +3,8 @@ import { CalendarCheck, Camera, ExternalLink, Play, Square, type LucideIcon } fr
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NeedsAttention, useChecks } from '@/components/ChecksCards';
+import { NoticesCard } from '@/components/NoticesCard';
+import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { SafeCheckin } from '@/components/SafeCheckin';
 import { openVeetrax } from '@/components/HomeMenu';
 import { BlinkDot, StatusPulse, type LiveState } from '@/components/StatusPulse';
@@ -139,6 +141,8 @@ export default function HomeScreen() {
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <HeaderBand logo={<TrackerMark size={34} />} title={S.appName} subtitle={whoLine} />
       <ScrollView contentContainerStyle={styles.scroll}>
+        <UpdatePrompt />
+        <NoticesCard />
         <Card style={[styles.statusCard, { borderColor: on || blocked ? tone.dot : c.border }]}>
           <View style={styles.statusHead}>
             <StatusPulse state={live} size={48} />

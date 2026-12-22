@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsISO8601, IsObject, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsISO8601, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class TrackerRequestCodeBody {
   @IsString() @MaxLength(24) mobile!: string;
@@ -60,6 +60,13 @@ export class TrackerVisitBody {
   @IsISO8601() startTime!: string;
   @IsIn(['MET', 'NOT_AVAILABLE', 'ORDER', 'OTHER']) outcome!: 'MET' | 'NOT_AVAILABLE' | 'ORDER' | 'OTHER';
   @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+export class TrackerPunchBody {
+  @IsIn(['IN', 'OUT']) kind!: 'IN' | 'OUT';
+  @IsOptional() @IsNumber() @Min(-90) @Max(90) lat?: number | null;
+  @IsOptional() @IsNumber() @Min(-180) @Max(180) lng?: number | null;
+  @IsOptional() @IsNumber() @Min(0) @Max(100000) accuracyM?: number | null;
 }
 
 export class TrackerCheckinBody {

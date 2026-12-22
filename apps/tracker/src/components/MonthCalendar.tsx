@@ -1,10 +1,10 @@
 import { useFocusEffect } from 'expo-router';
-import { ChevronLeft, ChevronRight } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, FileDown } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { api, type PhoneAttendanceMonth } from '@/lib/api';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { api, ApiError, type PhoneAttendanceMonth } from '@/lib/api';
 import { getToken } from '@/lib/state';
-import { S } from '@/lib/strings';
+import { S, serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 import { Card } from './ui';
 
@@ -15,7 +15,7 @@ const shift = (m: string, by: number) => {
   return ym(new Date(y, mo - 1 + by, 1));
 };
 
-type Kind = 'present' | 'late' | 'half' | 'absent' | 'off' | 'leave' | 'none';
+type Kind = 'present' | 'late' | 'half' | 'absent' | 'off' | 'leave' | 'holiday' | 'none';
 
 /**
  * The employee's own month (GET /attendance/month): a day per square coloured present / late / half day / absent /
@@ -28,6 +28,7 @@ export function MonthCalendar() {
   const [data, setData] = useState<PhoneAttendanceMonth | null>(null);
   const [loading, setLoading] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const load = useCallback(async (m: string) => {
     setLoading(true);
@@ -50,6 +51,19 @@ export function MonthCalendar() {
     }, [load, month]),
   );
 
+  // My month as a PDF: a one-time link the browser opens (and can save or share).
+  const downloadPdf = async () => {
+    setPdfBusy(true);
+    try {
+      const token = await getToken();
+      if (token) await Linking.openURL(await api.monthPdfUrl(token, month));
+    } catch (e) {
+      Alert.alert(S.downloadPdf, e instanceof ApiError ? serverText(e.message) : e instanceof Error ? e.message : String(e));
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   if (missing && !data) return null;
   if (data && !data.enabled) return null;
 
@@ -60,6 +74,7 @@ export function MonthCalendar() {
     absent: { bg: c.dangerSoft, fg: c.danger },
     off: { bg: c.idleSoft, fg: c.muted },
     leave: { bg: c.idleSoft, fg: c.primary },
+    holiday: { bg: c.accentSoft, fg: c.accentText },
     none: { bg: 'transparent', fg: c.muted },
   };
   const byDay = new Map((data?.days ?? []).map((d) => [d.day, d]));
@@ -73,7 +88,7 @@ export function MonthCalendar() {
   for (let d = 1; d <= daysIn; d++) {
     const key = `${month}-${String(d).padStart(2, '0')}`;
     const r = byDay.get(key);
-    const kind: Kind = !r ? 'none' : r.leave && !r.leaveHalf && r.status === 'DAY_OFF' ? 'leave' : r.halfDay ? 'half' : r.status === 'PRESENT' ? 'present' : r.status === 'LATE' ? 'late' : r.status === 'ABSENT' ? 'absent' : r.status === 'DAY_OFF' ? 'off' : 'none';
+    const kind: Kind = !r ? 'none' : r.holiday && r.status === 'DAY_OFF' ? 'holiday' : r.leave && !r.leaveHalf && r.status === 'DAY_OFF' ? 'leave' : r.halfDay ? 'half' : r.status === 'PRESENT' ? 'present' : r.status === 'LATE' ? 'late' : r.status === 'ABSENT' ? 'absent' : r.status === 'DAY_OFF' ? 'off' : 'none';
     cells.push({ key, n: String(d), kind, today: key === todayKey });
   }
   const label = new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -119,6 +134,7 @@ export function MonthCalendar() {
               [t.halfDay, S.dayKinds.half, c.primary],
               [t.absent, S.dayKinds.absent, c.danger],
               ...(t.leave ? ([[t.leave, S.dayKinds.leave, c.primary]] as const) : []),
+              ...(t.holiday ? ([[t.holiday, S.dayKinds.holiday, c.accentText]] as const) : []),
             ] as const
           ).map(([n, l, color]) => (
             <View key={l} style={styles.total}>
@@ -127,6 +143,12 @@ export function MonthCalendar() {
             </View>
           ))}
         </View>
+      ) : null}
+      {data?.days.length ? (
+        <Pressable accessibilityRole="button" disabled={pdfBusy} onPress={() => void downloadPdf()} style={[styles.pdf, { borderColor: c.border, opacity: pdfBusy ? 0.5 : 1 }]}>
+          {pdfBusy ? <ActivityIndicator size="small" color={c.primary} /> : <FileDown color={c.primary} size={18} />}
+          <Text style={{ color: c.primary, fontWeight: '700', fontSize: 14 }}>{S.downloadPdf}</Text>
+        </Pressable>
       ) : null}
     </Card>
   );
@@ -144,4 +166,5 @@ const styles = StyleSheet.create({
   total: { flex: 1, alignItems: 'center', gap: 2 },
   totalN: { fontSize: 18, fontWeight: '800' },
   totalL: { fontSize: 11 },
+  pdf: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 10, minHeight: 44 },
 });

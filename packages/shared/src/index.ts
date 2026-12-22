@@ -38,6 +38,7 @@ export * from './driver-score';
 export * from './attendance';
 export * from './attendance-insights';
 export * from './attendance-requests';
+export * from './staff-notices';
 export * from './stock';
 export * from './vehicle-shares';
 export * from './dms';

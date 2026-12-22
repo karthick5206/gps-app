@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.sasvata.veetrax.tracker",
-      "versionCode": 35,
+      "versionCode": 36,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0E5E57",

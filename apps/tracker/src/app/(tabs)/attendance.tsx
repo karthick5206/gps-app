@@ -1,12 +1,16 @@
 import { ScrollView, StyleSheet } from 'react-native';
 import { AttendanceCard } from '@/components/AttendanceCard';
+import { HolidaysCard } from '@/components/HolidaysCard';
 import { MonthCalendar } from '@/components/MonthCalendar';
 import { RequestsCard } from '@/components/RequestsCard';
 import { VisitsCard } from '@/components/VisitsCard';
 import { S } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 
-/** Attendance tab: today (check-in, outings, selfie / video, time worked), today's visits (add-on) and the month calendar. */
+/**
+ * Attendance tab, top to bottom: today (coloured card, Check In / Out, selfie, time outside), the ask buttons, leave
+ * left, my requests, today's visits (add-on), the month calendar (with PDF) and the coming holidays.
+ */
 export default function AttendanceTab() {
   const c = useColors();
   return (
@@ -15,6 +19,7 @@ export default function AttendanceTab() {
       <RequestsCard />
       <VisitsCard />
       <MonthCalendar />
+      <HolidaysCard />
     </ScrollView>
   );
 }

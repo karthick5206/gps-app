@@ -4,6 +4,7 @@ import {
   daysOverlap,
   leaveYearOf,
   REQUEST_ADMIN_BACK_DAYS,
+  REQUEST_KIND_LABELS,
   REQUEST_MAX_DAYS,
   requestDaysLabel,
   requestSpanDays,
@@ -67,8 +68,7 @@ export class AttendanceRequestsService {
   }
 
   private label(r: Pick<AttendanceRequest, 'kind' | 'leaveTypeId'>, policy: AttendanceRequestPolicy): string {
-    if (r.kind === 'WFH') return 'Work from home';
-    if (r.kind === 'PERMISSION') return 'Permission';
+    if (r.kind !== 'LEAVE') return REQUEST_KIND_LABELS[r.kind as AttendanceRequestKind] ?? r.kind;
     return policy.leaveTypes.find((t) => t.id === r.leaveTypeId)?.name ?? 'Leave';
   }
 
@@ -110,7 +110,8 @@ export class AttendanceRequestsService {
     const reason = b.reason?.trim() || null;
     if (reason && reason.length > 300) throw new BadRequestException('The reason can be 300 characters at most');
     if (!isDayKey(b.fromDay)) throw new BadRequestException('Choose a valid date');
-    const toDay = b.kind === 'PERMISSION' ? b.fromDay : (b.toDay ?? b.fromDay);
+    const oneDay = b.kind === 'PERMISSION' || b.kind === 'ON_DUTY' || b.kind === 'CORRECTION';
+    const toDay = oneDay ? b.fromDay : (b.toDay ?? b.fromDay);
     if (!isDayKey(toDay) || toDay < b.fromDay) throw new BadRequestException('The last day must be on or after the first day');
     if (requestSpanDays(b.fromDay, toDay) > REQUEST_MAX_DAYS) throw new BadRequestException(`A request can cover ${REQUEST_MAX_DAYS} days at most`);
     if (b.fromDay > addDays(opts.today, 366)) throw new BadRequestException('Choose a date within the next year');
@@ -156,7 +157,7 @@ export class AttendanceRequestsService {
       const days = workingDaysIn(b.fromDay, toDay, shift.days);
       if (days <= 0) throw new BadRequestException('These days are not working days');
       for (const o of others) {
-        if (o.kind !== 'PERMISSION' && daysOverlap(o, range) && !(o.kind === 'LEAVE' && o.half)) throw new ConflictException(`You already have ${this.label(o, policy).toLowerCase()} for ${requestDaysLabel(o.fromDay, o.toDay)}`);
+        if (!['PERMISSION', 'ON_DUTY', 'CORRECTION'].includes(o.kind) && daysOverlap(o, range) && !(o.kind === 'LEAVE' && o.half)) throw new ConflictException(`You already have ${this.label(o, policy).toLowerCase()} for ${requestDaysLabel(o.fromDay, o.toDay)}`);
       }
       if (policy.wfhMaxPerMonth > 0 && !opts.byAdmin) {
         for (let m = b.fromDay.slice(0, 7); m <= toDay.slice(0, 7); m = addDays(`${m}-28`, 7).slice(0, 7)) {
@@ -168,6 +169,38 @@ export class AttendanceRequestsService {
         }
       }
       return { ...base, days };
+    }
+
+    if (b.kind === 'TOUR') {
+      if (policy.tourOn === false) throw new ForbiddenException('On tour requests are switched off for your company');
+      const days = workingDaysIn(b.fromDay, toDay, shift.days);
+      if (days <= 0) throw new BadRequestException('These days are not working days');
+      for (const o of others) {
+        if (['LEAVE', 'WFH', 'TOUR'].includes(o.kind) && daysOverlap(o, range) && !(o.kind === 'LEAVE' && o.half)) throw new ConflictException(`You already have ${this.label(o, policy).toLowerCase()} for ${requestDaysLabel(o.fromDay, o.toDay)}`);
+      }
+      return { ...base, days };
+    }
+
+    if (b.kind === 'ON_DUTY' || b.kind === 'CORRECTION') {
+      const correction = b.kind === 'CORRECTION';
+      if (correction ? policy.correctionOn === false : policy.onDutyOn === false) throw new ForbiddenException(`${REQUEST_KIND_LABELS[b.kind]} requests are switched off for your company`);
+      const fromMin = b.fromMin ?? null;
+      const toMin = b.toMin ?? null;
+      if (fromMin === null || toMin === null || !Number.isInteger(fromMin) || !Number.isInteger(toMin) || fromMin < 0 || toMin > 1440 || toMin <= fromMin) throw new BadRequestException(correction ? 'Choose the time you came in and left' : 'Choose the time from and to');
+      if (correction && b.fromDay > opts.today) throw new BadRequestException('A correction is for today or a past day');
+      for (const o of others) {
+        if (!daysOverlap(o, range)) continue;
+        if (o.kind === 'LEAVE' && !o.half) throw new ConflictException(`You already have ${this.label(o, policy).toLowerCase()} that day`);
+        if (correction && o.kind === 'CORRECTION') throw new ConflictException('You already asked to correct this day');
+        if (!correction && o.kind === 'ON_DUTY' && o.fromMin !== null && o.toMin !== null && o.fromMin < toMin && fromMin < o.toMin) throw new ConflictException(`You already have on duty ${hhmm(o.fromMin)}–${hhmm(o.toMin)} that day`);
+      }
+      if (correction && !opts.byAdmin) {
+        const max = policy.correctionMaxPerMonth ?? 3;
+        const month = b.fromDay.slice(0, 7);
+        const count = others.filter((o) => o.kind === 'CORRECTION' && o.fromDay.startsWith(month)).length;
+        if (count >= max) throw new BadRequestException(max ? `You can ask for ${plural(max, 'correction')} a month` : 'Corrections are not allowed');
+      }
+      return { ...base, fromMin, toMin };
     }
 
     // PERMISSION
@@ -348,7 +381,7 @@ export class AttendanceRequestsService {
 
   async phoneList(deviceId: string): Promise<PhoneRequestsDto> {
     const c = await this.attendance.phonePerson(deviceId);
-    if (!c) return { enabled: false, today: new Date().toISOString().slice(0, 10), leaveOn: false, wfhOn: false, permissionOn: false, permissionMaxMin: 0, permissionMaxPerMonth: 0, backDays: 0, leaveTypes: [], year: null, balances: [], requests: [] };
+    if (!c) return { enabled: false, today: new Date().toISOString().slice(0, 10), leaveOn: false, wfhOn: false, permissionOn: false, onDutyOn: false, tourOn: false, correctionOn: false, correctionMaxPerMonth: 0, permissionMaxMin: 0, permissionMaxPerMonth: 0, backDays: 0, leaveTypes: [], year: null, balances: [], requests: [] };
     const policy = this.policy(c.s);
     const [rows, bal] = await Promise.all([
       this.prisma.attendanceRequest.findMany({ where: { objectId: c.p.id, toDay: { gte: addDays(c.day, -92) } }, orderBy: { createdAt: 'desc' }, take: 100 }),
@@ -364,6 +397,10 @@ export class AttendanceRequestsService {
       permissionMaxMin: policy.permissionMaxMin,
       permissionMaxPerMonth: policy.permissionMaxPerMonth,
       backDays: policy.backDays,
+      onDutyOn: policy.onDutyOn !== false,
+      tourOn: policy.tourOn !== false,
+      correctionOn: policy.correctionOn !== false,
+      correctionMaxPerMonth: policy.correctionMaxPerMonth ?? 3,
       leaveTypes: policy.leaveOn ? policy.leaveTypes.filter((t) => t.active).map((t) => ({ ...t, left: balances.find((x) => x.leaveTypeId === t.id)?.left ?? null })) : [],
       year: bal.year,
       balances,
@@ -378,7 +415,7 @@ export class AttendanceRequestsService {
     const row = await this.prisma.attendanceRequest.create({ data: { ...data, companyId: c.companyId, objectId: c.p.id, status: 'PENDING' } });
     const policy = this.policy(c.s);
     const what = this.label(row, policy);
-    const when = row.kind === 'PERMISSION' && row.fromMin !== null && row.toMin !== null ? `${requestDaysLabel(row.fromDay, row.toDay)} ${hhmm(row.fromMin)}–${hhmm(row.toMin)}` : `${requestDaysLabel(row.fromDay, row.toDay)}${row.half ? (row.half === 'FIRST' ? ' (first half)' : ' (second half)') : ''}${row.days >= 1 ? `, ${plural(row.days, 'day')}` : ''}`;
+    const when = row.fromMin !== null && row.toMin !== null ? `${requestDaysLabel(row.fromDay, row.toDay)} ${hhmm(row.fromMin)}–${hhmm(row.toMin)}` : `${requestDaysLabel(row.fromDay, row.toDay)}${row.half ? (row.half === 'FIRST' ? ' (first half)' : ' (second half)') : ''}${row.days >= 1 ? `, ${plural(row.days, 'day')}` : ''}`;
     await this.attendance.raiseFor(c.companyId, c.p, 'ATTENDANCE_REQUEST', `Asks for ${what.toLowerCase()}: ${when}${row.reason ? `. Reason: ${row.reason}` : ''}`, c.now).catch(() => undefined);
     return this.phoneList(deviceId);
   }

@@ -76,6 +76,8 @@ export interface MeResponse {
   photoFeatures?: PhotoFeatures;
   /** v1.35: company add-ons (visitLog, safeCheckin, …); absent from older servers = none. */
   features?: string[];
+  /** v1.39: the update prompt (oldest supported / newest version, where to get it); absent from older servers. */
+  app?: { minVersion: string | null; latestVersion: string | null; url: string };
 }
 
 export type VisitOutcome = 'MET' | 'NOT_AVAILABLE' | 'ORDER' | 'OTHER';
@@ -120,18 +122,24 @@ export interface PhoneAttendance {
   /** Approved leave today: the leave type's name, and the half for a half day. */
   leave?: string | null;
   leaveHalf?: 'FIRST' | 'SECOND' | null;
+  /** v1.39: company holiday today (its name), on tour today, Check In / Check Out buttons. */
+  holiday?: string | null;
+  tour?: boolean;
+  checkInButtons?: boolean;
+  punchedIn?: boolean;
+  lastPunchAt?: string | null;
 }
 
 /** GET /attendance/month (packages/shared PhoneAttendanceMonthDto): the employee's own month; older servers: 404. */
 export interface PhoneAttendanceMonth {
   enabled: boolean;
   month: string;
-  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: 'FIRST' | 'SECOND' | null; wfh?: boolean }[];
-  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number };
+  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: 'FIRST' | 'SECOND' | null; wfh?: boolean; holiday?: string | null; tour?: boolean }[];
+  totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number; holiday?: number };
 }
 
 /** Leave / work from home / permission (packages/shared attendance-requests.ts PhoneRequestsDto); older servers: 404. */
-export type RequestKind = 'LEAVE' | 'WFH' | 'PERMISSION';
+export type RequestKind = 'LEAVE' | 'WFH' | 'PERMISSION' | 'ON_DUTY' | 'TOUR' | 'CORRECTION';
 export type RequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 export interface PhoneRequest {
   id: string;
@@ -170,6 +178,11 @@ export interface PhoneRequests {
   permissionMaxMin: number;
   permissionMaxPerMonth: number;
   backDays: number;
+  /** v1.39 (absent from older servers = off). */
+  onDutyOn?: boolean;
+  tourOn?: boolean;
+  correctionOn?: boolean;
+  correctionMaxPerMonth?: number;
   leaveTypes: PhoneLeaveType[];
   year: { from: string; to: string; label: string } | null;
   balances: { leaveTypeId: string; name: string; code: string; perYear: number | null; adjusted: number; used: number; pending: number; left: number | null }[];
@@ -184,6 +197,17 @@ export interface NewRequest {
   fromMin?: number | null;
   toMin?: number | null;
   reason?: string | null;
+}
+
+/** GET /notices (packages/shared staff-notices.ts PhoneNoticeDto); older servers: 404. */
+export interface PhoneNotice {
+  id: string;
+  title: string;
+  body: string;
+  important: boolean;
+  startsAt: string;
+  endsAt: string | null;
+  seen: boolean;
 }
 
 /** Location photo note (packages/shared/src/photo-notes.ts PhotoNoteDto; the fields this app shows). */
@@ -316,6 +340,16 @@ export const api = {
   requests: (token: string) => request<PhoneRequests>('GET', '/attendance/requests', undefined, token),
   sendRequest: (token: string, body: NewRequest) => request<PhoneRequests>('POST', '/attendance/requests', body, token),
   cancelRequest: (token: string, id: string) => request<PhoneRequests>('POST', `/attendance/requests/${id}/cancel`, {}, token),
+  /** Check In / Check Out button (only when the company has them on). */
+  punch: (token: string, body: { kind: 'IN' | 'OUT'; lat: number | null; lng: number | null; accuracyM: number | null }) => request<PhoneAttendance>('POST', '/attendance/punch', body, token),
+  holidays: (token: string) => request<{ holidays: { day: string; name: string }[] }>('GET', '/attendance/holidays', undefined, token),
+  /** One-time link to the month as a PDF: open it in the browser. */
+  monthPdfUrl: async (token: string, month: string) => {
+    const r = await request<{ path: string }>('GET', `/attendance/month/pdf-link?month=${month}`, undefined, token);
+    return `${serverUrl}${r.path}`;
+  },
+  notices: (token: string) => request<{ notices: PhoneNotice[] }>('GET', '/notices', undefined, token),
+  noticeSeen: (token: string, id: string) => request<{ ok: true }>('POST', `/notices/${encodeURIComponent(id)}/seen`, {}, token),
   visits: (token: string) => request<PhoneVisits>('GET', '/visits', undefined, token),
   saveVisit: (token: string, body: { startTime: string; outcome: VisitOutcome; note?: string }) => request<PhoneVisits>('PUT', '/visits', body, token),
   safeCheckin: (token: string, kind: 'SAFE' | 'HOME') => request<{ ok: true }>('POST', '/checkin', { kind }, token),
