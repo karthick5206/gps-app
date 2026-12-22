@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import type { AttendanceDayDto, AttendanceLiveState, AttendanceRowDto, AttendanceStatus } from '@veetracer/shared';
 import { router } from 'expo-router';
-import { CalendarCheckIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react-native';
+import { CalendarCheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
-import { Card, Chips, EmptyState, ErrorBanner, Pill, SearchInput, Text } from '@/components/ui';
-import { addDays, hours, HALF_DAY, LIVE, localToday, STATUS, time } from '@/features/attendance/attendance-format';
+import { Button, Card, Chips, EmptyState, ErrorBanner, Pill, SearchInput, Text } from '@/components/ui';
+import type { AttendanceRequestDto } from '@veetracer/shared';
+import { addDays, dayKind, dayNotes, hours, HALF_DAY, LIVE, localToday, STATUS, time } from '@/features/attendance/attendance-format';
+import { useAuth } from '@/features/auth/auth';
 import { api, errorMessage } from '@/lib/api';
 import { SPACE, useColors } from '@/lib/theme';
 
@@ -29,12 +31,13 @@ const statusOf = (r: AttendanceRowDto) => (r.halfDay ? HALF : r.status);
 function PersonCard({ r, withDay }: { r: AttendanceRowDto; withDay?: boolean }) {
   const { t } = useTranslation();
   const c = useColors();
-  const s = r.halfDay ? HALF_DAY : STATUS[r.status];
+  const s = dayKind(r) ?? (r.halfDay ? HALF_DAY : STATUS[r.status]);
   const flags = [
     r.lateMin > 0 && t('+{{n}} min', { n: r.lateMin }),
     r.earlyMin > 0 && t('Left {{n}} min early', { n: r.earlyMin }),
     r.overtimeMin > 0 && t('OT {{n}} min', { n: r.overtimeMin }),
-    r.corrected && t('Corrected'),
+    r.corrected && !r.correctedByRequest && t('Corrected'),
+    ...dayNotes(r, t),
   ].filter(Boolean);
   return (
     <Card style={{ gap: 6 }} onPress={() => open(r)}>
@@ -105,6 +108,15 @@ export default function AttendanceScreen() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<string>(ALL);
   const [live, setLive] = useState<AttendanceLiveState | null>(null);
+  const { can } = useAuth();
+  // Requests waiting for a decision (servers before v1.39 answer 404: the button just shows no count).
+  const waiting = useQuery({
+    queryKey: ['attendance-requests', 'PENDING'],
+    queryFn: ({ signal }) => api.get<AttendanceRequestDto[]>('/attendance/requests', { status: 'PENDING' }, signal),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  const nWaiting = waiting.data?.length ?? 0;
 
   const board = useQuery({
     queryKey: ['attendance', tab === 'person' ? today : day],
@@ -154,6 +166,24 @@ export default function AttendanceScreen() {
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={
         <View style={{ gap: SPACE.sm, marginBottom: SPACE.xs }}>
+          {can('attendance') && !waiting.isError && (
+            <Button
+              title={nWaiting ? t('Staff requests: {{n}} waiting', { n: nWaiting }) : t('Staff requests and holidays')}
+              icon={InboxIcon}
+              variant={nWaiting ? 'primary' : 'outline'}
+              onPress={() => router.push('/attendance-requests')}
+            />
+          )}
+          {tab === 'day' && board.data?.holiday ? (
+            <Text size="sm" weight="600" style={{ color: '#db2777' }}>
+              {t('Holiday: {{name}}', { name: board.data.holiday })}
+            </Text>
+          ) : null}
+          {tab === 'day' && (board.data?.onLeave || board.data?.wfh) ? (
+            <Text size="xs" tone="muted">
+              {[board.data.onLeave ? t('On leave: {{n}}', { n: board.data.onLeave }) : null, board.data.wfh ? t('Work from home: {{n}}', { n: board.data.wfh }) : null].filter(Boolean).join(' · ')}
+            </Text>
+          ) : null}
           <Chips
             value={tab}
             onChange={(v) => {

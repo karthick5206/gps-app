@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Alert, Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Chips, ErrorBanner, Field, Pill, SectionTitle, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
-import { HALF_DAY, hours, OUTING_WORDS, STATUS, time } from '@/features/attendance/attendance-format';
+import { dayKind, dayNotes, HALF_DAY, hours, OUTING_WORDS, STATUS, time } from '@/features/attendance/attendance-format';
 import { useAddress } from '@/features/geocoding/use-address';
 import { api, errorMessage } from '@/lib/api';
 import { apiUrl } from '@/lib/config';
@@ -146,7 +146,8 @@ export default function AttendanceDayScreen() {
       </>
     );
   }
-  const s = r.halfDay ? HALF_DAY : STATUS[r.status];
+  const s = dayKind(r) ?? (r.halfDay ? HALF_DAY : STATUS[r.status]);
+  const notes = dayNotes(r, t);
   const figures: [string, number][] = [
     ['Worked', r.workedMin],
     ['Inside', r.onSiteMin],
@@ -169,7 +170,12 @@ export default function AttendanceDayScreen() {
             {[r.day, r.shift === 'Default' ? t('Default shift') : r.shift, r.branch].filter(Boolean).join(' · ')}
           </Text>
         </View>
-        {r.corrected && (
+        {notes.length > 0 && (
+          <Text size="sm" weight="600" style={{ color: s.color }}>
+            {[r.leave && !r.leave.half ? r.leave.name : null, ...notes].filter(Boolean).join(' · ')}
+          </Text>
+        )}
+        {r.corrected && !r.correctedByRequest && (
           <Text size="sm" tone="muted">
             {t('Corrected by hand')}
             {r.correctionNote ? `: ${r.correctionNote}` : ''}

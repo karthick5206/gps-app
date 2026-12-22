@@ -1,4 +1,4 @@
-import type { AttendanceLiveState, AttendanceStatus, OutingKind } from '@veetracer/shared';
+import type { AttendanceLiveState, AttendanceRowDto, AttendanceStatus, OutingKind } from '@veetracer/shared';
 
 export const STATUS: Record<AttendanceStatus, { label: string; color: string }> = {
   PRESENT: { label: 'Present', color: '#059669' },
@@ -9,6 +9,32 @@ export const STATUS: Record<AttendanceStatus, { label: string; color: string }> 
   UPCOMING: { label: 'Not started', color: '#64748b' },
 };
 export const HALF_DAY = { label: 'Half day', color: '#0284c7' };
+
+/**
+ * What the day really was, from the fields v1.40 added (older servers leave them out). A whole day of leave or a
+ * holiday still comes as DAY_OFF; this says which. Null = show the status as it is.
+ */
+export function dayKind(r: AttendanceRowDto): { label: string; color: string } | null {
+  if (r.leave && !r.leave.half) return { label: r.leave.code || r.leave.name, color: '#2563eb' };
+  if (r.holiday && r.status === 'DAY_OFF') return { label: 'Holiday', color: '#db2777' };
+  if (r.tour) return { label: 'On tour', color: '#0284c7' };
+  return null;
+}
+
+/** Extra notes for a day: half leave, work from home, permission, on duty, holiday work, corrected by request, Check In buttons. */
+export function dayNotes(r: AttendanceRowDto, t: (k: string, o?: Record<string, unknown>) => string): string[] {
+  return [
+    r.leave?.half && t('Half-day {{code}} ({{half}})', { code: r.leave.code || r.leave.name, half: r.leave.half === 'FIRST' ? t('first half') : t('second half') }),
+    r.leave && !r.leave.paid && !r.leave.half && t('Unpaid'),
+    r.wfh && t('Work from home'),
+    r.holiday && r.status !== 'DAY_OFF' && t('Worked on holiday: {{name}}', { name: r.holiday }),
+    r.holiday && r.status === 'DAY_OFF' && r.holiday,
+    !!r.permissionMin && t('Permission {{n}} min', { n: r.permissionMin }),
+    !!r.onDutyMin && t('On duty {{n}} min', { n: r.onDutyMin }),
+    r.correctedByRequest && t('Corrected by request'),
+    !!r.punches?.length && t('Check In button: {{n}}', { n: r.punches.length }),
+  ].filter((x): x is string => typeof x === 'string' && !!x);
+}
 export const LIVE: Record<AttendanceLiveState, { label: string; color: string }> = {
   INSIDE: { label: 'Inside', color: '#059669' },
   OUT: { label: 'Out now', color: '#e11d48' },

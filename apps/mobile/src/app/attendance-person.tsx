@@ -7,7 +7,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, u
 import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { Card, Chips, ErrorBanner, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
-import { addDays, HALF_DAY, hours, localToday, STATUS, time } from '@/features/attendance/attendance-format';
+import { addDays, dayKind, HALF_DAY, hours, localToday, STATUS, time } from '@/features/attendance/attendance-format';
 import { api, errorMessage } from '@/lib/api';
 import { SPACE, useColors, useScheme } from '@/lib/theme';
 
@@ -293,13 +293,13 @@ export default function AttendancePersonScreen() {
                 ))}
                 {calendarDays(range.from, range.to).map((d, i) => {
                   const r = d ? byDay.get(d) : undefined;
-                  const col = r ? (r.halfDay ? HALF_DAY.color : STATUS[r.status].color) : null;
+                  const col = r ? (dayKind(r)?.color ?? (r.halfDay ? HALF_DAY.color : STATUS[r.status].color)) : null;
                   return (
                     <Pressable
                       key={d ?? `e${i}`}
                       disabled={!r}
                       onPress={() => r && openDay(r)}
-                      accessibilityLabel={d && r ? `${d}: ${t(r.halfDay ? HALF_DAY.label : STATUS[r.status].label)}` : undefined}
+                      accessibilityLabel={d && r ? `${d}: ${t(dayKind(r)?.label ?? (r.halfDay ? HALF_DAY.label : STATUS[r.status].label))}` : undefined}
                       style={[styles.calCell, d ? { borderColor: col ? `${col}55` : c.border, backgroundColor: col ? `${col}1f` : 'transparent', borderStyle: r ? 'solid' : 'dashed' } : null]}
                     >
                       {d && (

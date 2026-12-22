@@ -2,7 +2,7 @@ import { Camera, GeoJSONSource, Layer, Map } from '@maplibre/maplibre-react-nati
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ALERT_TYPE_MAP, isDriverEventType, type AlertDto, type DriverEventDto } from '@veetracer/shared';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { CarIcon, CheckIcon, ScanFaceIcon, VideoIcon } from 'lucide-react-native';
+import { CarIcon, CheckIcon, InboxIcon, ScanFaceIcon, VideoIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Image, Pressable, ScrollView, View } from 'react-native';
@@ -109,7 +109,11 @@ export default function AlertScreen() {
             onPress={() => router.push({ pathname: '/video/[id]', params: { id: a.objectId, name: a.plateNumber || a.objectName, at: a.occurredAt } })}
           />
         )}
-        <Button title={t('Open vehicle')} icon={CarIcon} variant="outline" onPress={() => router.push(`/vehicle/${a.objectId}`)} />
+        {a.type === 'ATTENDANCE_REQUEST' ? (
+          can('attendance') && <Button title={t('Open staff requests')} icon={InboxIcon} onPress={() => router.push({ pathname: '/attendance-requests', params: { objectId: a.objectId } })} />
+        ) : (
+          <Button title={t('Open vehicle')} icon={CarIcon} variant="outline" onPress={() => router.push(`/vehicle/${a.objectId}`)} />
+        )}
 
         {a.status === 'NEW' && a.ackRequired && can('alerts', 'edit') && (
           <Card style={{ gap: SPACE.md }}>
