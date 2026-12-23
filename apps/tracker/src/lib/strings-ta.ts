@@ -404,6 +404,16 @@ export const ta: Strings = {
   photoNotesOff: 'இந்தக் கணக்கிற்குப் புகைப்படக் குறிப்புகள் அணைக்கப்பட்டுள்ளன.',
 
   // Messages from the server, which always answers in English
+  autoCheckInHint: 'பணியிடத்தை அடைந்ததும் தானாகவே செக்-இன் ஆகும்.',
+  startsIn: (t: string) => `${t}-ல் தொடங்கும்`,
+  moreRequestsTitle: 'மேலும் கோரிக்கைகள்',
+  moreHint: { ON_DUTY: 'வேலைக்காக சில மணி நேரம் வெளியே: வாடிக்கையாளர், வங்கி, தள விசிட்', TOUR: 'வேலைப் பயணத்தில் முழு நாட்கள் வெளியே', CORRECTION: 'போன் அணைந்திருந்தது, அல்லது முந்தைய நாளின் தவறான வருகை / புறப்பாடு நேரம்', ALL: 'நீங்கள் கேட்ட அனைத்தும், அவற்றின் முடிவுகள்' },
+  waitingApproval: 'ஒப்புதலுக்காக காத்திருக்கிறது',
+  moreWaiting: (n: number) => `+${n} மேலும் காத்திருக்கிறது`,
+  leaveLeftShort: 'மீதமுள்ள விடுப்பு',
+  nextHoliday: (name: string) => `அடுத்த விடுமுறை: ${name}`,
+  inDays: (n: number) => (n <= 0 ? 'இன்று' : n === 1 ? 'நாளை' : `${n} நாட்களில்`),
+  openAttendance: 'வருகையைத் திற',
   server: {
     'Person photos are switched off for this account.': 'இந்தக் கணக்கிற்கு நபர் படங்கள் அணைக்கப்பட்டுள்ளன.',
     'Photo notes are switched off for this account.': 'இந்தக் கணக்கிற்குப் புகைப்படக் குறிப்புகள் அணைக்கப்பட்டுள்ளன.',

@@ -2,7 +2,7 @@
   "expo": {
     "name": "VeeTrax Tracker",
     "slug": "veetrax-tracker",
-    "version": "1.9.0",
+    "version": "1.9.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "veetrax-tracker",
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.sasvata.veetrax.tracker",
-      "versionCode": 36,
+      "versionCode": 37,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0E5E57",

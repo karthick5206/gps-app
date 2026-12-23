@@ -404,6 +404,16 @@ export const hi: Strings = {
   photoNotesOff: 'इस खाते के लिए फ़ोटो नोट बंद हैं।',
 
   // Messages from the server, which always answers in English
+  autoCheckInHint: 'कार्यस्थल पर पहुँचते ही चेक-इन अपने आप हो जाता है।',
+  startsIn: (t: string) => `${t} में शुरू`,
+  moreRequestsTitle: 'और अनुरोध',
+  moreHint: { ON_DUTY: 'काम से कुछ घंटे बाहर: ग्राहक, बैंक, साइट विज़िट', TOUR: 'काम की यात्रा पर पूरे दिन बाहर', CORRECTION: 'फ़ोन बंद था, या पिछले दिन का गलत आने / जाने का समय', ALL: 'आपके सभी अनुरोध और उनके निर्णय' },
+  waitingApproval: 'मंज़ूरी का इंतज़ार',
+  moreWaiting: (n: number) => `+${n} और इंतज़ार में`,
+  leaveLeftShort: 'बची छुट्टी',
+  nextHoliday: (name: string) => `अगली छुट्टी: ${name}`,
+  inDays: (n: number) => (n <= 0 ? 'आज' : n === 1 ? 'कल' : `${n} दिन में`),
+  openAttendance: 'हाज़िरी खोलें',
   server: {
     'Person photos are switched off for this account.': 'इस खाते के लिए व्यक्ति की फ़ोटो बंद हैं।',
     'Photo notes are switched off for this account.': 'इस खाते के लिए फ़ोटो नोट बंद हैं।',

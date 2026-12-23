@@ -409,6 +409,17 @@ const en = {
   featuresLoadFailed: 'Could not load the features. Check the connection and try again.',
   photoNotesOff: 'Photo notes are switched off for this account.',
 
+  autoCheckInHint: 'You are checked in automatically when you reach your work site.',
+  startsIn: (t: string) => `Starts in ${t}`,
+  moreRequestsTitle: 'More requests',
+  moreHint: { ON_DUTY: 'A few hours away on work: client, bank, site visit', TOUR: 'Whole days away on work travel', CORRECTION: 'Phone was off, or wrong in / out time on a past day', ALL: 'Everything you asked for and the decisions' } as Record<'ON_DUTY' | 'TOUR' | 'CORRECTION' | 'ALL', string>,
+  waitingApproval: 'Waiting for approval',
+  moreWaiting: (n: number) => `+${n} more waiting`,
+  leaveLeftShort: 'Leave left',
+  nextHoliday: (name: string) => `Next holiday: ${name}`,
+  inDays: (n: number) => (n <= 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`),
+  openAttendance: 'Open attendance',
+
   // Messages from the server, which always answers in English: exact text → translation.
   server: {} as Record<string, string>,
 };

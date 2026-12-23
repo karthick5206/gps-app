@@ -168,7 +168,11 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
       ? S.wfhCardBody
       : a.tour
         ? S.onTourBody
-        : S.notCheckedIn;
+        : S.autoCheckInHint;
+  // Before the first check-in: how long until the shift starts, and an empty bar for the day ahead.
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const toStart = a.shiftStartMin !== undefined ? a.shiftStartMin - nowMin : null;
+  const before = !a.firstIn && shiftLen ? { starts: toStart !== null && toStart > 0 ? S.startsIn(hm(toStart)) : null, total: hm(shiftLen) } : null;
   return (
     <Card style={styles.card}>
       <View style={[styles.hero, { backgroundColor: heroBg }]}>
@@ -192,6 +196,15 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
           </View>
         ) : null}
         {progress ? <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf(hm(progress.worked), hm(progress.total))}</Text> : null}
+        {before ? (
+          <>
+            <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+            <View style={styles.heroTopRow}>
+              <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{before.starts ?? ''}</Text>
+              <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf('0 min', before.total)}</Text>
+            </View>
+          </>
+        ) : null}
         {now && a.firstIn && !checkedOut ? (
           <View style={styles.nowRow}>
             <View style={[styles.dot, { backgroundColor: now.dot }]} />

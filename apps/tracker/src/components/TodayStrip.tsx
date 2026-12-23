@@ -1,6 +1,7 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { ChevronRight } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, type PhoneAttendance } from '@/lib/api';
 import { getToken } from '@/lib/state';
 import { S } from '@/lib/strings';
@@ -48,7 +49,7 @@ export function TodayStrip({ a }: { a: PhoneAttendance | null }) {
     [S.shiftShort, shift],
   ];
   return (
-    <View style={[styles.row, { borderTopColor: c.divider }]}>
+    <Pressable accessibilityRole="button" accessibilityHint={S.openAttendance} onPress={() => router.navigate('/attendance')} style={({ pressed }) => [styles.row, { borderTopColor: c.divider, opacity: pressed ? 0.7 : 1 }]}>
       {cells.map(([label, value]) => (
         <View key={label} style={styles.cell} accessible accessibilityLabel={`${label}: ${value}`}>
           <Text style={[styles.label, { color: c.muted }]}>{label}</Text>
@@ -57,7 +58,8 @@ export function TodayStrip({ a }: { a: PhoneAttendance | null }) {
           </Text>
         </View>
       ))}
-    </View>
+      <ChevronRight color={c.muted} size={20} style={{ alignSelf: 'center' }} />
+    </Pressable>
   );
 }
 

@@ -1,12 +1,12 @@
 import { router, useFocusEffect } from 'expo-router';
-import { Briefcase, CalendarMinus, Clock3, House, PencilLine, Plane } from 'lucide-react-native';
+import { Briefcase, CalendarMinus, ChevronRight, Clock3, Ellipsis, House, ListChecks, PencilLine, Plane } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, ApiError, type PhoneRequest, type PhoneRequests, type RequestKind } from '@/lib/api';
 import { getToken } from '@/lib/state';
 import { S, serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
-import { Body, Card, Chip, Title, type Tone } from './ui';
+import { Card, Chip, Title, type Tone } from './ui';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayLabel = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
@@ -68,37 +68,44 @@ export function RequestRow({ r, today, onChange }: { r: PhoneRequest; today: str
   );
 }
 
-/**
- * Requests on the Attendance tab: big buttons to ask (leave, work from home, permission; on duty, on tour and fixing a
- * day under "More"), the leave left this year as tiles, and the latest two requests with "See all". Hidden on servers
- * without requests and when the company allows none of them.
- */
-export function RequestsCard() {
-  const c = useColors();
+/** The company's request settings and this person's requests, loaded whenever the tab gets focus. */
+function useRequests() {
   const [data, setData] = useState<PhoneRequests | null>(null);
-  const [more, setMore] = useState(false);
-
   const load = useCallback(async () => {
     const token = await getToken();
     if (!token) return;
     const next = await api.requests(token).catch(() => null);
     if (next) setData(next);
   }, []);
-
   useFocusEffect(
     useCallback(() => {
       void load();
     }, [load]),
   );
+  return data;
+}
+
+/**
+ * Requests on the Attendance tab: one row of big buttons (leave, work from home, permission and "More", which opens a
+ * sheet with on duty, on tour, fixing a day and My requests), then an amber strip when a request is waiting. Hidden on
+ * servers without requests and when the company allows none of them.
+ */
+export function RequestsCard() {
+  const c = useColors();
+  const data = useRequests();
+  const [sheet, setSheet] = useState(false);
 
   if (!data?.enabled) return null;
-  const open = (kind: RequestKind) => router.push({ pathname: '/request', params: { kind } });
+  const open = (kind: RequestKind) => {
+    setSheet(false);
+    router.push({ pathname: '/request', params: { kind } });
+  };
   const main: { kind: RequestKind; label: string; icon: typeof CalendarMinus; on: boolean }[] = [
-    { kind: 'LEAVE', label: S.askLeave, icon: CalendarMinus, on: data.leaveOn },
-    { kind: 'WFH', label: S.askWfh, icon: House, on: data.wfhOn },
-    { kind: 'PERMISSION', label: S.askPermission, icon: Clock3, on: data.permissionOn },
+    { kind: 'LEAVE', label: S.requestKind.LEAVE, icon: CalendarMinus, on: data.leaveOn },
+    { kind: 'WFH', label: S.requestKind.WFH, icon: House, on: data.wfhOn },
+    { kind: 'PERMISSION', label: S.requestKind.PERMISSION, icon: Clock3, on: data.permissionOn },
   ];
-  const extra: typeof main = [
+  const extra: (typeof main[number] & { kind: 'ON_DUTY' | 'TOUR' | 'CORRECTION' })[] = [
     { kind: 'ON_DUTY', label: S.askOnDuty, icon: Briefcase, on: !!data.onDutyOn },
     { kind: 'TOUR', label: S.askTour, icon: Plane, on: !!data.tourOn },
     { kind: 'CORRECTION', label: S.askCorrection, icon: PencilLine, on: !!data.correctionOn },
@@ -106,80 +113,114 @@ export function RequestsCard() {
   const shownMain = main.filter((b) => b.on);
   const shownExtra = extra.filter((b) => b.on);
   if (!shownMain.length && !shownExtra.length) return null;
-  // With few main buttons the others fit on the first row; else they wait behind "More".
-  const firstRow = shownMain.length + shownExtra.length <= 3 ? [...shownMain, ...shownExtra] : shownMain;
-  const second = firstRow.length === shownMain.length + shownExtra.length ? [] : shownExtra;
-  const limited = data.leaveOn ? data.leaveTypes.filter((t) => t.left !== null).slice(0, 6) : [];
-  // Waiting first, then the newest.
-  const latest = [...data.requests].sort((a, b) => Number(b.status === 'PENDING') - Number(a.status === 'PENDING') || b.createdAt.localeCompare(a.createdAt)).slice(0, 2);
+  const pending = data.requests.filter((r) => r.status === 'PENDING').sort((a, b) => a.fromDay.localeCompare(b.fromDay));
+  const first = pending[0];
 
-  const button = ({ kind, label, icon: Icon }: (typeof main)[number]) => (
-    <Pressable key={kind} accessibilityRole="button" onPress={() => open(kind)} style={({ pressed }) => [styles.ask, { borderColor: c.border, backgroundColor: pressed ? c.primarySoft : c.card }]}>
-      <Icon color={c.primary} size={24} />
+  const tile = (key: string, label: string, Icon: typeof CalendarMinus, onPress: () => void) => (
+    <Pressable key={key} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.ask, { borderColor: c.border, backgroundColor: pressed ? c.primarySoft : c.card }]}>
+      <View style={[styles.askIcon, { backgroundColor: c.primarySoft }]}>
+        <Icon color={c.primary} size={20} />
+      </View>
       <Text style={[styles.askText, { color: c.text }]} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
   );
+  const sheetRow = (key: string, Icon: typeof CalendarMinus, title: string, hint: string, onPress: () => void) => (
+    <Pressable key={key} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.sheetRow, { borderBottomColor: c.divider, opacity: pressed ? 0.7 : 1 }]}>
+      <View style={[styles.askIcon, { backgroundColor: c.primarySoft }]}>
+        <Icon color={c.primary} size={20} />
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[styles.what, { color: c.text }]}>{title}</Text>
+        <Text style={[styles.when, { color: c.muted }]}>{hint}</Text>
+      </View>
+      <ChevronRight color={c.muted} size={20} />
+    </Pressable>
+  );
 
   return (
     <>
-      <View style={styles.buttons}>{firstRow.map(button)}</View>
-      {second.length ? (
-        more ? (
-          <View style={styles.buttons}>{second.map(button)}</View>
-        ) : (
-          <Pressable accessibilityRole="button" onPress={() => setMore(true)} style={[styles.more, { borderColor: c.border, backgroundColor: c.card }]}>
-            <Text style={{ color: c.primary, fontWeight: '700', fontSize: 14 }}>{`${S.moreActions}: ${second.map((b) => b.label).join(' · ')}`}</Text>
-          </Pressable>
-        )
-      ) : null}
+      <View style={styles.buttons}>
+        {shownMain.map((b) => tile(b.kind, b.label, b.icon, () => open(b.kind)))}
+        {tile('MORE', S.moreActions, Ellipsis, () => setSheet(true))}
+      </View>
 
-      {limited.length ? (
-        <Card style={{ gap: 10 }}>
-          <Title>{S.leaveLeftTitle}</Title>
-          <View style={styles.tiles}>
-            {limited.map((t) => {
-              const perYear = data.balances.find((b) => b.leaveTypeId === t.id)?.perYear ?? t.daysPerYear;
-              return (
-                <View key={t.id} style={[styles.tile, { backgroundColor: c.primarySoft }]}>
-                  <Text style={[styles.tileN, { color: t.left! > 0 ? c.primary : c.muted }]}>{t.left}</Text>
-                  <Text style={[styles.tileL, { color: c.muted }]} numberOfLines={1}>
-                    {S.leaveOfTotal(t.code, perYear)}
-                  </Text>
-                </View>
-              );
-            })}
+      {first ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/requests')} style={({ pressed }) => [styles.waiting, { opacity: pressed ? 0.8 : 1 }]}>
+          <View style={styles.waitDot} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.what, { color: '#0F172A' }]} numberOfLines={1}>
+              {(() => {
+                const d = describeRequest(first);
+                return `${d.what} · ${d.when}`;
+              })()}
+            </Text>
+            <Text style={[styles.when, { color: '#92400E' }]}>{pending.length > 1 ? `${S.waitingApproval} · ${S.moreWaiting(pending.length - 1)}` : S.waitingApproval}</Text>
           </View>
-        </Card>
+          <Text style={{ color: c.primary, fontWeight: '700', fontSize: 14 }}>{S.seeAll}</Text>
+        </Pressable>
       ) : null}
 
-      <Card style={{ gap: 10 }}>
-        <View style={styles.head}>
-          <Title>{S.myRequests}</Title>
-          <View style={{ flex: 1 }} />
-          {data.requests.length ? (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/requests')} hitSlop={8}>
-              <Text style={{ color: c.primary, fontWeight: '700', fontSize: 14 }}>{S.seeAll}</Text>
-            </Pressable>
-          ) : null}
+      <Modal visible={sheet} transparent animationType="slide" onRequestClose={() => setSheet(false)}>
+        <Pressable accessibilityRole="button" accessibilityLabel={S.moreRequestsTitle} style={styles.backdrop} onPress={() => setSheet(false)} />
+        <View style={[styles.sheet, { backgroundColor: c.card }]}>
+          <View style={[styles.grab, { backgroundColor: c.border }]} />
+          <Title>{S.moreRequestsTitle}</Title>
+          {shownExtra.map((b) => sheetRow(b.kind, b.icon, b.label, S.moreHint[b.kind], () => open(b.kind)))}
+          {sheetRow('ALL', ListChecks, S.myRequests, S.moreHint.ALL, () => {
+            setSheet(false);
+            router.push('/requests');
+          })}
         </View>
-        {latest.length ? latest.map((r) => <RequestRow key={r.id} r={r} today={data.today} onChange={setData} />) : <Body muted>{S.noRequests}</Body>}
-      </Card>
+      </Modal>
     </>
+  );
+}
+
+/** Leave left this year in one compact row; types with nothing to take (0 of 0) are left out. Hidden when leave is off. */
+export function LeaveLeftCard() {
+  const c = useColors();
+  const data = useRequests();
+  if (!data?.enabled || !data.leaveOn) return null;
+  const items = data.leaveTypes
+    .map((t) => ({ t, perYear: data.balances.find((b) => b.leaveTypeId === t.id)?.perYear ?? t.daysPerYear }))
+    .filter(({ t, perYear }) => t.left !== null && !(t.left === 0 && !perYear));
+  if (!items.length) return null;
+  return (
+    <Card style={{ gap: 8 }}>
+      <Text style={[styles.small, { color: c.muted }]}>{S.leaveLeftShort}</Text>
+      <View style={styles.chips}>
+        {items.map(({ t, perYear }) => (
+          <View key={t.id} style={[styles.chip, { backgroundColor: c.primarySoft }]} accessible accessibilityLabel={`${t.name}: ${t.left}${perYear !== null ? ` / ${perYear}` : ''}`}>
+            <Text style={[styles.chipN, { color: t.left! > 0 ? c.primary : c.muted }]}>{t.left}</Text>
+            <Text style={[styles.chipL, { color: c.muted }]} numberOfLines={1}>
+              {S.leaveOfTotal(t.code, perYear)}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   buttons: { flexDirection: 'row', gap: 8 },
-  ask: { flex: 1, minHeight: 84, borderWidth: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6, paddingVertical: 10 },
-  askText: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
-  more: { minHeight: 44, borderWidth: 1, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tile: { flexGrow: 1, flexBasis: '30%', borderRadius: 10, padding: 10, gap: 2 },
-  tileN: { fontSize: 20, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  tileL: { fontSize: 12 },
+  ask: { flex: 1, minHeight: 88, borderWidth: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 4, paddingVertical: 10 },
+  askIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  askText: { fontSize: 13, fontWeight: '700', textAlign: 'center', lineHeight: 16 },
+  waiting: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#FCD34D', backgroundColor: '#FFFBEB', borderRadius: 14, padding: 12, minHeight: 56 },
+  waitDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#D97706' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.5)' },
+  sheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 28, gap: 4 },
+  grab: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 8 },
+  sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, minHeight: 60 },
+  small: { fontSize: 13, fontWeight: '700' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { flexGrow: 1, flexBasis: '28%', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' },
+  chipN: { fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  chipL: { fontSize: 12 },
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderTopWidth: 1, paddingTop: 10 },
   what: { fontSize: 15, fontWeight: '700' },
   when: { fontSize: 13 },
