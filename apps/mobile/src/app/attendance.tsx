@@ -295,8 +295,8 @@ export default function AttendanceScreen() {
           )}
           {tab === 'sheet' && period === 'custom' && (
             <View style={styles.row}>
-              <DateField label={t('From')} value={custom.from} maximumDate={fromYmd(custom.to)} onChange={(v) => setCustom((c0) => ({ ...c0, from: v }))} />
-              <DateField label={t('To')} value={custom.to} minimumDate={fromYmd(custom.from)} maximumDate={fromYmd(today)} onChange={(v) => setCustom((c0) => ({ ...c0, to: v }))} />
+              <DateField label={t('From')} value={custom.from} maximumDate={fromYmd(today)} onChange={(from) => setCustom((c0) => ({ from, to: c0.to < from ? from : c0.to > addDays(from, 61) ? addDays(from, 61) : c0.to }))} />
+              <DateField label={t('To')} value={custom.to} maximumDate={fromYmd(today)} onChange={(to) => setCustom((c0) => ({ to, from: c0.from > to ? to : c0.from < addDays(to, -61) ? addDays(to, -61) : c0.from }))} />
             </View>
           )}
           {tab === 'day' && hasLive && (

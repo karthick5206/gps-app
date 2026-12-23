@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { Card, Chips, ErrorBanner, Text } from '@/components/ui';
+import { DateField, fromYmd } from '@/components/pickers';
 import { useAuth } from '@/features/auth/auth';
 import { addDays, dayKind, HALF_DAY, hours, localToday, STATUS, time } from '@/features/attendance/attendance-format';
 import { api, errorMessage } from '@/lib/api';
@@ -16,8 +17,12 @@ import { SPACE, useColors, useScheme } from '@/lib/theme';
  * plain-language summary, a calendar, hours each day; with the Advanced attendance insights add-on also comparisons,
  * the days split, late by weekday, time away and the 12-month trend. Longer periods and downloads are on the web.
  */
-type Period = 'this' | 'last' | '30' | '90';
-const rangeOf = (p: Period, today: string) => {
+type Period = 'this' | 'last' | '30' | '90' | 'custom';
+/** Longest custom range: the server allows 62 days for one person, a year with Advanced attendance insights. */
+const MAX_DAYS = 62;
+const MAX_DAYS_PLUS = 366;
+const rangeOf = (p: Period, today: string, custom: { from: string; to: string }) => {
+  if (p === 'custom') return custom;
   if (p === 'this') return { from: `${today.slice(0, 8)}01`, to: today };
   if (p === '30') return { from: addDays(today, -29), to: today };
   if (p === '90') return { from: addDays(today, -89), to: today };
@@ -186,14 +191,20 @@ export default function AttendancePersonScreen() {
   const plus = !!me?.company.features?.includes('attendanceInsightsPlus');
   const today = localToday();
   const [period, setPeriod] = useState<Period>('this');
-  const range = rangeOf(period, today);
+  const [custom, setCustom] = useState({ from: `${today.slice(0, 8)}01`, to: today });
+  const maxDays = plus ? MAX_DAYS_PLUS : MAX_DAYS;
+  // Keeps the custom range valid and within the limit (moving one end pulls the other along).
+  const setFrom = (from: string) => setCustom((c0) => ({ from, to: c0.to < from ? from : c0.to > addDays(from, maxDays - 1) ? addDays(from, maxDays - 1) : c0.to }));
+  const setTo = (to: string) => setCustom((c0) => ({ to, from: c0.from > to ? to : c0.from < addDays(to, -(maxDays - 1)) ? addDays(to, -(maxDays - 1)) : c0.from }));
+  const range = rangeOf(period, today, custom);
+  const long = period === '90' || (period === 'custom' && custom.from < addDays(custom.to, -(MAX_DAYS - 1)));
   const prev = previousRange(range.from, range.to);
   const trend = trendRange(today);
   const sheet = (from: string, to: string, signal: AbortSignal) => api.get<AttendanceRowDto[]>('/attendance/timesheet', { from, to, objectId }, signal);
   const q = useQuery({ queryKey: ['attendance-person', objectId, range.from, range.to], queryFn: ({ signal }) => sheet(range.from, range.to, signal), enabled: !!objectId });
   const before = useQuery({ queryKey: ['attendance-person', objectId, prev.from, prev.to], queryFn: ({ signal }) => sheet(prev.from, prev.to, signal), enabled: plus && !!objectId, staleTime: 5 * 60_000 });
   const year = useQuery({ queryKey: ['attendance-person', objectId, trend.from, trend.to], queryFn: ({ signal }) => sheet(trend.from, trend.to, signal), enabled: plus && !!objectId, staleTime: 10 * 60_000 });
-  const team = useQuery({ queryKey: ['attendance-sheet', range.from, range.to], queryFn: ({ signal }) => api.get<AttendanceRowDto[]>('/attendance/timesheet', range, signal), enabled: plus && period !== '90', staleTime: 5 * 60_000 });
+  const team = useQuery({ queryKey: ['attendance-sheet', range.from, range.to], queryFn: ({ signal }) => api.get<AttendanceRowDto[]>('/attendance/timesheet', range, signal), enabled: plus && !long, staleTime: 5 * 60_000 });
   const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: ({ signal }) => api.get<AttendanceSettingsDto>('/attendance/settings', undefined, signal), retry: false });
 
   const rows = useMemo(() => (q.data ?? []).filter((r) => r.objectId === objectId).sort((a, b) => a.day.localeCompare(b.day)), [q.data, objectId]);
@@ -237,8 +248,20 @@ export default function AttendancePersonScreen() {
           { value: 'last', label: t('Last month') },
           { value: '30', label: t('Last 30 days') },
           ...(plus ? [{ value: '90' as Period, label: t('Last 3 months') }] : []),
+          { value: 'custom', label: t('Custom') },
         ]}
       />
+      {period === 'custom' && (
+        <View style={{ gap: 4 }}>
+          <View style={{ flexDirection: 'row', gap: SPACE.sm }}>
+            <DateField label={t('From')} value={custom.from} maximumDate={fromYmd(today)} onChange={setFrom} />
+            <DateField label={t('To')} value={custom.to} maximumDate={fromYmd(today)} onChange={setTo} />
+          </View>
+          <Text size="xs" tone="muted">
+            {plus ? t('Up to one year.') : t('Up to {{n}} days. Longer periods are part of Advanced attendance insights.', { n: MAX_DAYS })}
+          </Text>
+        </View>
+      )}
       <Text size="xs" tone="muted">
         {range.from} – {range.to}
       </Text>
