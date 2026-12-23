@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import type { AttendanceDayDto, AttendanceLiveState, AttendanceRowDto, AttendanceStatus } from '@veetracer/shared';
 import { router } from 'expo-router';
-import { CalendarCheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon } from 'lucide-react-native';
+import * as SecureStore from 'expo-secure-store';
+import { CalendarCheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, MegaphoneIcon } from 'lucide-react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { PickerSheet } from '@/components/PickerSheet';
@@ -40,6 +41,10 @@ const SORTS: Record<Sort, (a: AttendanceRowDto, b: AttendanceRowDto) => number> 
 };
 const ALL = 'ALL';
 const HALF = 'HALF_DAY';
+
+/** The filters kept on this phone between visits (not the day: that always opens on today). */
+const FILTERS_KEY = 'vt.attendance.filters';
+interface SavedFilters { tab?: Tab; period?: Period; custom?: { from: string; to: string }; branch?: string | null; shift?: string | null; site?: string | null; show?: string[]; sort?: Sort }
 
 const rangeOf = (p: Period, today: string, custom: { from: string; to: string }): { from: string; to: string } => {
   if (p === 'custom') return custom;
@@ -147,6 +152,31 @@ export default function AttendanceScreen() {
     else setIosDay((o) => !o);
   };
   const { can } = useAuth();
+  // Remember the filters: read once, then save on every change (after the read, so it never overwrites them with defaults).
+  const loaded = useRef(false);
+  useEffect(() => {
+    SecureStore.getItemAsync(FILTERS_KEY)
+      .then((raw) => {
+        const f = raw ? (JSON.parse(raw) as SavedFilters) : {};
+        if (f.tab) setTab(f.tab);
+        if (f.period) setPeriod(f.period);
+        if (f.custom?.from && f.custom.to) setCustom(f.custom);
+        if (f.branch !== undefined) setBranch(f.branch);
+        if (f.shift !== undefined) setShift(f.shift);
+        if (f.site !== undefined) setSite(f.site);
+        if (Array.isArray(f.show)) setShow(f.show.filter((k) => SHOW.some((x) => x.key === k)));
+        if (f.sort && f.sort in SORTS) setSort(f.sort);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        loaded.current = true;
+      });
+  }, []);
+  useEffect(() => {
+    if (!loaded.current) return;
+    const f: SavedFilters = { tab, period, custom, branch, shift, site, show, sort };
+    SecureStore.setItemAsync(FILTERS_KEY, JSON.stringify(f)).catch(() => undefined);
+  }, [tab, period, custom, branch, shift, site, show, sort]);
   // Requests waiting for a decision (servers before v1.39 answer 404: the button just shows no count).
   const waiting = useQuery({
     queryKey: ['attendance-requests', 'PENDING'],
@@ -231,12 +261,16 @@ export default function AttendanceScreen() {
       ListHeaderComponent={
         <View style={{ gap: SPACE.sm, marginBottom: SPACE.xs }}>
           {can('attendance') && !waiting.isError && (
-            <Button
-              title={nWaiting ? t('Staff requests: {{n}} waiting', { n: nWaiting }) : t('Staff requests and holidays')}
-              icon={InboxIcon}
-              variant={nWaiting ? 'primary' : 'outline'}
-              onPress={() => router.push('/attendance-requests')}
-            />
+            <View style={styles.row}>
+              <Button
+                title={nWaiting ? t('Requests: {{n}} waiting', { n: nWaiting }) : t('Requests and holidays')}
+                icon={InboxIcon}
+                variant={nWaiting ? 'primary' : 'outline'}
+                onPress={() => router.push('/attendance-requests')}
+                style={{ flex: 1 }}
+              />
+              <Button title={t('Notices')} icon={MegaphoneIcon} variant="outline" onPress={() => router.push('/staff-notices')} />
+            </View>
           )}
           {tab === 'day' && board.data?.holiday ? (
             <Text size="sm" weight="600" style={{ color: '#db2777' }}>

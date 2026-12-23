@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { REQUEST_KIND_LABELS, type AttendanceRequestDto, type AttendanceRequestKind, type CompanyHolidayDto, type PersonLeaveBalancesDto } from '@veetracer/shared';
-import { useLocalSearchParams } from 'expo-router';
-import { CalendarCheckIcon, CheckIcon, PartyPopperIcon, XIcon } from 'lucide-react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { CalendarCheckIcon, CheckIcon, MegaphoneIcon, PartyPopperIcon, PlusIcon, XIcon } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, View } from 'react-native';
@@ -186,6 +186,12 @@ export default function AttendanceRequestsScreen() {
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={
         <View style={{ gap: SPACE.sm, marginBottom: SPACE.xs }}>
+          {can('attendance', 'edit') && (
+            <View style={styles.row}>
+              <Button title={t('Add for staff')} icon={PlusIcon} variant="outline" onPress={() => router.push('/attendance-add')} style={{ flex: 1 }} />
+              <Button title={t('Notices')} icon={MegaphoneIcon} variant="outline" onPress={() => router.push('/staff-notices')} style={{ flex: 1 }} />
+            </View>
+          )}
           <Chips
             value={tab}
             onChange={setTab}

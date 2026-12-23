@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { PersonLeaveBalancesDto } from '@veetracer/shared';
 import { calendarDays, change, employeeStats, employeeSummary, monthlyTrend, previousRange, teamFigures, trendRange, type AttendanceRowDto, type AttendanceSettingsDto } from '@veetracer/shared';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -205,6 +206,13 @@ export default function AttendancePersonScreen() {
   const before = useQuery({ queryKey: ['attendance-person', objectId, prev.from, prev.to], queryFn: ({ signal }) => sheet(prev.from, prev.to, signal), enabled: plus && !!objectId, staleTime: 5 * 60_000 });
   const year = useQuery({ queryKey: ['attendance-person', objectId, trend.from, trend.to], queryFn: ({ signal }) => sheet(trend.from, trend.to, signal), enabled: plus && !!objectId, staleTime: 10 * 60_000 });
   const team = useQuery({ queryKey: ['attendance-sheet', range.from, range.to], queryFn: ({ signal }) => api.get<AttendanceRowDto[]>('/attendance/timesheet', range, signal), enabled: plus && !long, staleTime: 5 * 60_000 });
+  const leave = useQuery({
+    queryKey: ['leave-balances', objectId],
+    queryFn: ({ signal }) => api.get<PersonLeaveBalancesDto[]>('/attendance/leave-balances', { objectId }, signal),
+    enabled: !!objectId,
+    retry: false,
+  });
+  const balances = (leave.data?.[0]?.balances ?? []).filter((b) => b.perYear !== null || b.used > 0 || b.pending > 0);
   const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: ({ signal }) => api.get<AttendanceSettingsDto>('/attendance/settings', undefined, signal), retry: false });
 
   const rows = useMemo(() => (q.data ?? []).filter((r) => r.objectId === objectId).sort((a, b) => a.day.localeCompare(b.day)), [q.data, objectId]);
@@ -265,6 +273,26 @@ export default function AttendancePersonScreen() {
       <Text size="xs" tone="muted">
         {range.from} – {range.to}
       </Text>
+      {balances.length > 0 && (
+        <Card style={{ gap: 8 }}>
+          <Text weight="600">{t('Leave left ({{year}})', { year: leave.data![0].year.label })}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.sm }}>
+            {balances.map((b) => (
+              <View key={b.leaveTypeId} style={{ minWidth: 92, flexGrow: 1, gap: 2 }}>
+                <Text size="xs" tone="muted" numberOfLines={1}>
+                  {b.name}
+                </Text>
+                <Text weight="700">{b.left === null ? t('{{n}} taken', { n: b.used }) : t('{{left}} of {{of}}', { left: b.left, of: (b.perYear ?? 0) + b.adjusted })}</Text>
+                {b.pending > 0 && (
+                  <Text size="xs" style={{ color: '#d97706' }}>
+                    {t('{{n}} waiting', { n: b.pending })}
+                  </Text>
+                )}
+              </View>
+            ))}
+          </View>
+        </Card>
+      )}
       {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
       {q.isPending ? (
         <ActivityIndicator style={{ margin: SPACE.xl }} />
