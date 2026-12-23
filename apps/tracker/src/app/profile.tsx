@@ -1,7 +1,10 @@
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { WEB_URL } from '@/components/HomeMenu';
 import { Row, Section } from '@/components/ui';
 import { ProfilePhoto } from '@/components/ProfilePhoto';
+import { ApiError } from '@/lib/api';
+import { deleteAccount } from '@/lib/control';
 import { APP_VERSION } from '@/lib/device';
 import { photoFeatures, store, useStoreVersion } from '@/lib/state';
 import { S } from '@/lib/strings';
@@ -14,6 +17,25 @@ export default function ProfileScreen() {
   useStoreVersion();
   const c = useColors();
   const session = store.session();
+  const [deleting, setDeleting] = useState(false);
+
+  // Asked once, done in the app with the phone's own sign-in (no second code): App Store 5.1.1(v).
+  const confirmDelete = () =>
+    Alert.alert(S.deleteAccountTitle, S.deleteAccountBody, [
+      { text: S.cancel, style: 'cancel' },
+      {
+        text: S.deleteAccountConfirm,
+        style: 'destructive',
+        onPress: () => {
+          setDeleting(true);
+          deleteAccount().catch((e: unknown) => {
+            setDeleting(false);
+            Alert.alert(S.deleteAccountFailed, e instanceof ApiError ? e.message : String((e as Error)?.message ?? e));
+          });
+        },
+      },
+    ]);
+  const openWeb = (path: string) => void Linking.openURL(`${WEB_URL}${path}`).catch(() => undefined);
 
   return (
     <ScrollView style={{ backgroundColor: c.background }} contentContainerStyle={styles.scroll}>
@@ -42,13 +64,23 @@ export default function ProfileScreen() {
         </Section>
       ) : null}
 
+      {/* Rare and permanent, so here rather than in the quick menu. Deleted in the app; the web page stays as another way. */}
+      {session ? (
+        <Pressable
+          onPress={confirmDelete}
+          disabled={deleting}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.deleteButton, { borderColor: c.danger, opacity: pressed || deleting ? 0.6 : 1 }]}
+        >
+          {deleting ? <ActivityIndicator color={c.danger} /> : <Text style={[styles.deleteText, { color: c.danger }]}>{S.deleteAccount}</Text>}
+        </Pressable>
+      ) : null}
       <View style={styles.legal}>
-        <Text style={[styles.legalLink, { color: c.muted }]} onPress={() => Linking.openURL(`${WEB_URL}/privacy`).catch(() => undefined)}>
+        <Text style={[styles.legalLink, { color: c.muted }]} onPress={() => openWeb('/privacy')}>
           {S.privacyPolicy}
         </Text>
-        {/* Rare and permanent, so here rather than in the quick menu. Opens the web page that explains and does it. */}
-        <Text style={[styles.legalLink, { color: c.danger }]} onPress={() => Linking.openURL(`${WEB_URL}/delete-account`).catch(() => undefined)}>
-          {S.deleteAccount}
+        <Text style={[styles.legalLink, { color: c.muted }]} onPress={() => openWeb('/delete-account')}>
+          {S.deleteOnWeb}
         </Text>
       </View>
       <Text style={[styles.version, { color: c.muted }]}>{`${S.version} ${APP_VERSION}`}</Text>
@@ -61,6 +93,8 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 14, paddingBottom: 40 },
   who: { alignItems: 'center', gap: 6, paddingVertical: 8 },
   name: { fontSize: 19, fontWeight: '800', textAlign: 'center' },
+  deleteButton: { borderWidth: 1, borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 8 },
+  deleteText: { fontSize: 16, fontWeight: '700' },
   legal: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, columnGap: 20, marginTop: 4 },
   legalLink: { fontSize: 13, textDecorationLine: 'underline' },
   version: { fontSize: 12, textAlign: 'center' },

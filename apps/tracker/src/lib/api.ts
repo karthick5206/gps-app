@@ -398,7 +398,10 @@ export const api = {
   photoFeatures: (token: string) => request<PhotoFeatures>('GET', '/photo-features', undefined, token),
   setPhotoFeatures: (token: string, change: Partial<Pick<PhotoFeatures, 'personPhotos' | 'photoNotes'>>) => request<PhotoFeatures>('PUT', '/photo-features', change, token),
   signOut: (token: string) => request<{ ok: true }>('POST', '/signout', undefined, token),
+  /** Delete account (App Store 5.1.1(v)): the phone's own account, or only this phone and its history in a company / shared account. */
+  deleteAccount: (token: string) => request<{ ok: true; scope: 'account' | 'phone' }>('POST', '/account/delete', { confirm: 'DELETE' }, token),
   diagnostics: (body: { appVersion: string; platform: string; device: string; nativeCrash: string | null; jsCrash: string | null }) =>
     request<{ ok: true }>('POST', '/diagnostics', body),
-};import { APP_VERSION } from './device';
+};
+import { APP_VERSION } from './device';
 

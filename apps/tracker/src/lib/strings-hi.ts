@@ -55,6 +55,13 @@ export const hi: Strings = {
   openVeetrax: 'VeeTrax खोलें',
   privacyPolicy: 'निजता नीति',
   deleteAccount: 'खाता और डेटा हटाएँ',
+  deleteAccountTitle: 'खाता और डेटा हटाएँ?',
+  deleteAccountBody:
+    'यह फ़ोन VeeTrax से हटा दिया जाएगा और इसका लोकेशन इतिहास मिटा दिया जाएगा। अगर इस फ़ोन का अपना निजी खाता है, तो पूरा खाता और उसका सारा डेटा भी हटा दिया जाएगा।\n\nकंपनी खाता अपने रिकॉर्ड, जैसे हाज़िरी, रखता है। ट्रैकिंग अभी रुक जाएगी और इसे वापस नहीं किया जा सकता।',
+  deleteAccountConfirm: 'हटाएँ',
+  deleteAccountFailed: 'खाता हटाया नहीं जा सका',
+  accountDeleted: 'आपका खाता और डेटा हटा दिया गया।',
+  deleteOnWeb: 'इसके बजाय वेबसाइट पर हटाएँ',
   version: 'वर्ज़न',
   languageTitle: 'भाषा',
 
