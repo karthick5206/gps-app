@@ -2,9 +2,12 @@ import { useQuery } from '@tanstack/react-query';
 import type { AttendanceDayDto, AttendanceLiveState, AttendanceRowDto, AttendanceStatus } from '@veetracer/shared';
 import { router } from 'expo-router';
 import { CalendarCheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon } from 'lucide-react-native';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { PickerSheet } from '@/components/PickerSheet';
+import { DateField, fromYmd, SelectField, toYmd } from '@/components/pickers';
 import { Button, Card, Chips, EmptyState, ErrorBanner, Pill, SearchInput, Text } from '@/components/ui';
 import type { AttendanceRequestDto } from '@veetracer/shared';
 import { addDays, dayKind, dayNotes, hours, HALF_DAY, LIVE, localToday, STATUS, time } from '@/features/attendance/attendance-format';
@@ -13,11 +16,33 @@ import { api, errorMessage } from '@/lib/api';
 import { SPACE, useColors } from '@/lib/theme';
 
 type Tab = 'day' | 'sheet' | 'person';
-type Period = 'week' | 'month' | 'last';
+type Period = 'week' | 'month' | 'last' | 'custom';
+type Sort = 'name' | 'in' | 'worked' | 'late';
+/** "Show only" filters: each keeps the rows it matches (several = any of them). */
+const SHOW: { key: string; label: string; test: (r: AttendanceRowDto) => boolean }[] = [
+  { key: 'late', label: 'Late', test: (r) => r.lateMin > 0 },
+  { key: 'early', label: 'Left early', test: (r) => r.earlyMin > 0 },
+  { key: 'ot', label: 'Overtime', test: (r) => r.overtimeMin > 0 },
+  { key: 'unexplained', label: 'Unexplained time', test: (r) => r.unexplainedMin > 0 },
+  { key: 'noSelfie', label: 'No selfie', test: (r) => !!r.selfieMissing },
+  { key: 'leave', label: 'On leave', test: (r) => !!r.leave },
+  { key: 'wfh', label: 'Work from home', test: (r) => !!r.wfh },
+  { key: 'holiday', label: 'Holiday', test: (r) => !!r.holiday },
+  { key: 'tour', label: 'On duty / tour', test: (r) => !!r.tour || !!r.onDutyMin },
+  { key: 'permission', label: 'Permission', test: (r) => !!r.permissionMin },
+  { key: 'corrected', label: 'Corrected', test: (r) => r.corrected || !!r.correctedByRequest },
+];
+const SORTS: Record<Sort, (a: AttendanceRowDto, b: AttendanceRowDto) => number> = {
+  name: (a, b) => a.name.localeCompare(b.name) || b.day.localeCompare(a.day),
+  in: (a, b) => (a.firstIn ?? '9').localeCompare(b.firstIn ?? '9'),
+  worked: (a, b) => b.workedMin - a.workedMin,
+  late: (a, b) => b.lateMin - a.lateMin,
+};
 const ALL = 'ALL';
 const HALF = 'HALF_DAY';
 
-const rangeOf = (p: Period, today: string): { from: string; to: string } => {
+const rangeOf = (p: Period, today: string, custom: { from: string; to: string }): { from: string; to: string } => {
+  if (p === 'custom') return custom;
   if (p === 'week') return { from: addDays(today, -6), to: today };
   if (p === 'month') return { from: `${today.slice(0, 8)}01`, to: today };
   const end = addDays(`${today.slice(0, 8)}01`, -1);
@@ -108,6 +133,19 @@ export default function AttendanceScreen() {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<string>(ALL);
   const [live, setLive] = useState<AttendanceLiveState | null>(null);
+  const [custom, setCustom] = useState({ from: addDays(today, -13), to: today });
+  const [branch, setBranch] = useState<string | null>(null);
+  const [shift, setShift] = useState<string | null>(null);
+  const [site, setSite] = useState<string | null>(null);
+  const [show, setShow] = useState<string[]>([]);
+  const [sort, setSort] = useState<Sort>('name');
+  const [sheet2, setSheet2] = useState<'branch' | 'shift' | 'site' | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [iosDay, setIosDay] = useState(false);
+  const pickDay = () => {
+    if (Platform.OS === 'android') DateTimePickerAndroid.open({ value: fromYmd(day), mode: 'date', maximumDate: fromYmd(today), onChange: (e, d) => e.type === 'set' && d && setDay(toYmd(d)) });
+    else setIosDay((o) => !o);
+  };
   const { can } = useAuth();
   // Requests waiting for a decision (servers before v1.39 answer 404: the button just shows no count).
   const waiting = useQuery({
@@ -125,7 +163,7 @@ export default function AttendanceScreen() {
     enabled: tab === 'day' || tab === 'person',
     refetchInterval: 60_000,
   });
-  const range = rangeOf(period, today);
+  const range = rangeOf(period, today, custom);
   const sheet = useQuery({
     queryKey: ['attendance-sheet', range.from, range.to],
     queryFn: ({ signal }) => api.get<AttendanceRowDto[]>('/attendance/timesheet', range, signal),
@@ -145,10 +183,36 @@ export default function AttendanceScreen() {
     return n;
   }, [rows, tab]);
   const hasLive = Object.keys(liveCounts).length > 0;
+  // Choices for the Branch / Shift / Site pickers come from the rows themselves.
+  const choices = useMemo(() => {
+    const of = (f: (r: AttendanceRowDto) => string | null) => [...new Set(rows.map(f).filter((x): x is string => !!x))].sort().map((v) => ({ value: v, label: v }));
+    return { branch: of((r) => r.branch), shift: of((r) => r.shift), site: of((r) => r.site) };
+  }, [rows]);
+  const tests = SHOW.filter((x) => show.includes(x.key));
+  const nFilters = (branch ? 1 : 0) + (shift ? 1 : 0) + (site ? 1 : 0) + show.length;
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return rows.filter((r) => (tab === 'person' || status === ALL || statusOf(r) === status) && (!live || tab !== 'day' || r.state === live) && (!s || r.name.toLowerCase().includes(s)));
-  }, [rows, q, status, live, tab]);
+    const list = rows.filter(
+      (r) =>
+        (tab === 'person' || status === ALL || statusOf(r) === status) &&
+        (!live || tab !== 'day' || r.state === live) &&
+        (!branch || r.branch === branch) &&
+        (!shift || r.shift === shift) &&
+        (!site || r.site === site) &&
+        (tab === 'person' || !tests.length || tests.some((x) => x.test(r))) &&
+        (!s || [r.name, r.branch, r.site, r.shift].some((v) => v?.toLowerCase().includes(s))),
+    );
+    return tab === 'person' ? list : [...list].sort(SORTS[sort]);
+  }, [rows, q, status, live, tab, branch, shift, site, tests, sort]);
+  const clearFilters = () => {
+    setBranch(null);
+    setShift(null);
+    setSite(null);
+    setShow([]);
+    setStatus(ALL);
+    setLive(null);
+    setQ('');
+  };
   const off = tab === 'day' && board.data && !board.data.enabled;
 
   const options = [
@@ -201,7 +265,11 @@ export default function AttendanceScreen() {
               <Pressable accessibilityRole="button" accessibilityLabel={t('Previous day')} hitSlop={8} onPress={() => setDay(addDays(day, -1))} style={styles.dateBtn}>
                 <ChevronLeftIcon size={22} color={c.foreground} />
               </Pressable>
-              <Text weight="600">{day === today ? t('Today') : day}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Choose a date')} onPress={pickDay} style={styles.dateBtn}>
+                <Text weight="600" style={{ textDecorationLine: 'underline' }}>
+                  {day === today ? t('Today') : fromYmd(day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                </Text>
+              </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={t('Next day')} hitSlop={8} disabled={day >= today} onPress={() => setDay(addDays(day, 1))} style={[styles.dateBtn, { opacity: day >= today ? 0.3 : 1 }]}>
                 <ChevronRightIcon size={22} color={c.foreground} />
               </Pressable>
@@ -218,8 +286,18 @@ export default function AttendanceScreen() {
                 { value: 'week', label: t('Last 7 days') },
                 { value: 'month', label: t('This month') },
                 { value: 'last', label: t('Last month') },
+                { value: 'custom', label: t('Custom') },
               ]}
             />
+          )}
+          {tab === 'day' && iosDay && Platform.OS === 'ios' && (
+            <DateTimePicker value={fromYmd(day)} mode="date" display="inline" maximumDate={fromYmd(today)} onChange={(_, d) => d && setDay(toYmd(d))} />
+          )}
+          {tab === 'sheet' && period === 'custom' && (
+            <View style={styles.row}>
+              <DateField label={t('From')} value={custom.from} maximumDate={fromYmd(custom.to)} onChange={(v) => setCustom((c0) => ({ ...c0, from: v }))} />
+              <DateField label={t('To')} value={custom.to} minimumDate={fromYmd(custom.from)} maximumDate={fromYmd(today)} onChange={(v) => setCustom((c0) => ({ ...c0, to: v }))} />
+            </View>
           )}
           {tab === 'day' && hasLive && (
             <View style={{ gap: 6 }}>
@@ -253,7 +331,76 @@ export default function AttendanceScreen() {
               </View>
             </View>
           )}
-          {rows.length > 0 && <SearchInput value={q} onChangeText={setQ} placeholder={t('Search staff')} accessibilityLabel={t('Search staff')} />}
+          {rows.length > 0 && <SearchInput value={q} onChangeText={setQ} placeholder={t('Search name, branch, site or shift')} accessibilityLabel={t('Search staff')} />}
+          {rows.length > 0 && tab !== 'person' && (
+            <View style={styles.row}>
+              <Button
+                title={nFilters ? t('Filters ({{n}})', { n: nFilters }) : t('More filters')}
+                variant={nFilters ? 'primary' : 'outline'}
+                onPress={() => setMoreOpen((o) => !o)}
+                style={{ flex: 1 }}
+              />
+              {(nFilters > 0 || status !== ALL || live || q) && <Button title={t('Clear all')} variant="ghost" onPress={clearFilters} />}
+            </View>
+          )}
+          {moreOpen && rows.length > 0 && tab !== 'person' && (
+            <View style={[styles.panel, { borderColor: c.border, backgroundColor: c.card }]}>
+              <View style={styles.row}>
+                {choices.branch.length > 1 && <SelectField label={t('Branch')} value={branch ?? t('All')} onPress={() => setSheet2('branch')} />}
+                {choices.shift.length > 1 && <SelectField label={t('Shift')} value={shift ?? t('All')} onPress={() => setSheet2('shift')} />}
+              </View>
+              {choices.site.length > 1 && <SelectField label={t('Work site')} value={site ?? t('All')} onPress={() => setSheet2('site')} style={{ flex: 0 }} />}
+              <Text size="sm" weight="500">
+                {t('Show only')}
+              </Text>
+              <View style={styles.wrap}>
+                {SHOW.map((x) => {
+                  const on = show.includes(x.key);
+                  const n = rows.filter(x.test).length;
+                  return (
+                    <Pressable
+                      key={x.key}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: on }}
+                      onPress={() => setShow((s0) => (on ? s0.filter((k) => k !== x.key) : [...s0, x.key]))}
+                      style={[styles.toggle, { borderColor: on ? c.primary : c.border, backgroundColor: on ? `${c.primary}1f` : 'transparent', opacity: n || on ? 1 : 0.45 }]}
+                    >
+                      <Text size="xs" weight="600" style={{ color: on ? c.primary : c.foreground }}>
+                        {t(x.label)} · {n}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text size="sm" weight="500">
+                {t('Sort by')}
+              </Text>
+              <Chips
+                value={sort}
+                onChange={setSort}
+                options={[
+                  { value: 'name', label: t('Name') },
+                  { value: 'in', label: t('First in') },
+                  { value: 'worked', label: t('Hours worked') },
+                  { value: 'late', label: t('Most late') },
+                ]}
+              />
+            </View>
+          )}
+          {nFilters > 0 && (
+            <Text size="xs" tone="muted">
+              {t('Showing {{n}} of {{of}}', { n: shown.length, of: rows.length })}
+            </Text>
+          )}
+          <PickerSheet
+            open={sheet2 !== null}
+            title={sheet2 === 'branch' ? t('Branch') : sheet2 === 'shift' ? t('Shift') : t('Work site')}
+            allLabel={t('All')}
+            options={sheet2 ? choices[sheet2] : []}
+            value={sheet2 === 'branch' ? branch : sheet2 === 'shift' ? shift : site}
+            onChange={(v) => (sheet2 === 'branch' ? setBranch(v) : sheet2 === 'shift' ? setShift(v) : setSite(v))}
+            onClose={() => setSheet2(null)}
+          />
           {rows.length > 0 && tab !== 'person' && <Chips value={status} onChange={setStatus} options={options} />}
           {active.isError && <ErrorBanner message={errorMessage(active.error)} onRetry={() => void active.refetch()} />}
           {tab === 'sheet' && rows.length > 0 && (
@@ -309,4 +456,7 @@ const styles = StyleSheet.create({
   liveTile: { flex: 1, borderWidth: 1, borderRadius: 12, padding: SPACE.md, gap: 4 },
   dateBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderRadius: 12, paddingVertical: 4 },
   dateBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  panel: { borderWidth: 1, borderRadius: 12, padding: SPACE.md, gap: SPACE.sm },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  toggle: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
 });
