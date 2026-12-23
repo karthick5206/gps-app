@@ -83,6 +83,21 @@ invalid fixes (not drawn as movement); mock locations are flagged and never move
 
 `GET /me` — Bearer token → `{ "uniqueId", "objectName", "companyName", "config" }` (used on app start).
 
+## 4a. Delete account (app 1.9.1+)
+
+`POST /account/delete` with `Authorization: Bearer <token>` and body `{ "confirm": "DELETE" }` (anything else: 400).
+Required by the App Store (5.1.1(v)); the phone's own token is the proof, no second OTP. Throttled to 3 a minute.
+
+- The phone owns a personal / family account (no other phone, no login other than its own number): the whole
+  account is deleted, as on `/delete-account` on the web. `{ ok: true, scope: "account" }`.
+- A phone in a shared personal / family account: the phone, its person (unless another device ever tracked them) and
+  their history are deleted. `{ ok: true, scope: "phone" }`.
+- A business phone: the phone and its location history are deleted; the company keeps the person and its records
+  (attendance, requests). `{ ok: true, scope: "phone" }`.
+- A personal account with tax invoices or payments: `409`, nothing deleted (same rule as the web).
+
+The app then clears its token and local data like a sign-out. Every deletion is in the audit log (`by: tracker app (+91…)`).
+
 ## 5. Moving phones to another server address (app 1.5.0+)
 
 When the server has `TRACKER_SERVER_URL` set (for example `https://app.veetrax.com`), the activation, `/me` and upload

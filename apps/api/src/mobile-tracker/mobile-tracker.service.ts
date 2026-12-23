@@ -642,6 +642,11 @@ export class MobileTrackerService {
     return { deviceId: s.deviceId, uniqueId: s.uniqueId };
   }
 
+  /** After the phone deleted its account: drop its cached sessions so a late upload is refused at once. */
+  forgetDevice(deviceId: string): void {
+    for (const [k, c] of this.sessions) if (c.deviceId === deviceId) this.sessions.delete(k);
+  }
+
   // ───────────── photo notes of the phone's person ─────────────
 
   /** The company and person (current assignment) behind the phone's token, for photo notes; 400 when none is assigned. */

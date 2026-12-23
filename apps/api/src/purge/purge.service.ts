@@ -91,6 +91,53 @@ export class PurgeService {
     return { ok: true, scope: personal ? 'account' : 'user', deletedRows };
   }
 
+  /**
+   * "Delete account" in the VeeTrax Tracker app (App Store 5.1.1(v)), authorised by the phone's own tracker token, so
+   * no second OTP. Three cases:
+   * - The phone owns a personal / family account (no other phone, no login other than its own number): the whole
+   *   account goes, as on the web.
+   * - A phone in a shared personal / family account: the phone, its person and their history go; the account stays.
+   * - A phone of a business (or the platform): the phone and its location history go; the company keeps its own
+   *   records of the employee (attendance, requests) and its vehicles.
+   */
+  async deleteTrackerPhone(deviceId: string, ip: string | null): Promise<{ ok: true; scope: 'account' | 'phone'; deletedRows: number }> {
+    rootCondition(deviceId);
+    const d = await this.prisma.device.findUnique({
+      where: { id: deviceId },
+      select: { uniqueId: true, companyId: true, company: { select: { name: true, accountType: true, isPlatform: true } }, assignments: { select: { objectId: true, object: { select: { type: true } } } } },
+    });
+    if (!d) throw new NotFoundException('This phone is not in VeeTrax any more');
+    const phone = `+${d.uniqueId}`;
+    const by = `tracker app (${phone})`;
+    const actor = { companyId: d.companyId, userId: null, ip };
+    const personal = !!d.company && d.company.accountType !== 'BUSINESS' && !d.company.isPlatform;
+    if (personal && d.companyId) {
+      const [otherPhones, users] = await Promise.all([
+        this.prisma.device.count({ where: { companyId: d.companyId, id: { not: deviceId } } }),
+        this.prisma.user.findMany({ where: { companyId: d.companyId }, select: { mobile: true, isSuperAdmin: true } }),
+      ]);
+      if (otherPhones === 0 && users.every((u) => u.mobile === phone && !u.isSuperAdmin)) {
+        await this.refuseIfFinancial(d.companyId, actor, 'self', { label: d.company!.name, by });
+        const objects = await this.prisma.trackedObject.findMany({ where: { companyId: d.companyId }, select: { id: true } });
+        const target: Target = { label: d.company!.name, confirm: phone, objectIds: objects.map((o) => o.id), companyIds: [d.companyId] };
+        const deletedRows = await this.execute('company', d.companyId, target, { ...actor, companyId: null }, by);
+        return { ok: true, scope: 'account', deletedRows };
+      }
+    }
+    const assigned = [...new Set(d.assignments.map((a) => a.objectId))];
+    const companyIds = d.companyId ? [d.companyId] : [];
+    let deletedRows = await this.execute('device', deviceId, { label: `${d.uniqueId} · tracker app`, confirm: phone, objectIds: assigned, companyIds }, actor, by);
+    if (personal) {
+      // Its person goes too, unless another phone or device has ever tracked them (then they are not only this phone's).
+      const persons = d.assignments.filter((a) => a.object.type === 'PERSON').map((a) => a.objectId);
+      for (const objectId of new Set(persons)) {
+        if (await this.prisma.deviceAssignment.count({ where: { objectId } })) continue;
+        deletedRows += await this.execute('object', objectId, { label: `person of ${phone}`, confirm: phone, objectIds: [objectId], companyIds }, actor, by);
+      }
+    }
+    return { ok: true, scope: 'phone', deletedRows };
+  }
+
   private async execute(kind: PurgeKind, id: string, target: Target, actor: { companyId: string | null; userId: string | null; ip: string | null }, by: string): Promise<number> {
     const steps = await this.steps(kind, id);
     const extra = await this.extraStatements(kind, id);

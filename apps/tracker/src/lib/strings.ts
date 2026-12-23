@@ -60,6 +60,13 @@ const en = {
   openVeetrax: 'Open VeeTrax',
   privacyPolicy: 'Privacy policy',
   deleteAccount: 'Delete account and data',
+  deleteAccountTitle: 'Delete account and data?',
+  deleteAccountBody:
+    'This phone is removed from VeeTrax and its location history is deleted. If this phone has its own personal account, the whole account and all its data are deleted too.\n\nA company account keeps its own records, such as attendance. Tracking stops now and this cannot be undone.',
+  deleteAccountConfirm: 'Delete',
+  deleteAccountFailed: 'Could not delete the account',
+  accountDeleted: 'Your account and data were deleted.',
+  deleteOnWeb: 'Delete on the website instead',
   version: 'Version',
   languageTitle: 'Language',
 
