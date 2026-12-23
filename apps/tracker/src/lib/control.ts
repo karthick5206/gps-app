@@ -90,6 +90,14 @@ export async function deactivate(): Promise<void> {
   await signOut(S.reasonSignedOut);
 }
 
+/** Delete account: the server deletes first (errors reach the caller, nothing local changes), then this phone signs out. */
+export async function deleteAccount(): Promise<void> {
+  const token = await getToken();
+  if (!token) return signOut(S.accountDeleted);
+  await api.deleteAccount(token);
+  await signOut(S.accountDeleted);
+}
+
 /** Stops tracking and clears the token and all local data. `notice` is shown on the activation screen. */
 export async function signOut(notice: string | null): Promise<void> {
   await Tracker.clear().catch(() => undefined);
