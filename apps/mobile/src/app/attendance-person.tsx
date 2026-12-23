@@ -181,18 +181,24 @@ function TrendLine({ points, width }: { points: { month: string; pct: number }[]
   );
 }
 
+/** Opened as its own screen (from a timesheet card, with that card's period) or inside the Employee tab. */
 export default function AttendancePersonScreen() {
+  const { objectId, name, from, to } = useLocalSearchParams<{ objectId: string; name?: string; from?: string; to?: string }>();
+  return <PersonInsights objectId={objectId} name={name} from={from} to={to} />;
+}
+
+export function PersonInsights({ objectId, name, from, to, embedded }: { objectId: string; name?: string; from?: string; to?: string; embedded?: boolean }) {
   const { t } = useTranslation();
   const c = useColors();
   const s = SERIES[useScheme()];
   const { me } = useAuth();
   const { width } = useWindowDimensions();
   const chartW = width - SPACE.lg * 2 - 32;
-  const { objectId, name } = useLocalSearchParams<{ objectId: string; name?: string }>();
   const plus = !!me?.company.features?.includes('attendanceInsightsPlus');
   const today = localToday();
-  const [period, setPeriod] = useState<Period>('this');
-  const [custom, setCustom] = useState({ from: `${today.slice(0, 8)}01`, to: today });
+  const given = !!from && !!to && /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to);
+  const [period, setPeriod] = useState<Period>(given ? 'custom' : 'this');
+  const [custom, setCustom] = useState(given ? { from: from!, to: to! } : { from: `${today.slice(0, 8)}01`, to: today });
   const maxDays = plus ? MAX_DAYS_PLUS : MAX_DAYS;
   // Keeps the custom range valid and within the limit (moving one end pulls the other along).
   const setFrom = (from: string) => setCustom((c0) => ({ from, to: c0.to < from ? from : c0.to > addDays(from, maxDays - 1) ? addDays(from, maxDays - 1) : c0.to }));
@@ -247,7 +253,7 @@ export default function AttendancePersonScreen() {
 
   return (
     <ScrollView contentContainerStyle={{ padding: SPACE.lg, gap: SPACE.md }} refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} />}>
-      <Stack.Screen options={{ title: first?.name ?? name ?? t('Staff attendance') }} />
+      {!embedded && <Stack.Screen options={{ title: first?.name ?? name ?? t('Staff attendance') }} />}
       <Chips
         value={period}
         onChange={setPeriod}
