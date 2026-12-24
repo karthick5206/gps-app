@@ -397,11 +397,11 @@ export class AttendanceService {
         w.workingDay = false;
         w.holiday = true;
       }
-      const mine = visits
-        .filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null))
+      const own = visits.filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null));
+      const mine = own
         .map((v) => ({
           enter: v.enterTime.getTime(),
-          exit: v.exitTime?.getTime() ?? null,
+          exit: v.exitTime?.getTime() ?? staleOpenEnd(v, own),
           site: siteOf.get(v.geofenceId)?.name ?? '',
           enterFix: fix(v.enterLat, v.enterLng, v.enterAccM),
           exitFix: fix(v.exitLat, v.exitLng, v.exitAccM),
@@ -1067,4 +1067,17 @@ export class AttendanceService {
       .xadd(RedisKeys.notifyStream, 'MAXLEN', '~', NOTIFY_STREAM_MAXLEN, '*', 'alertId', id, 'companyId', companyId)
       .exec();
   }
+}
+
+/**
+ * A visit left open although a later visit to the same site started (a lost exit, e.g. an old processor restart) is
+ * not "still inside": it ended when the later one began. Without this, one stuck row keeps the person inside forever.
+ */
+export function staleOpenEnd(v: { geofenceId: string; enterTime: Date }, all: readonly { geofenceId: string; enterTime: Date }[]): number | null {
+  let next: number | null = null;
+  for (const w of all) {
+    const t = w.enterTime.getTime();
+    if (w.geofenceId === v.geofenceId && t > v.enterTime.getTime() && (next === null || t < next)) next = t;
+  }
+  return next;
 }
