@@ -367,6 +367,12 @@ describe('device health', () => {
     expect(r.alerts[0].occurredAt).toBe(min(0));
   });
 
+  it('reset device clock: alert with a GPS fix, quiet without one (start-up junk date)', () => {
+    const bad = { attributes: { timeCorrected: 'device-clock', deviceTime: '2040-06-06T03:00:00.000Z' } };
+    expect(types(run([at(min(0), bad)], ctx()))).toEqual(['CLOCK_ERROR']);
+    expect(types(run([at(min(0), { ...bad, locationValid: false })], ctx()))).toEqual([]);
+  });
+
   it('tamper and jamming alarms', () => {
     expect(types(run([at(sec(0), { attributes: { alarm: 'tamper' } }), at(sec(600), { attributes: { alarm: 'jamming' } })], ctx()))).toEqual(['DEVICE_TAMPER', 'DEVICE_TAMPER']);
     // Unrecognised alarm codes are surfaced (a new model's SOS must not be silently dropped); alarm_0 means none.

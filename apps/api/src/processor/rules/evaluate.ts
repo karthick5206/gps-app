@@ -981,7 +981,9 @@ class Evaluator {
     }
 
     // Clock: an impossible device time the processor replaced (reset clock: firmware / GPS problem).
-    if (this.input.attributes.timeCorrected === 'device-clock') {
+    // Only with a GPS fix: many dashcams send a junk date on start-up before GPS sets their clock (the point is
+    // still saved with the server's time); a wrong clock while GPS works is the real firmware fault.
+    if (this.input.attributes.timeCorrected === 'device-clock' && this.input.locationValid !== false) {
       this.emit('CLOCK_ERROR', { at: this.now, message: `Device clock is wrong (reports ${String(this.input.attributes.deviceTime ?? '?').slice(0, 10)}) — check the tracker's GPS / firmware`, data: { deviceTime: this.input.attributes.deviceTime } });
     }
     // Clock: device time ahead of the server (wrong time zone on the tracker).
