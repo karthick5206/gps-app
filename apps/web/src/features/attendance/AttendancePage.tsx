@@ -9,6 +9,7 @@ import {
   type AttendanceFix,
   CHECK_IN_PROOFS,
   type CheckInProof,
+  type EarlyWorkRule,
   type AttendanceLiveState,
   type AttendanceOverride,
   type AttendanceRowDto,
@@ -104,6 +105,7 @@ function StatusBadge({ r }: { r: AttendanceRowDto }) {
     r.onDutyMin ? `${t('On duty')} ${hours(r.onDutyMin)}` : null,
     r.permissionMin ? `${t('Permission')} ${r.permissionMin} min` : null,
     r.correctedByRequest && t('Corrected (approved request)'),
+    r.earlyStart && t('Early start {{time}} not counted', { time: hours(r.earlyStart.minutes) }),
   ].filter(Boolean);
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
@@ -219,6 +221,24 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  // Work before the shift that the company rule holds back: "Count it" enters an approved on duty for that time.
+  const countEarly = useMutation({
+    mutationFn: () => {
+      const e = r.earlyStart!;
+      const local = (iso: string, up: boolean) => {
+        const d = new Date(iso);
+        return d.getHours() * 60 + d.getMinutes() + (up && d.getSeconds() > 0 ? 1 : 0);
+      };
+      return api.post('/attendance/requests', { objectId: r.objectId, kind: 'ON_DUTY', fromDay: r.day, toDay: r.day, fromMin: local(e.from, false), toMin: Math.min(1440, local(e.to, true)), reason: 'Work before the shift approved' });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['attendance'] });
+      void qc.invalidateQueries({ queryKey: ['attendance-sheet'] });
+      toast.success(t('Early start counted'));
+      onClose();
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const figures: [string, number][] = [
     ['Worked', r.workedMin],
     ['Inside', r.onSiteMin],
@@ -247,6 +267,18 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
               {r.branch ? ` · ${r.branch}` : ''}
             </span>
           </div>
+          {r.earlyStart && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-warning-soft p-2 text-sm text-warning-fg">
+              <span className="min-w-0 flex-1">
+                {t('Started early: {{from}}–{{to}} ({{time}}) is not counted, by the company rule for work before the shift.', { from: time(r.earlyStart.from), to: time(r.earlyStart.to), time: hours(r.earlyStart.minutes) })}
+              </span>
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => countEarly.mutate()} disabled={countEarly.isPending}>
+                  {t('Count it')}
+                </Button>
+              )}
+            </div>
+          )}
           {r.carriedOver && <p className="rounded-md bg-warning-soft p-2 text-sm text-warning-fg">{t('This phone was already inside before the shift. It may have stayed at the site overnight, so check this day.')}</p>}
           <div className="grid grid-cols-3 gap-2">
             {figures.map(([label, min]) => (
@@ -862,6 +894,32 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
             </span>
           )}
           <Switch checked={s.overtimeOn !== false} onCheckedChange={(overtimeOn) => set({ overtimeOn })} disabled={!canEdit} aria-label={t('Count overtime')} />
+        </div>
+        {/* Work before the shift: counted as before, only when the admin approves it, or never (approve anyway on the day). */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{t('Work before the shift')}</span>
+            <span className="block text-xs text-muted-foreground">{t('Time worked before the shift start. Not counted time shows on the day with a "Count it" button; staff can ask for it with an On duty request.')}</span>
+          </span>
+          <span className="flex flex-wrap items-center gap-2">
+            <Select value={s.earlyWork ?? 'COUNT'} onValueChange={(v) => set({ earlyWork: v as EarlyWorkRule })} disabled={!canEdit}>
+              <SelectTrigger className="w-56" aria-label={t('Work before the shift')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="COUNT">{t('Count always')}</SelectItem>
+                <SelectItem value="APPROVAL">{t('Count only if approved')}</SelectItem>
+                <SelectItem value="NONE">{t("Don't count")}</SelectItem>
+              </SelectContent>
+            </Select>
+            {(s.earlyWork ?? 'COUNT') !== 'COUNT' && (
+              <>
+                <span className="text-sm text-muted-foreground">{t('except the last')}</span>
+                <Input id="att-early" type="number" min={0} max={120} className="w-20" value={s.earlyGraceMin ?? 15} onChange={(e) => set({ earlyGraceMin: Math.max(0, Math.min(120, Math.round(Number(e.target.value) || 0))) })} disabled={!canEdit} aria-label={t('Minutes before the start that always count')} />
+                <span className="text-sm text-muted-foreground">{t('min before the start')}</span>
+              </>
+            )}
+          </span>
         </div>
         <MinutesRule id="att-travel" title={t('Travel between work sites is official duty')} hint={t('Going straight from one work site to a different one within this time counts as worked, and staff are not asked.')} value={s.travelMaxMin ?? 120} fallback={120} max={480} unit={t('min at most')} onChange={(travelMaxMin) => set({ travelMaxMin })} disabled={!canEdit} />
         <MinutesRule id="att-break" title={t('Break allowance')} hint={t('Short trips out that come back, up to this total a day, are not questioned and count as worked.')} value={s.breakMin ?? 45} fallback={45} max={180} unit={t('min a day')} onChange={(breakMin) => set({ breakMin })} disabled={!canEdit} />

@@ -4,6 +4,8 @@ import type { Prisma } from '@prisma/client';
 import {
   attendanceOf,
   type CheckInProof,
+  type EarlyWorkRule,
+  EARLY_GRACE_MIN,
   daysBetween,
   ATTENDANCE_SELFIE_KEEP_DAYS,
   attendanceSettingsError,
@@ -109,6 +111,9 @@ interface DayRules {
   breakMin?: number;
   overtimeMinMin?: number;
   overtimeOn?: boolean;
+  /** Added 2026-12-26; days saved before have none (= COUNT, so their figures don't change). */
+  earlyWork?: EarlyWorkRule;
+  earlyGraceMin?: number;
 }
 
 interface SavedDay {
@@ -163,7 +168,7 @@ export function rulesWithRequests<R extends { startMin: number; endMin: number; 
 
 const rulesFor = (s: Settings, p: Pick<Staff, 'id' | 'branchId'>): DayRules => {
   const shift = shiftOf(s, p.id, p.branchId);
-  return { shift: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, graceMin: s.graceMin, shortExitMin: s.shortExitMin, noSignalMin: s.noSignalMin, halfDayMin: s.halfDayMin, fullDayMin: s.fullDayMin, travelMaxMin: shift.travelMaxMin, breakMin: shift.breakMin, overtimeMinMin: s.overtimeMinMin ?? 15, overtimeOn: s.overtimeOn !== false };
+  return { shift: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, graceMin: s.graceMin, shortExitMin: s.shortExitMin, noSignalMin: s.noSignalMin, halfDayMin: s.halfDayMin, fullDayMin: s.fullDayMin, travelMaxMin: shift.travelMaxMin, breakMin: shift.breakMin, overtimeMinMin: s.overtimeMinMin ?? 15, overtimeOn: s.overtimeOn !== false, earlyWork: s.earlyWork ?? 'COUNT', earlyGraceMin: s.earlyGraceMin ?? EARLY_GRACE_MIN };
 };
 
 function windowOf(r: DayRules, day: string, tz: string): AttendanceWindow {
@@ -182,6 +187,8 @@ function windowOf(r: DayRules, day: string, tz: string): AttendanceWindow {
     breakMin: r.breakMin ?? 0,
     overtimeMinMin: r.overtimeMinMin,
     overtimeOn: r.overtimeOn,
+    earlyWork: r.earlyWork,
+    earlyFrom: at(r.startMin) - (r.earlyGraceMin ?? 0) * 60_000,
   };
 }
 
@@ -254,6 +261,8 @@ export class AttendanceService {
       workHoursMarginMin: r.workHoursMarginMin,
       requests: policyOf(r.requestPolicy),
       checkInButtons: r.checkInButtons,
+      earlyWork: (r.earlyWork as EarlyWorkRule) ?? 'COUNT',
+      earlyGraceMin: r.earlyGraceMin,
     };
   }
 
@@ -294,6 +303,8 @@ export class AttendanceService {
       workHoursMarginMin: s.workHoursMarginMin ?? before.workHoursMarginMin ?? 60,
       requestPolicy: requests as unknown as Prisma.InputJsonValue,
       checkInButtons: s.checkInButtons ?? before.checkInButtons ?? false,
+      earlyWork: s.earlyWork ?? before.earlyWork ?? 'COUNT',
+      earlyGraceMin: s.earlyGraceMin ?? before.earlyGraceMin ?? EARLY_GRACE_MIN,
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -422,6 +433,7 @@ export class AttendanceService {
         span(at(x.fromMin), at(x.toMin), x.kind === 'ON_DUTY' ? 'On duty' : 'Corrected');
         if (x.kind === 'ON_DUTY') onDutyMin += x.toMin - x.fromMin;
         else correctedByRequest = true;
+        (w.earlyApproved ??= []).push({ from: at(x.fromMin), to: at(x.toMin) });
       }
       // Check In / Check Out buttons: each Check In runs to the next Check Out (or now / the shift end).
       const myPunches = punches.filter((x) => x.objectId === p.id);
@@ -483,6 +495,7 @@ export class AttendanceService {
           tour,
           correctedByRequest,
           punches: myPunches.map((x) => ({ kind: x.kind as 'IN' | 'OUT', at: x.at.toISOString() })),
+          earlyStart: r.earlyStart ? { from: new Date(r.earlyStart.from).toISOString(), to: new Date(r.earlyStart.to).toISOString(), minutes: r.earlyStart.minutes } : null,
         },
       });
     }

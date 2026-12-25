@@ -79,7 +79,19 @@ export interface AttendanceSettingsDto {
   requests?: AttendanceRequestPolicy;
   /** Check In / Check Out buttons in the Tracker app (inside a work site only); automatic check-in stays as backup. */
   checkInButtons?: boolean;
+  /**
+   * Work before the shift start: COUNT (as worked, the default and what companies had before), APPROVAL (not counted
+   * until the admin approves it) or NONE (never counted unless the admin approves it anyway). Approval = an approved
+   * on duty (or correction) covering the time.
+   */
+  earlyWork?: EarlyWorkRule;
+  /** Minutes before the shift start that always count, without approval (default 15). */
+  earlyGraceMin?: number;
 }
+
+export type EarlyWorkRule = 'COUNT' | 'APPROVAL' | 'NONE';
+export const EARLY_WORK_RULES: EarlyWorkRule[] = ['COUNT', 'APPROVAL', 'NONE'];
+export const EARLY_GRACE_MIN = 15;
 
 /** Approved leave on a row: the type's name, and the half when it is a half day. */
 export interface AttendanceRowLeave {
@@ -209,6 +221,8 @@ export interface AttendanceRowDto {
   correctedByRequest?: boolean;
   /** Check In / Check Out button presses that day. */
   punches?: { kind: 'IN' | 'OUT'; at: string }[];
+  /** Time worked before the shift that is not counted (company rule APPROVAL / NONE) until the admin approves it. */
+  earlyStart?: { from: string; to: string; minutes: number } | null;
 }
 
 export interface AttendanceDayDto {
@@ -346,6 +360,12 @@ export interface AttendanceWindow {
   excused?: TimeSpan[];
   /** A company holiday (workingDay is false): time worked counts as overtime. */
   holiday?: boolean;
+  /** See AttendanceSettingsDto.earlyWork; absent = COUNT. */
+  earlyWork?: EarlyWorkRule;
+  /** Time before the shift start that counts without approval: from this instant on (absent = the shift start). */
+  earlyFrom?: number;
+  /** Approved on duty / corrections: time before the shift within them counts. */
+  earlyApproved?: TimeSpan[];
 }
 
 /** Fence time counts from this long before the shift until this long after it. */
@@ -363,6 +383,34 @@ function overlap(a: TimeSpan[], b: TimeSpan[]): number {
   let ms = 0;
   for (const x of a) for (const y of b) ms += Math.max(0, Math.min(x.to, y.to) - Math.max(x.from, y.from));
   return ms;
+}
+
+/** The parts of `spans` outside every span of `cut`. */
+function minus(spans: TimeSpan[], cut: TimeSpan[]): TimeSpan[] {
+  let out = spans.map((x) => ({ ...x }));
+  for (const c of cut) {
+    const next: TimeSpan[] = [];
+    for (const x of out) {
+      if (c.to <= x.from || c.from >= x.to) next.push(x);
+      else {
+        if (c.from > x.from) next.push({ from: x.from, to: c.from });
+        if (c.to < x.to) next.push({ from: c.to, to: x.to });
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+/** The parts of `spans` inside `within`. */
+function within(spans: TimeSpan[], area: TimeSpan[]): TimeSpan[] {
+  const out: TimeSpan[] = [];
+  for (const x of spans) for (const y of area) {
+    const from = Math.max(x.from, y.from);
+    const to = Math.min(x.to, y.to);
+    if (to > from) out.push({ from, to });
+  }
+  return out.sort((p, q) => p.from - q.from);
 }
 
 function merged(spans: TimeSpan[]): TimeSpan[] {
@@ -402,6 +450,8 @@ export interface AttendanceDayResult {
   carriedOver: boolean;
   inFix: AttendanceFix | null;
   outFix: AttendanceFix | null;
+  /** Time before the shift not counted (company rule) until approved. */
+  earlyStart: { from: number; to: number; minutes: number } | null;
   outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | 'PERMISSION' | null })[];
 }
 
@@ -479,7 +529,18 @@ export function attendanceOf(
     else if (!open) addOuting(v, null, null);
   });
 
-  const inside = merged(insideSpans);
+  let inside = merged(insideSpans);
+  // Work before the shift (company rule APPROVAL / NONE): not counted, apart from approved on duty / corrections.
+  let earlyStart: AttendanceDayResult['earlyStart'] = null;
+  if (w.workingDay && w.earlyWork && w.earlyWork !== 'COUNT') {
+    const held = minus([{ from: windowStart, to: Math.min(w.earlyFrom ?? w.start, w.start) }], w.earlyApproved ?? []);
+    const early = within(inside, held);
+    const ms = total(early);
+    if (ms >= MIN) {
+      earlyStart = { from: early[0].from, to: early[early.length - 1].to, minutes: toMin(ms) };
+      inside = minus(inside, held);
+    }
+  }
   const of = (kind: OutingKind) => counted.filter((c) => c.kind === kind).map((c) => c.span);
   const official = of('OFFICIAL');
   const personal = of('PERSONAL');
@@ -522,6 +583,7 @@ export function attendanceOf(
     carriedOver,
     inFix: carriedOver ? null : (first?.enterFix ?? null),
     outFix: open ? null : (last?.exitFix ?? null),
+    earlyStart,
     outings,
   };
   if (!w.workingDay) {
@@ -608,6 +670,8 @@ function hoursError(startMin: number, endMin: number, days: number[]): string | 
 }
 
 export function attendanceSettingsError(s: AttendanceSettingsDto): string | null {
+  if (s.earlyWork !== undefined && !EARLY_WORK_RULES.includes(s.earlyWork)) return 'Choose how work before the shift counts';
+  if (s.earlyGraceMin !== undefined && (!Number.isInteger(s.earlyGraceMin) || s.earlyGraceMin < 0 || s.earlyGraceMin > 120)) return 'Early minutes that always count must be 0–120';
   if (s.enabled && !s.geofenceIds.length) return 'Choose at least one work-site geofence';
   const hours = hoursError(s.startMin, s.endMin, s.days);
   if (hours) return hours;

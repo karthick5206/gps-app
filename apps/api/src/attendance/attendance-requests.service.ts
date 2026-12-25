@@ -183,7 +183,8 @@ export class AttendanceRequestsService {
 
     if (b.kind === 'ON_DUTY' || b.kind === 'CORRECTION') {
       const correction = b.kind === 'CORRECTION';
-      if (correction ? policy.correctionOn === false : policy.onDutyOn === false) throw new ForbiddenException(`${REQUEST_KIND_LABELS[b.kind]} requests are switched off for your company`);
+      // An admin may enter on duty even when staff can't ask for it (e.g. approving work before the shift).
+      if (correction ? policy.correctionOn === false : policy.onDutyOn === false && !opts.byAdmin) throw new ForbiddenException(`${REQUEST_KIND_LABELS[b.kind]} requests are switched off for your company`);
       const fromMin = b.fromMin ?? null;
       const toMin = b.toMin ?? null;
       if (fromMin === null || toMin === null || !Number.isInteger(fromMin) || !Number.isInteger(toMin) || fromMin < 0 || toMin > 1440 || toMin <= fromMin) throw new BadRequestException(correction ? 'Choose the time you came in and left' : 'Choose the time from and to');

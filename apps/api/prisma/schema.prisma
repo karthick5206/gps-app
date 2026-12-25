@@ -1330,6 +1330,8 @@ model AttendanceSettings {
   /// Leave / work from home / permission requests (AttendanceRequestPolicy); null = the defaults.
   /// Check In / Check Out buttons in the Tracker app (inside a work site only).
   checkInButtons     Boolean  @default(false)
+  earlyWork          String   @default("COUNT")
+  earlyGraceMin      Int      @default(15)
   requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
