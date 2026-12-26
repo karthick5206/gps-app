@@ -1332,6 +1332,10 @@ model AttendanceSettings {
   checkInButtons     Boolean  @default(false)
   earlyWork          String   @default("COUNT")
   earlyGraceMin      Int      @default(15)
+  attendanceMode     String   @default("AUTO")
+  modeOverrides      Json     @default("[]")
+  checkInOpensMin    Int?
+  overtimeApproval   Boolean  @default(false)
   requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)

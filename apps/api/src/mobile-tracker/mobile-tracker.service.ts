@@ -756,6 +756,8 @@ export class MobileTrackerService {
   async attendancePunch(authorization: string | undefined, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
     const s = await this.session(authorization);
     this.notices.delete(s.deviceId);
+    // Field force tracks only while checked in: the next upload must get the new tracking window.
+    this.workWindows.delete(s.deviceId);
     return this.requireAttendance().phonePunch(s.deviceId, b);
   }
 

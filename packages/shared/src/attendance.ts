@@ -87,7 +87,42 @@ export interface AttendanceSettingsDto {
   earlyWork?: EarlyWorkRule;
   /** Minutes before the shift start that always count, without approval (default 15). */
   earlyGraceMin?: number;
+  /** How attendance is taken (default AUTO); branches and people can have their own (modeOverrides). */
+  attendanceMode?: AttendanceMode;
+  modeOverrides?: AttendanceModeOverride[];
+  /** Check In works from this many minutes before the shift start; null / absent = any time. */
+  checkInOpensMin?: number | null;
+  /** Overtime counts only when the admin approves it (an approved on duty covering the time). Default off. */
+  overtimeApproval?: boolean;
 }
+
+/**
+ * OFFICE: Check In / Check Out at the work site, no tracking. AUTO: automatic by the work site, tracking in working
+ * hours (today's behaviour). AUTO_PRIVATE: automatic, tracking only around the shift and none after leaving for the
+ * day. FIELD: Check In / Check Out anywhere, tracking only while checked in.
+ */
+export type AttendanceMode = 'OFFICE' | 'AUTO' | 'AUTO_PRIVATE' | 'FIELD';
+export const ATTENDANCE_MODES: AttendanceMode[] = ['OFFICE', 'AUTO', 'AUTO_PRIVATE', 'FIELD'];
+export const ATTENDANCE_MODE_LABELS: Record<AttendanceMode, string> = { OFFICE: 'Office: Check In / Check Out', AUTO: 'Automatic', AUTO_PRIVATE: 'Automatic, track only at work', FIELD: 'Field force: track on duty' };
+/** A mode for some branches and people; a person's own entry wins over their branch's. */
+export interface AttendanceModeOverride {
+  mode: AttendanceMode;
+  branchIds: string[];
+  objectIds: string[];
+}
+/** The modes that use the Check In / Check Out buttons (they also decide attendance, not the work site visits). */
+export const PUNCH_MODES: AttendanceMode[] = ['OFFICE', 'FIELD'];
+/** A Check In without a Check Out ends on its own this long after the shift end (flagged "No check-out"). */
+export const AUTO_CHECKOUT_MIN = 60;
+
+/** A person's attendance mode: their own override, else their branch's, else the company's. */
+export function modeOf(s: Pick<AttendanceSettingsDto, 'attendanceMode' | 'modeOverrides'>, objectId: string, branchId: string | null): AttendanceMode {
+  const o = s.modeOverrides ?? [];
+  return o.find((x) => x.objectIds.includes(objectId))?.mode ?? (branchId ? o.find((x) => x.branchIds.includes(branchId))?.mode : undefined) ?? s.attendanceMode ?? 'AUTO';
+}
+
+/** A work window the phone is never inside (one minute at midnight): no tracking. */
+export const NO_TRACKING_WINDOW: WorkWindow = { days: [0, 1, 2, 3, 4, 5, 6], startMin: 0, endMin: 1 };
 
 export type EarlyWorkRule = 'COUNT' | 'APPROVAL' | 'NONE';
 export const EARLY_WORK_RULES: EarlyWorkRule[] = ['COUNT', 'APPROVAL', 'NONE'];
@@ -223,6 +258,14 @@ export interface AttendanceRowDto {
   punches?: { kind: 'IN' | 'OUT'; at: string }[];
   /** Time worked before the shift that is not counted (company rule APPROVAL / NONE) until the admin approves it. */
   earlyStart?: { from: string; to: string; minutes: number } | null;
+  /** Overtime waiting for approval (company rule overtimeApproval). */
+  overtimeHeld?: { from: string; to: string; minutes: number } | null;
+  /** The person's attendance mode that day. */
+  mode?: AttendanceMode;
+  /** Checked in and never checked out: ended automatically at the shift end. */
+  noCheckOut?: boolean;
+  /** The phone used a fake-location app that day. */
+  mockGps?: boolean;
 }
 
 export interface AttendanceDayDto {
@@ -279,6 +322,9 @@ export interface PhoneAttendanceDto {
   punchedIn?: boolean;
   /** The last button press today. */
   lastPunchAt?: string | null;
+  /** v1.42: the person's attendance mode, and when Check In opens today (null = any time). */
+  mode?: AttendanceMode;
+  checkInOpensAt?: string | null;
 }
 
 /** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
@@ -316,6 +362,10 @@ export function phoneAttention(a: PhoneAttendanceDto, day: string, clock?: Phone
   if (a.selfieNeeded || a.videoNeeded) return { id: `selfie:${day}`, title: a.proof && a.proof !== 'PHOTO' ? 'Record your check-in video' : 'Take your check-in selfie', text: 'Open VeeTrax Tracker to take it.' };
   const out = a.outings[0];
   if (out) return { id: `outing:${out.leftAt}`, title: `You left ${out.site ?? 'the work site'}`, text: 'Tap to say if it is official duty or personal.' };
+  // Check In / Check Out modes: remind once at the shift end when still checked in.
+  if (clock && a.punchedIn && a.mode && PUNCH_MODES.includes(a.mode) && a.shiftEndMin !== undefined && a.shiftStartMin !== undefined && a.shiftEndMin > a.shiftStartMin && clock.nowMin >= a.shiftEndMin) {
+    return { id: `checkout:${day}`, title: 'Your shift has ended', text: 'Tap Check Out in VeeTrax Tracker when you leave.' };
+  }
   // Evening summary, once a day: left for the day after the shift end (day shifts only; a lunch exit is not the end).
   const dayShift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined && a.shiftEndMin > a.shiftStartMin;
   if (clock && dayShift && a.firstIn && a.lastOut && a.state !== 'INSIDE' && clock.nowMin >= a.shiftEndMin! && (a.workedMin ?? 0) > 0) {
@@ -364,8 +414,10 @@ export interface AttendanceWindow {
   earlyWork?: EarlyWorkRule;
   /** Time before the shift start that counts without approval: from this instant on (absent = the shift start). */
   earlyFrom?: number;
-  /** Approved on duty / corrections: time before the shift within them counts. */
+  /** Approved on duty / corrections: time before the shift (and overtime, with overtimeApproval) within them counts. */
   earlyApproved?: TimeSpan[];
+  /** Overtime only within approved spans (earlyApproved). */
+  overtimeApproval?: boolean;
 }
 
 /** Fence time counts from this long before the shift until this long after it. */
@@ -452,6 +504,8 @@ export interface AttendanceDayResult {
   outFix: AttendanceFix | null;
   /** Time before the shift not counted (company rule) until approved. */
   earlyStart: { from: number; to: number; minutes: number } | null;
+  /** Overtime not counted until approved (overtimeApproval). */
+  overtimeHeld: { from: number; to: number; minutes: number } | null;
   outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | 'PERMISSION' | null })[];
 }
 
@@ -564,7 +618,16 @@ export function attendanceOf(
   // Overtime: only time worked after the shift end, and only what is beyond a full shift in total, so coming late and
   // staying late to make up for it is not overtime. Under OVERTIME_MIN_MIN it doesn't count.
   const afterEndMin = toMin(overlap(inside, [{ from: w.end, to: windowEnd }]) - overlap(noSignal, [{ from: w.end, to: windowEnd }]));
-  const extraMin = Math.min(afterEndMin, Math.max(0, workedMin - toMin(w.end - w.start)));
+  let extraMin = Math.min(afterEndMin, Math.max(0, workedMin - toMin(w.end - w.start)));
+  // Overtime needs approval: only the part within approved on duty counts; the rest is held for the admin.
+  let overtimeHeld: AttendanceDayResult['overtimeHeld'] = null;
+  if (w.overtimeApproval && w.overtimeOn !== false && finished && extraMin > 0) {
+    const after = within(inside, [{ from: w.end, to: windowEnd }]);
+    const okMin = toMin(total(within(after, w.earlyApproved ?? [])));
+    const held = minus(after, w.earlyApproved ?? []);
+    if (extraMin - okMin >= (w.overtimeMinMin ?? OVERTIME_MIN_MIN) && held.length) overtimeHeld = { from: held[0].from, to: held[held.length - 1].to, minutes: extraMin - Math.min(okMin, extraMin) };
+    extraMin = Math.min(extraMin, okMin);
+  }
   const overtimeMin = w.overtimeOn !== false && finished && extraMin > 0 && extraMin >= (w.overtimeMinMin ?? OVERTIME_MIN_MIN) ? extraMin : 0;
   const lateMin = firstIn !== null && firstIn > w.grace ? toMin(firstIn - w.grace) : 0;
   const base = {
@@ -584,6 +647,7 @@ export function attendanceOf(
     inFix: carriedOver ? null : (first?.enterFix ?? null),
     outFix: open ? null : (last?.exitFix ?? null),
     earlyStart,
+    overtimeHeld,
     outings,
   };
   if (!w.workingDay) {
@@ -656,6 +720,19 @@ export function isOffDuty(w: WorkWindow | null | undefined, dow: number, minute:
   return true;
 }
 
+/**
+ * The tracking window a phone gets for its person's attendance mode (null = track all the time):
+ * OFFICE none; FIELD only while checked in; AUTO_PRIVATE around the shift (± the work hours margin) until the person
+ * has left for the day; AUTO the company's privacy hours, if on.
+ */
+export function trackingWindowFor(s: AttendanceSettingsDto, objectId: string, branchId: string | null, now: { punchedIn: boolean; leftForTheDay: boolean }): WorkWindow | null {
+  const mode = s.enabled ? modeOf(s, objectId, branchId) : 'AUTO';
+  if (mode === 'OFFICE') return NO_TRACKING_WINDOW;
+  if (mode === 'FIELD') return now.punchedIn ? null : NO_TRACKING_WINDOW;
+  if (mode === 'AUTO_PRIVATE') return now.leftForTheDay ? NO_TRACKING_WINDOW : workWindowFor({ ...s, trackWorkHoursOnly: true }, objectId, branchId);
+  return workWindowFor(s, objectId, branchId);
+}
+
 /** Whether a work site counts for a person: their own branch's, one without a branch, or any if allowed. */
 export function siteCountsFor(s: Pick<AttendanceSettingsDto, 'anyBranchObjectIds' | 'otherBranchSites'>, objectId: string, branchId: string | null, siteBranchId: string | null): boolean {
   if (s.otherBranchSites !== false) return true;
@@ -671,6 +748,9 @@ function hoursError(startMin: number, endMin: number, days: number[]): string | 
 
 export function attendanceSettingsError(s: AttendanceSettingsDto): string | null {
   if (s.earlyWork !== undefined && !EARLY_WORK_RULES.includes(s.earlyWork)) return 'Choose how work before the shift counts';
+  if (s.attendanceMode !== undefined && !ATTENDANCE_MODES.includes(s.attendanceMode)) return 'Choose how attendance is taken';
+  for (const o of s.modeOverrides ?? []) if (!ATTENDANCE_MODES.includes(o.mode) || !Array.isArray(o.branchIds) || !Array.isArray(o.objectIds)) return 'Check the attendance mode for branches and staff';
+  if (s.checkInOpensMin != null && (!Number.isInteger(s.checkInOpensMin) || s.checkInOpensMin < 0 || s.checkInOpensMin > 240)) return 'Check In opens 0–240 minutes before the shift';
   if (s.earlyGraceMin !== undefined && (!Number.isInteger(s.earlyGraceMin) || s.earlyGraceMin < 0 || s.earlyGraceMin > 120)) return 'Early minutes that always count must be 0–120';
   if (s.enabled && !s.geofenceIds.length) return 'Choose at least one work-site geofence';
   const hours = hoursError(s.startMin, s.endMin, s.days);

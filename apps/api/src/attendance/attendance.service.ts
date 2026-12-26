@@ -6,6 +6,12 @@ import {
   type CheckInProof,
   type EarlyWorkRule,
   EARLY_GRACE_MIN,
+  type AttendanceMode,
+  type AttendanceModeOverride,
+  AUTO_CHECKOUT_MIN,
+  modeOf,
+  PUNCH_MODES,
+  trackingWindowFor,
   daysBetween,
   ATTENDANCE_SELFIE_KEEP_DAYS,
   attendanceSettingsError,
@@ -20,7 +26,6 @@ import {
   type LeaveHalf,
   phoneAttention,
   shiftOf,
-  workWindowFor,
   type WorkWindow,
   signalGaps,
   siteCountsFor,
@@ -114,6 +119,9 @@ interface DayRules {
   /** Added 2026-12-26; days saved before have none (= COUNT, so their figures don't change). */
   earlyWork?: EarlyWorkRule;
   earlyGraceMin?: number;
+  /** Added 2026-12-26 (v1.42); days saved before have none (= AUTO, no overtime approval). */
+  mode?: AttendanceMode;
+  overtimeApproval?: boolean;
 }
 
 interface SavedDay {
@@ -168,7 +176,7 @@ export function rulesWithRequests<R extends { startMin: number; endMin: number; 
 
 const rulesFor = (s: Settings, p: Pick<Staff, 'id' | 'branchId'>): DayRules => {
   const shift = shiftOf(s, p.id, p.branchId);
-  return { shift: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, graceMin: s.graceMin, shortExitMin: s.shortExitMin, noSignalMin: s.noSignalMin, halfDayMin: s.halfDayMin, fullDayMin: s.fullDayMin, travelMaxMin: shift.travelMaxMin, breakMin: shift.breakMin, overtimeMinMin: s.overtimeMinMin ?? 15, overtimeOn: s.overtimeOn !== false, earlyWork: s.earlyWork ?? 'COUNT', earlyGraceMin: s.earlyGraceMin ?? EARLY_GRACE_MIN };
+  return { shift: shift.name, days: shift.days, startMin: shift.startMin, endMin: shift.endMin, graceMin: s.graceMin, shortExitMin: s.shortExitMin, noSignalMin: s.noSignalMin, halfDayMin: s.halfDayMin, fullDayMin: s.fullDayMin, travelMaxMin: shift.travelMaxMin, breakMin: shift.breakMin, overtimeMinMin: s.overtimeMinMin ?? 15, overtimeOn: s.overtimeOn !== false, earlyWork: s.earlyWork ?? 'COUNT', earlyGraceMin: s.earlyGraceMin ?? EARLY_GRACE_MIN, mode: modeOf(s, p.id, p.branchId), overtimeApproval: !!s.overtimeApproval };
 };
 
 function windowOf(r: DayRules, day: string, tz: string): AttendanceWindow {
@@ -189,6 +197,7 @@ function windowOf(r: DayRules, day: string, tz: string): AttendanceWindow {
     overtimeOn: r.overtimeOn,
     earlyWork: r.earlyWork,
     earlyFrom: at(r.startMin) - (r.earlyGraceMin ?? 0) * 60_000,
+    overtimeApproval: !!r.overtimeApproval,
   };
 }
 
@@ -263,6 +272,10 @@ export class AttendanceService {
       checkInButtons: r.checkInButtons,
       earlyWork: (r.earlyWork as EarlyWorkRule) ?? 'COUNT',
       earlyGraceMin: r.earlyGraceMin,
+      attendanceMode: (r.attendanceMode as AttendanceMode) ?? 'AUTO',
+      modeOverrides: Array.isArray(r.modeOverrides) ? (r.modeOverrides as unknown as AttendanceModeOverride[]) : [],
+      checkInOpensMin: r.checkInOpensMin,
+      overtimeApproval: r.overtimeApproval,
     };
   }
 
@@ -305,6 +318,10 @@ export class AttendanceService {
       checkInButtons: s.checkInButtons ?? before.checkInButtons ?? false,
       earlyWork: s.earlyWork ?? before.earlyWork ?? 'COUNT',
       earlyGraceMin: s.earlyGraceMin ?? before.earlyGraceMin ?? EARLY_GRACE_MIN,
+      attendanceMode: s.attendanceMode ?? before.attendanceMode ?? 'AUTO',
+      modeOverrides: (s.modeOverrides ?? before.modeOverrides ?? []).filter((o) => o.mode !== (s.attendanceMode ?? before.attendanceMode ?? 'AUTO') || o.branchIds.length || o.objectIds.length).map((o) => ({ mode: o.mode, branchIds: [...new Set(o.branchIds)], objectIds: [...new Set(o.objectIds)] })) as unknown as Prisma.InputJsonValue,
+      checkInOpensMin: s.checkInOpensMin === undefined ? (before.checkInOpensMin ?? null) : s.checkInOpensMin,
+      overtimeApproval: s.overtimeApproval ?? before.overtimeApproval ?? false,
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -370,7 +387,10 @@ export class AttendanceService {
     const dayEnd = localMidnight(addDays(day, 1), tz);
     const ids = staff.map((x) => x.id);
     const branchIds = [...new Set(staff.map((p) => p.branchId).filter((b): b is string => !!b))];
-    const [visits, sites, decisions, branches, signal, selfies, approved, holidays, punches] = await Promise.all([
+    // Punches are needed for the Check In / Check Out buttons and for the Office / Field force modes.
+    const modeFor = (p: Staff) => (saved.get(p.id)?.rules as DayRules | null | undefined)?.mode ?? modeOf(s, p.id, p.branchId);
+    const wantPunches = !!s.checkInButtons || staff.some((p) => PUNCH_MODES.includes(modeFor(p)));
+    const [visits, sites, decisions, branches, signal, selfies, approved, holidays, punches, mocked] = await Promise.all([
       s.geofenceIds.length
         ? this.prisma.geofenceVisit.findMany({
             where: { companyId, objectId: { in: ids }, geofenceId: { in: s.geofenceIds }, enterTime: { lt: new Date(dayEnd) }, OR: [{ exitTime: null }, { exitTime: { gt: new Date(dayStart) } }] },
@@ -384,8 +404,13 @@ export class AttendanceService {
       this.prisma.attendanceSelfie.findMany({ where: { objectId: { in: ids }, day }, select: { objectId: true, takenAt: true, lat: true, lng: true, videoAt: true } }),
       this.prisma.attendanceRequest.findMany({ where: { objectId: { in: ids }, status: 'APPROVED', fromDay: { lte: day }, toDay: { gte: day } }, select: { objectId: true, kind: true, leaveTypeId: true, half: true, fromMin: true, toMin: true, fromDay: true, toDay: true } }),
       this.prisma.companyHoliday.findMany({ where: { companyId, day }, select: { branchId: true, name: true } }),
-      s.checkInButtons ? this.prisma.attendancePunch.findMany({ where: { objectId: { in: ids }, day }, orderBy: { at: 'asc' }, select: { objectId: true, kind: true, at: true, lat: true, lng: true, accM: true, site: true } }) : [],
+      wantPunches ? this.prisma.attendancePunch.findMany({ where: { objectId: { in: ids }, day }, orderBy: { at: 'asc' }, select: { objectId: true, kind: true, at: true, lat: true, lng: true, accM: true, site: true } }) : [],
+      // Phones that used a fake-location app that day (the processor marks those points mock).
+      withSignal
+        ? this.prisma.$queryRaw<{ id: string }[]>`SELECT DISTINCT "objectId"::text AS id FROM "Position" WHERE "objectId" = ANY(${ids}::text[]::uuid[]) AND "fixTime" >= ${new Date(dayStart).toISOString()}::text::timestamptz AND "fixTime" < ${new Date(Math.min(now, dayEnd)).toISOString()}::text::timestamptz AND "attributes"->>'mock' = 'true'`.catch(() => [])
+        : [],
     ]);
+    const mockIds = new Set(mocked.map((x) => x.id));
     const leaveTypes = new Map((s.requests ?? policyOf(null)).leaveTypes.map((t) => [t.id, t]));
     const selfieAt = new Map(selfies.map((x) => [x.objectId, x.takenAt]));
     const videoAt = new Map(selfies.filter((x) => x.videoAt).map((x) => [x.objectId, x.videoAt!]));
@@ -408,7 +433,9 @@ export class AttendanceService {
         w.workingDay = false;
         w.holiday = true;
       }
-      const own = visits.filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null));
+      const mode = rules.mode ?? 'AUTO';
+      // Office / Field force: attendance comes from the Check In / Check Out buttons, not from the work site visits.
+      const own = PUNCH_MODES.includes(mode) ? [] : visits.filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null));
       const mine = own
         .map((v) => ({
           enter: v.enterTime.getTime(),
@@ -436,12 +463,16 @@ export class AttendanceService {
         (w.earlyApproved ??= []).push({ from: at(x.fromMin), to: at(x.toMin) });
       }
       // Check In / Check Out buttons: each Check In runs to the next Check Out (or now / the shift end).
+      // A Check In without a Check Out ends at the shift end once AUTO_CHECKOUT_MIN past it ("No check-out").
       const myPunches = punches.filter((x) => x.objectId === p.id);
+      let noCheckOut = false;
       for (let i = 0; i < myPunches.length; i++) {
         const x = myPunches[i];
         if (x.kind !== 'IN') continue;
         const outAt = myPunches.slice(i + 1).find((y) => y.kind === 'OUT');
-        const exit = outAt ? outAt.at.getTime() : now < dayEnd ? null : Math.max(w.end, x.at.getTime());
+        const autoOut = Math.max(w.end, x.at.getTime()) + AUTO_CHECKOUT_MIN * 60_000;
+        if (!outAt && now >= autoOut) noCheckOut = true;
+        const exit = outAt ? outAt.at.getTime() : now < autoOut ? null : Math.max(w.end, x.at.getTime());
         mine.push({ enter: x.at.getTime(), exit, site: x.site ?? 'Check In', enterFix: fix(x.lat, x.lng, x.accM), exitFix: outAt ? fix(outAt.lat, outAt.lng, outAt.accM) : null });
       }
       const taken = new Map(decisions.filter((d) => d.objectId === p.id).map((d) => [d.leftAt.getTime(), { kind: d.kind as OutingKind, note: d.note, employeeKind: d.employeeKind as OutingKind | null, employeeNote: d.employeeNote, decidedByAdmin: !!d.decidedById }]));
@@ -495,6 +526,10 @@ export class AttendanceService {
           tour,
           correctedByRequest,
           punches: myPunches.map((x) => ({ kind: x.kind as 'IN' | 'OUT', at: x.at.toISOString() })),
+          mode,
+          noCheckOut,
+          mockGps: mockIds.has(p.id),
+          overtimeHeld: r.overtimeHeld ? { from: new Date(r.overtimeHeld.from).toISOString(), to: new Date(r.overtimeHeld.to).toISOString(), minutes: r.overtimeHeld.minutes } : null,
           earlyStart: r.earlyStart ? { from: new Date(r.earlyStart.from).toISOString(), to: new Date(r.earlyStart.to).toISOString(), minutes: r.earlyStart.minutes } : null,
         },
       });
@@ -677,7 +712,16 @@ export class AttendanceService {
   /** Privacy hours for the person this phone tracks (sent with its config); null = track all the time. */
   async phoneWorkWindow(deviceId: string): Promise<WorkWindow | null> {
     const c = await this.coveredPerson(deviceId);
-    return c ? workWindowFor(c.s, c.p.id, c.p.branchId) : null;
+    if (!c) return null;
+    const mode = modeOf(c.s, c.p.id, c.p.branchId);
+    if (mode !== 'FIELD' && mode !== 'AUTO_PRIVATE') return trackingWindowFor(c.s, c.p.id, c.p.branchId, { punchedIn: false, leftForTheDay: false });
+    // Field force follows the buttons; track only at work stops once the person has left after the shift end.
+    const r = await this.phoneRow(c);
+    const punchedIn = !!r.punches?.length && r.punches[r.punches.length - 1].kind === 'IN' && !r.noCheckOut;
+    const shift = shiftOf(c.s, c.p.id, c.p.branchId);
+    const end = zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz);
+    const leftForTheDay = shift.endMin > shift.startMin && !!r.firstIn && r.state !== 'INSIDE' && c.now >= end;
+    return trackingWindowFor(c.s, c.p.id, c.p.branchId, { punchedIn, leftForTheDay });
   }
 
   /** What the employee's Tracker app shows. */
@@ -687,8 +731,11 @@ export class AttendanceService {
     const r = await this.phoneRow(c);
     // A whole day of leave: nothing to do today (older apps see attendance off; newer ones show the leave).
     // A holiday: the same, with its name. Pressing Check In on one still works (work on a holiday is overtime).
-    if (r.status === 'DAY_OFF' && !r.firstIn) return r.leave ? { ...OFF, leave: r.leave.name, leaveHalf: null } : r.holiday ? { ...OFF, holiday: r.holiday, checkInButtons: !!c.s.checkInButtons } : OFF;
+    const mode = modeOf(c.s, c.p.id, c.p.branchId);
+    const buttons = !!c.s.checkInButtons || PUNCH_MODES.includes(mode);
+    if (r.status === 'DAY_OFF' && !r.firstIn) return r.leave ? { ...OFF, leave: r.leave.name, leaveHalf: null } : r.holiday ? { ...OFF, holiday: r.holiday, checkInButtons: buttons, mode } : OFF;
     const shift = shiftOf(c.s, c.p.id, c.p.branchId);
+    const opensAt = c.s.checkInOpensMin != null ? zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - c.s.checkInOpensMin * 60_000 : null;
     const wfhSelfie = !!r.wfh && !r.selfieAt && c.now < zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz) && c.now >= zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - 60 * 60_000;
     return {
       enabled: true,
@@ -710,9 +757,11 @@ export class AttendanceService {
       leaveHalf: r.leave?.half ?? null,
       holiday: r.holiday ?? null,
       tour: !!r.tour,
-      checkInButtons: !!c.s.checkInButtons,
-      punchedIn: r.punches?.length ? r.punches[r.punches.length - 1].kind === 'IN' : false,
+      checkInButtons: buttons,
+      punchedIn: r.punches?.length ? r.punches[r.punches.length - 1].kind === 'IN' && !r.noCheckOut : false,
       lastPunchAt: r.punches?.length ? r.punches[r.punches.length - 1].at : null,
+      mode,
+      checkInOpensAt: opensAt !== null && c.now < opensAt ? new Date(opensAt).toISOString() : null,
     };
   }
 
@@ -723,13 +772,25 @@ export class AttendanceService {
   async phonePunch(deviceId: string, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
     const c = await this.coveredPerson(deviceId);
     if (!c) throw new NotFoundException('Attendance is not on for this phone');
-    if (!c.s.checkInButtons) throw new ForbiddenException('Check In / Check Out buttons are not switched on for your company');
+    const mode = modeOf(c.s, c.p.id, c.p.branchId);
+    if (!c.s.checkInButtons && !PUNCH_MODES.includes(mode)) throw new ForbiddenException('Check In / Check Out buttons are not switched on for your company');
     const row = await this.phoneRow(c);
     const last = row.punches?.[row.punches.length - 1];
-    if (b.kind === 'IN' && last?.kind === 'IN') throw new ConflictException('You are already checked in');
-    if (b.kind === 'OUT' && last?.kind !== 'IN') throw new ConflictException('Check in first');
+    const checkedIn = last?.kind === 'IN' && !row.noCheckOut;
+    if (b.kind === 'IN' && checkedIn) throw new ConflictException('You are already checked in');
+    if (b.kind === 'OUT' && !checkedIn) throw new ConflictException('Check in first');
+    if (b.kind === 'IN' && c.s.checkInOpensMin != null) {
+      const shift = shiftOf(c.s, c.p.id, c.p.branchId);
+      const opensMin = shift.startMin - c.s.checkInOpensMin;
+      const opens = zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - c.s.checkInOpensMin * 60_000;
+      if (c.now < opens && row.status !== 'DAY_OFF') throw new BadRequestException(`Check In opens at ${String(Math.floor(((opensMin + 1440) % 1440) / 60)).padStart(2, '0')}:${String(((opensMin % 60) + 60) % 60).padStart(2, '0')}`);
+    }
     let site: string | null = null;
-    if (!row.wfh && !row.tour) {
+    if (mode === 'FIELD') {
+      // Field force: anywhere; the place is kept with the press.
+      if (b.lat == null || b.lng == null) throw new BadRequestException('Turn on location to check in');
+      site = row.wfh ? 'Work from home' : row.tour ? 'On tour' : 'On duty (field)';
+    } else if (!row.wfh && !row.tour) {
       if (b.lat == null || b.lng == null) throw new BadRequestException('Turn on location to check in');
       const fences = c.s.geofenceIds.length ? await this.prisma.geofence.findMany({ where: { id: { in: c.s.geofenceIds } }, select: { name: true, branchId: true, geometry: true } }) : [];
       const slack = GEOFENCE_BUFFER_M + Math.min(Math.max(b.accuracyM ?? 0, 0), 75);

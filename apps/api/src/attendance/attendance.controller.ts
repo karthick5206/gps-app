@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Put, Query, StreamableFile } from '@nestjs/common';
-import { ATTENDANCE_OVERRIDES, CHECK_IN_PROOFS, EARLY_WORK_RULES, type EarlyWorkRule, type CheckInProof, type AttendanceDayDto, type AttendanceFix, type AttendanceOverride, type AttendanceRowDto, type AttendanceSettingsDto, type OutingKind } from '@veetracer/shared';
+import { ATTENDANCE_MODES, ATTENDANCE_OVERRIDES, CHECK_IN_PROOFS, EARLY_WORK_RULES, type AttendanceMode, type EarlyWorkRule, type CheckInProof, type AttendanceDayDto, type AttendanceFix, type AttendanceOverride, type AttendanceRowDto, type AttendanceSettingsDto, type OutingKind } from '@veetracer/shared';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
@@ -73,6 +73,16 @@ class SettingsBody {
   @IsOptional() @IsBoolean() checkInButtons?: boolean;
   @IsOptional() @IsIn(EARLY_WORK_RULES) earlyWork?: EarlyWorkRule;
   @IsOptional() @IsInt() @Min(0) @Max(120) earlyGraceMin?: number;
+  @IsOptional() @IsIn(ATTENDANCE_MODES) attendanceMode?: AttendanceMode;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => ModeOverrideBody) modeOverrides?: ModeOverrideBody[];
+  @IsOptional() @IsInt() @Min(0) @Max(240) checkInOpensMin?: number | null;
+  @IsOptional() @IsBoolean() overtimeApproval?: boolean;
+}
+
+class ModeOverrideBody {
+  @IsIn(ATTENDANCE_MODES) mode!: AttendanceMode;
+  @IsArray() @ArrayMaxSize(500) @IsUUID('all', { each: true }) branchIds!: string[];
+  @IsArray() @ArrayMaxSize(5000) @IsUUID('all', { each: true }) objectIds!: string[];
 }
 
 class SelfieQuery {

@@ -10,6 +10,8 @@ import {
   CHECK_IN_PROOFS,
   type CheckInProof,
   type EarlyWorkRule,
+  ATTENDANCE_MODES,
+  type AttendanceMode,
   type AttendanceLiveState,
   type AttendanceOverride,
   type AttendanceRowDto,
@@ -106,6 +108,9 @@ function StatusBadge({ r }: { r: AttendanceRowDto }) {
     r.permissionMin ? `${t('Permission')} ${r.permissionMin} min` : null,
     r.correctedByRequest && t('Corrected (approved request)'),
     r.earlyStart && t('Early start {{time}} not counted', { time: hours(r.earlyStart.minutes) }),
+    r.overtimeHeld && t('Overtime {{time}} waiting', { time: hours(r.overtimeHeld.minutes) }),
+    r.noCheckOut && t('No check-out'),
+    r.mockGps && t('Fake GPS'),
   ].filter(Boolean);
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
@@ -223,18 +228,17 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
   });
   // Work before the shift that the company rule holds back: "Count it" enters an approved on duty for that time.
   const countEarly = useMutation({
-    mutationFn: () => {
-      const e = r.earlyStart!;
+    mutationFn: (e: { from: string; to: string; reason: string }) => {
       const local = (iso: string, up: boolean) => {
         const d = new Date(iso);
         return d.getHours() * 60 + d.getMinutes() + (up && d.getSeconds() > 0 ? 1 : 0);
       };
-      return api.post('/attendance/requests', { objectId: r.objectId, kind: 'ON_DUTY', fromDay: r.day, toDay: r.day, fromMin: local(e.from, false), toMin: Math.min(1440, local(e.to, true)), reason: 'Work before the shift approved' });
+      return api.post('/attendance/requests', { objectId: r.objectId, kind: 'ON_DUTY', fromDay: r.day, toDay: r.day, fromMin: local(e.from, false), toMin: Math.min(1440, local(e.to, true)), reason: e.reason });
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['attendance'] });
       void qc.invalidateQueries({ queryKey: ['attendance-sheet'] });
-      toast.success(t('Early start counted'));
+      toast.success(t('Counted'));
       onClose();
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -273,12 +277,24 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
                 {t('Started early: {{from}}–{{to}} ({{time}}) is not counted, by the company rule for work before the shift.', { from: time(r.earlyStart.from), to: time(r.earlyStart.to), time: hours(r.earlyStart.minutes) })}
               </span>
               {canEdit && (
-                <Button size="sm" variant="outline" onClick={() => countEarly.mutate()} disabled={countEarly.isPending}>
+                <Button size="sm" variant="outline" onClick={() => countEarly.mutate({ ...r.earlyStart!, reason: 'Work before the shift approved' })} disabled={countEarly.isPending}>
                   {t('Count it')}
                 </Button>
               )}
             </div>
           )}
+          {r.overtimeHeld && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-warning-soft p-2 text-sm text-warning-fg">
+              <span className="min-w-0 flex-1">{t('Overtime {{from}}–{{to}} ({{time}}) waits for approval.', { from: time(r.overtimeHeld.from), to: time(r.overtimeHeld.to), time: hours(r.overtimeHeld.minutes) })}</span>
+              {canEdit && (
+                <Button size="sm" variant="outline" onClick={() => countEarly.mutate({ ...r.overtimeHeld!, reason: 'Overtime approved' })} disabled={countEarly.isPending}>
+                  {t('Count it')}
+                </Button>
+              )}
+            </div>
+          )}
+          {r.noCheckOut && <p className="rounded-md bg-warning-soft p-2 text-sm text-warning-fg">{t('No check-out: checked out automatically at the shift end.')}</p>}
+          {r.mockGps && <p className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">{t('A fake-location app was used on this phone today.')}</p>}
           {r.carriedOver && <p className="rounded-md bg-warning-soft p-2 text-sm text-warning-fg">{t('This phone was already inside before the shift. It may have stayed at the site overnight, so check this day.')}</p>}
           <div className="grid grid-cols-3 gap-2">
             {figures.map(([label, min]) => (
@@ -751,6 +767,51 @@ function ShiftCard({ shift, canEdit, branches, staff, onChange, onRemove, compan
   );
 }
 
+const MODE_TEXT: Record<AttendanceMode, { title: string; hint: string }> = {
+  OFFICE: { title: 'Office: Check In / Check Out', hint: 'Staff tap Check In and Check Out at the work site. Location only at the taps; no tracking.' },
+  AUTO: { title: 'Automatic', hint: 'Marked when they arrive at and leave a work site. Tracking in working hours (today\'s behaviour).' },
+  AUTO_PRIVATE: { title: 'Automatic, track only at work', hint: 'Marked automatically. Tracking only around the shift, and none after they leave for the day.' },
+  FIELD: { title: 'Field force: track on duty', hint: 'Check In and Check Out anywhere. Route recorded only between the two; nothing after Check Out.' },
+};
+
+/** How attendance is taken: the company's mode, and other modes for some branches or people. */
+function ModeSettings({ s, set, canEdit, staff, branches }: { s: AttendanceSettingsDto; set: (p: Partial<AttendanceSettingsDto>) => void; canEdit: boolean; staff: { options: { value: string; label: string }[]; loading: boolean }; branches: { options: { value: string; label: string }[]; loading: boolean } }) {
+  const { t } = useTranslation();
+  const company = s.attendanceMode ?? 'AUTO';
+  const overrides = s.modeOverrides ?? [];
+  const of = (mode: AttendanceMode) => overrides.find((o) => o.mode === mode) ?? { mode, branchIds: [], objectIds: [] };
+  const setOf = (mode: AttendanceMode, p: { branchIds?: string[]; objectIds?: string[] }) => {
+    const next = { ...of(mode), ...p };
+    // A person or branch belongs to one mode only.
+    const others = overrides.filter((o) => o.mode !== mode).map((o) => ({ ...o, branchIds: o.branchIds.filter((x) => !next.branchIds.includes(x)), objectIds: o.objectIds.filter((x) => !next.objectIds.includes(x)) }));
+    set({ modeOverrides: [...others, next].filter((o) => o.branchIds.length || o.objectIds.length) });
+  };
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <div>
+        <span className="block font-medium">{t('How attendance is taken')}</span>
+        <span className="block text-xs text-muted-foreground">{t('Choose for the whole company; some branches or people can have a different way below.')}</span>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {ATTENDANCE_MODES.map((m) => (
+          <button key={m} type="button" disabled={!canEdit} onClick={() => set({ attendanceMode: m })} className={cn('rounded-md border p-3 text-left text-sm transition-colors', company === m ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50', !canEdit && 'cursor-default')} aria-pressed={company === m}>
+            <span className="block font-medium">{t(MODE_TEXT[m].title)}</span>
+            <span className="block text-xs text-muted-foreground">{t(MODE_TEXT[m].hint)}</span>
+          </button>
+        ))}
+      </div>
+      {ATTENDANCE_MODES.filter((m) => m !== company).map((m) => (
+        <div key={m} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+          <span className="text-sm font-medium sm:col-span-2">{t('Use "{{mode}}" for', { mode: t(MODE_TEXT[m].title) })}</span>
+          <MultiSelect id={`mode-${m}-b`} value={of(m).branchIds} onChange={(branchIds) => setOf(m, { branchIds })} options={branches.options} loading={branches.loading} disabled={!canEdit} placeholder={t('Branches')} />
+          <MultiSelect id={`mode-${m}-p`} value={of(m).objectIds} onChange={(objectIds) => setOf(m, { objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('People')} />
+        </div>
+      ))}
+      <p className="text-xs text-muted-foreground">{t('Office and Field force use the Check In / Check Out buttons (Tracker 1.9 or later). Tracking changes on the phone within a few minutes.')}</p>
+    </div>
+  );
+}
+
 function SettingsTab({ canEdit }: { canEdit: boolean }) {
   const { t } = useTranslation();
   const { can } = useAuth();
@@ -794,6 +855,7 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
       <Field label={t('Staff (optional)')} htmlFor="att-staff" hint={t('Leave empty to include every person tracked by phone or ID card.')}>
         <MultiSelect id="att-staff" value={s.objectIds} onChange={(objectIds) => set({ objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('All staff')} />
       </Field>
+      <ModeSettings s={s} set={set} canEdit={canEdit} staff={staff} branches={branches} />
       <label className="flex items-center justify-between gap-3">
         <span>
           <span className="block font-medium">{t('Count work sites of every branch')}</span>
@@ -838,6 +900,16 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
         </span>
         <Switch checked={!!s.checkInButtons} onCheckedChange={(checkInButtons) => set({ checkInButtons })} disabled={!canEdit} aria-label={t('Check In / Check Out buttons in the Tracker app')} />
       </label>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{t('Check In opens')}</span>
+          <span className="block text-xs text-muted-foreground">{t('Before this, the Check In button says when it opens. Empty = any time.')}</span>
+        </span>
+        <span className="flex items-center gap-2">
+          <Input id="att-opens" type="number" min={0} max={240} className="w-20" value={s.checkInOpensMin ?? ''} placeholder="—" onChange={(e) => set({ checkInOpensMin: e.target.value === '' ? null : Math.max(0, Math.min(240, Math.round(Number(e.target.value) || 0))) })} disabled={!canEdit} aria-label={t('Check In opens (minutes before the shift)')} />
+          <span className="text-sm text-muted-foreground">{t('min before the shift')}</span>
+        </span>
+      </div>
 
       <RequestPolicySettings value={s.requests} onChange={(requests) => set({ requests })} disabled={!canEdit} />
 
@@ -894,6 +966,15 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
             </span>
           )}
           <Switch checked={s.overtimeOn !== false} onCheckedChange={(overtimeOn) => set({ overtimeOn })} disabled={!canEdit} aria-label={t('Count overtime')} />
+          {s.overtimeOn !== false && (
+            <label className="flex w-full items-center justify-between gap-3 border-t pt-2 text-sm">
+              <span>
+                <span className="block">{t('Overtime needs approval')}</span>
+                <span className="block text-xs text-muted-foreground">{t('Shown on the day with a Count it button; staff can ask with an On duty request.')}</span>
+              </span>
+              <Switch checked={!!s.overtimeApproval} onCheckedChange={(overtimeApproval) => set({ overtimeApproval })} disabled={!canEdit} aria-label={t('Overtime needs approval')} />
+            </label>
+          )}
         </div>
         {/* Work before the shift: counted as before, only when the admin approves it, or never (approve anyway on the day). */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
