@@ -1,0 +1,367 @@
+/**
+ * Field jobs (company add-on `fieldJobs`, Platform → Companies → Edit): work orders assigned to staff phones (Tracker
+ * app). Generic for any field work: service visits, deliveries, sales calls, collections, inspections. The company
+ * defines its own job types: the form staff fill in, the proof needed to close a job and the messages its customers get.
+ *
+ * Status flow: ASSIGNED → ACCEPTED → ON_THE_WAY → ARRIVED → IN_PROGRESS → COMPLETED, or FAILED ("could not complete")
+ * from any open step. UNASSIGNED waits for someone; PENDING_APPROVAL is a job staff created themselves (a walk-in) until
+ * an admin approves (→ the creator's ASSIGNED / ACCEPTED) or rejects (REJECTED). CANCELLED by the admin at any open step.
+ * ARRIVED is also set automatically when the assignee's phone reaches the job's place (radius) on the way.
+ */
+
+export const JOB_STATUSES = ['PENDING_APPROVAL', 'UNASSIGNED', 'ASSIGNED', 'ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'CANCELLED', 'REJECTED'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
+  PENDING_APPROVAL: 'Waiting for approval',
+  UNASSIGNED: 'Not assigned',
+  ASSIGNED: 'Assigned',
+  ACCEPTED: 'Accepted',
+  ON_THE_WAY: 'On the way',
+  ARRIVED: 'Arrived',
+  IN_PROGRESS: 'Working',
+  COMPLETED: 'Completed',
+  FAILED: 'Could not complete',
+  CANCELLED: 'Cancelled',
+  REJECTED: 'Rejected',
+};
+
+/** Statuses that are finished (nothing more happens). */
+export const JOB_CLOSED: readonly JobStatus[] = ['COMPLETED', 'FAILED', 'CANCELLED', 'REJECTED'];
+/** Statuses the assignee is working through (shown on the phone, tracked for arrival). */
+export const JOB_ACTIVE: readonly JobStatus[] = ['ASSIGNED', 'ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'];
+
+/** What the staff member's phone may move a job to, from each status. */
+export const JOB_PHONE_NEXT: Partial<Record<JobStatus, JobStatus[]>> = {
+  ASSIGNED: ['ACCEPTED', 'ON_THE_WAY', 'REJECTED'],
+  ACCEPTED: ['ON_THE_WAY', 'ARRIVED', 'FAILED'],
+  ON_THE_WAY: ['ARRIVED', 'FAILED'],
+  ARRIVED: ['IN_PROGRESS', 'COMPLETED', 'FAILED'],
+  IN_PROGRESS: ['COMPLETED', 'FAILED'],
+};
+
+/** The big button on the phone for each status. */
+export const JOB_NEXT_STEP: Partial<Record<JobStatus, { to: JobStatus; label: string }>> = {
+  ASSIGNED: { to: 'ACCEPTED', label: 'Accept job' },
+  ACCEPTED: { to: 'ON_THE_WAY', label: 'Start travel' },
+  ON_THE_WAY: { to: 'ARRIVED', label: "I've arrived" },
+  ARRIVED: { to: 'IN_PROGRESS', label: 'Start work' },
+  IN_PROGRESS: { to: 'COMPLETED', label: 'Complete job' },
+};
+
+export const JOB_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
+export type JobPriority = (typeof JOB_PRIORITIES)[number];
+export const JOB_PRIORITY_LABELS: Record<JobPriority, string> = { LOW: 'Low', NORMAL: 'Normal', HIGH: 'High', URGENT: 'Urgent' };
+
+/** How each kind of proof is used by a job type. */
+export const PROOF_MODES = ['OFF', 'OPTIONAL', 'REQUIRED'] as const;
+export type ProofMode = (typeof PROOF_MODES)[number];
+
+export interface JobProofRules {
+  photo: ProofMode;
+  /** Minimum photos when photo = REQUIRED. */
+  minPhotos: number;
+  note: ProofMode;
+  /** Customer signs on the phone screen. */
+  signature: ProofMode;
+  /** A 6-digit code sent to the customer's mobile; staff type it to close the job. */
+  customerOtp: ProofMode;
+  /** Completing is refused unless the phone is within the job's radius. */
+  mustBeOnSite: boolean;
+}
+
+export const DEFAULT_PROOF: JobProofRules = { photo: 'OPTIONAL', minPhotos: 1, note: 'OPTIONAL', signature: 'OFF', customerOtp: 'OFF', mustBeOnSite: false };
+
+/** Custom form fields of a job type (filled on the phone when completing). */
+export const JOB_FIELD_TYPES = ['TEXT', 'NUMBER', 'YES_NO', 'CHOICE', 'MULTI_CHOICE', 'DATE', 'AMOUNT'] as const;
+export type JobFieldType = (typeof JOB_FIELD_TYPES)[number];
+export const JOB_FIELD_TYPE_LABELS: Record<JobFieldType, string> = {
+  TEXT: 'Text',
+  NUMBER: 'Number',
+  YES_NO: 'Yes / No',
+  CHOICE: 'Choose one',
+  MULTI_CHOICE: 'Choose many',
+  DATE: 'Date',
+  AMOUNT: 'Amount (₹)',
+};
+
+export interface JobFieldDef {
+  /** Stable key within the type (letters, digits, _). */
+  id: string;
+  label: string;
+  type: JobFieldType;
+  required: boolean;
+  /** CHOICE / MULTI_CHOICE. */
+  options?: string[];
+}
+
+export const JOB_FIELDS_MAX = 30;
+
+/** Customer messages: which channels, at which steps. */
+export const JOB_NOTIFY_CHANNELS = ['SMS', 'EMAIL', 'ARATTAI'] as const;
+export type JobNotifyChannel = (typeof JOB_NOTIFY_CHANNELS)[number];
+export const JOB_NOTIFY_STEPS = ['ASSIGNED', 'ON_THE_WAY', 'ARRIVED', 'COMPLETED', 'FAILED'] as const;
+export type JobNotifyStep = (typeof JOB_NOTIFY_STEPS)[number];
+
+export interface JobNotifyRules {
+  channels: JobNotifyChannel[];
+  steps: JobNotifyStep[];
+  /** "On the way" message carries a live tracking link (expires when the job is closed or after 4 h). */
+  trackingLink: boolean;
+}
+
+export const DEFAULT_NOTIFY: JobNotifyRules = { channels: [], steps: ['ON_THE_WAY', 'COMPLETED'], trackingLink: true };
+
+export interface JobTypeDto {
+  id: string;
+  name: string;
+  /** #rrggbb for the board and map. */
+  color: string;
+  /** Planned time on site, minutes. */
+  durationMin: number;
+  proof: JobProofRules;
+  fields: JobFieldDef[];
+  notify: JobNotifyRules;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface JobCustomerDto {
+  id: string;
+  name: string;
+  contactName: string | null;
+  mobile: string | null;
+  email: string | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  /** Arrival radius, metres. */
+  radiusM: number;
+  branchId: string | null;
+  notes: string | null;
+  isActive: boolean;
+  /** Jobs so far (list only). */
+  jobCount?: number;
+  lastJobAt?: string | null;
+}
+
+export const JOB_RADIUS_DEFAULT_M = 150;
+export const JOB_RADIUS_MIN_M = 30;
+export const JOB_RADIUS_MAX_M = 2000;
+
+export interface JobPhotoDto {
+  id: string;
+  kind: 'PHOTO' | 'SIGNATURE';
+  width: number;
+  height: number;
+  takenAt: string;
+  lat: number | null;
+  lng: number | null;
+}
+
+export interface JobEventDto {
+  at: string;
+  status: JobStatus;
+  /** Who: a user name or the staff member's name. */
+  by: string | null;
+  note: string | null;
+  lat: number | null;
+  lng: number | null;
+  /** Set by the system (arrival by GPS, approval). */
+  auto: boolean;
+}
+
+export interface JobDto {
+  id: string;
+  /** JOB-0042 */
+  number: string;
+  typeId: string;
+  typeName: string;
+  typeColor: string;
+  title: string;
+  description: string | null;
+  status: JobStatus;
+  statusLabel: string;
+  priority: JobPriority;
+  customerId: string | null;
+  customerName: string | null;
+  contactName: string | null;
+  contactMobile: string | null;
+  contactEmail: string | null;
+  address: string | null;
+  lat: number | null;
+  lng: number | null;
+  radiusM: number;
+  branchId: string | null;
+  /** YYYY-MM-DD (company time zone). */
+  day: string;
+  /** Minutes after midnight; null = any time that day. */
+  windowFrom: number | null;
+  windowTo: number | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  /** Staff created it on the phone. */
+  byStaff: boolean;
+  acceptedAt: string | null;
+  startedAt: string | null;
+  arrivedAt: string | null;
+  workStartedAt: string | null;
+  completedAt: string | null;
+  /** FAILED / REJECTED / CANCELLED: why. */
+  closeReason: string | null;
+  note: string | null;
+  answers: Record<string, unknown>;
+  photoCount: number;
+  hasSignature: boolean;
+  otpVerified: boolean;
+  /** Travel ON_THE_WAY → ARRIVED, km (when the phone tracked it). */
+  travelKm: number | null;
+  /** ARRIVED → COMPLETED / FAILED, minutes. */
+  onSiteMin: number | null;
+  /** Finished after the window's end (or after the day). */
+  late: boolean;
+  /** Customer rating 1–5 from the completion message link, if given. */
+  rating: number | null;
+}
+
+export interface JobDetailDto extends JobDto {
+  type: JobTypeDto;
+  events: JobEventDto[];
+  photos: JobPhotoDto[];
+}
+
+export interface JobListDto {
+  jobs: JobDto[];
+  total: number;
+  /** Counts per status for the whole filter (ignoring the status filter). */
+  counts: Partial<Record<JobStatus, number>>;
+}
+
+export interface JobSettingsDto {
+  /** Staff may create their own jobs on the phone (they wait for approval). */
+  staffCanCreate: boolean;
+  /** Staff may reject (hand back) an assigned job. */
+  staffCanReject: boolean;
+  /** Arrival is set automatically when the phone reaches the job's place. */
+  autoArrive: boolean;
+  /** Prefix of job numbers, e.g. JOB. */
+  numberPrefix: string;
+}
+
+export const DEFAULT_JOB_SETTINGS: JobSettingsDto = { staffCanCreate: true, staffCanReject: true, autoArrive: true, numberPrefix: 'JOB' };
+
+/** Staff member for the assign drop-down / dispatch: where they are and how busy. */
+export interface JobStaffDto {
+  objectId: string;
+  name: string;
+  branchId: string | null;
+  lat: number | null;
+  lng: number | null;
+  lastSeenAt: string | null;
+  /** Open jobs today. */
+  openToday: number;
+  doneToday: number;
+  /** Distance to the job (dispatch suggestions), km. */
+  distanceKm?: number | null;
+}
+
+/** Phone: the employee's jobs (GET /tracker/v1/jobs). */
+export interface PhoneJobsDto {
+  /** The company has field jobs. */
+  enabled: boolean;
+  staffCanCreate: boolean;
+  staffCanReject: boolean;
+  day: string;
+  /** Today's and overdue open jobs first, then today's closed ones. */
+  jobs: JobDetailDto[];
+  types: JobTypeDto[];
+  customers: Pick<JobCustomerDto, 'id' | 'name' | 'address' | 'lat' | 'lng' | 'mobile'>[];
+}
+
+export const JOB_TITLE_MAX = 120;
+export const JOB_NOTE_MAX = 1000;
+export const JOB_PHOTOS_MAX = 10;
+
+/** Job number shown to people. */
+export function jobNumber(prefix: string, n: number): string {
+  return `${prefix || 'JOB'}-${String(n).padStart(4, '0')}`;
+}
+
+/** Checks a job type's custom form (returns an error or null). */
+export function checkJobFields(fields: JobFieldDef[]): string | null {
+  if (fields.length > JOB_FIELDS_MAX) return `A job type can have ${JOB_FIELDS_MAX} fields at most`;
+  const ids = new Set<string>();
+  for (const f of fields) {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(f.id)) return `Field "${f.label}" has an invalid key`;
+    if (ids.has(f.id)) return `Two fields share the key "${f.id}"`;
+    ids.add(f.id);
+    if (!f.label.trim()) return 'Every field needs a label';
+    if ((f.type === 'CHOICE' || f.type === 'MULTI_CHOICE') && !(f.options ?? []).filter((o) => o.trim()).length) return `Field "${f.label}" needs options`;
+  }
+  return null;
+}
+
+/** Checks a phone's answers against a job type's form; returns cleaned answers or throws a message. */
+export function cleanJobAnswers(fields: JobFieldDef[], raw: Record<string, unknown>, completing: boolean): { answers: Record<string, unknown>; error: string | null } {
+  const answers: Record<string, unknown> = {};
+  for (const f of fields) {
+    const v = raw[f.id];
+    const empty = v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+    if (empty) {
+      if (completing && f.required) return { answers, error: `Fill in "${f.label}"` };
+      continue;
+    }
+    switch (f.type) {
+      case 'NUMBER':
+      case 'AMOUNT': {
+        const n = typeof v === 'number' ? v : Number(String(v).replace(/,/g, ''));
+        if (!Number.isFinite(n)) return { answers, error: `"${f.label}" must be a number` };
+        answers[f.id] = n;
+        break;
+      }
+      case 'YES_NO':
+        answers[f.id] = v === true || v === 'true' || v === 'yes';
+        break;
+      case 'CHOICE':
+        if (!(f.options ?? []).includes(String(v))) return { answers, error: `Choose a valid "${f.label}"` };
+        answers[f.id] = String(v);
+        break;
+      case 'MULTI_CHOICE': {
+        const list = (Array.isArray(v) ? v : [v]).map(String);
+        if (list.some((x) => !(f.options ?? []).includes(x))) return { answers, error: `Choose valid "${f.label}"` };
+        answers[f.id] = list;
+        break;
+      }
+      case 'DATE':
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) return { answers, error: `"${f.label}" must be a date` };
+        answers[f.id] = String(v);
+        break;
+      default:
+        answers[f.id] = String(v).slice(0, 500);
+    }
+  }
+  return { answers, error: null };
+}
+
+/** What still blocks completing a job (empty = can complete). */
+export function missingProof(rules: JobProofRules, have: { photos: number; note: boolean; signature: boolean; otp: boolean; onSite: boolean | null }): string[] {
+  const out: string[] = [];
+  if (rules.photo === 'REQUIRED' && have.photos < Math.max(1, rules.minPhotos)) out.push(rules.minPhotos > 1 ? `${rules.minPhotos} photos` : 'a photo');
+  if (rules.note === 'REQUIRED' && !have.note) out.push('a note');
+  if (rules.signature === 'REQUIRED' && !have.signature) out.push("the customer's signature");
+  if (rules.customerOtp === 'REQUIRED' && !have.otp) out.push("the customer's code");
+  if (rules.mustBeOnSite && have.onSite === false) out.push('being at the job place');
+  return out;
+}
+
+/** Straight-line distance in metres. */
+export function jobDistanceM(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6_371_000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}

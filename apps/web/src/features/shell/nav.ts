@@ -51,6 +51,7 @@ import {
   SirenIcon,
   Settings2Icon,
   type LucideIcon,
+  BriefcaseIcon,
 } from 'lucide-react';
 import {
   CalendarClockIcon as PricingCalendarClockIcon,
@@ -102,6 +103,7 @@ export const MENU_ICONS: Record<MenuKey, LucideIcon> = {
   attendance: CalendarCheckIcon,
   expenses: FuelIcon,
   photo_notes: CameraIcon,
+  jobs: BriefcaseIcon,
   reports: FileBarChartIcon,
   geofences: HexagonIcon,
   pois: MapPinIcon,

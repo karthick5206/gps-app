@@ -63,6 +63,7 @@ const DETAIL: Record<AlertTypeCode, string> = {
   ATTENDANCE_LEFT_SITE: 'left the work site during the shift',
   ATTENDANCE_STILL_OUT: 'is still away from the work site',
   ATTENDANCE_REQUEST: 'asked for leave, work from home or permission',
+  FIELD_JOB: 'field job needs attention',
   HARSH_ACCELERATION: 'accelerated harshly at {{speed}}',
   HARSH_BRAKING: 'braked harshly at {{speed}}',
   HARSH_CORNERING: 'cornered harshly at {{speed}}',

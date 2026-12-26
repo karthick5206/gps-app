@@ -132,7 +132,7 @@ interface SavedDay {
   overrideNote: string | null;
 }
 
-export type AttendanceAlertType = 'ATTENDANCE_NOT_ARRIVED' | 'ATTENDANCE_ABSENT' | 'ATTENDANCE_LEFT_SITE' | 'ATTENDANCE_STILL_OUT' | 'ATTENDANCE_REQUEST';
+export type AttendanceAlertType = 'ATTENDANCE_NOT_ARRIVED' | 'ATTENDANCE_ABSENT' | 'ATTENDANCE_LEFT_SITE' | 'ATTENDANCE_STILL_OUT' | 'ATTENDANCE_REQUEST' | 'FIELD_JOB';
 type AlertType = AttendanceAlertType;
 
 /** The stored request policy over the defaults (older rows: none). */

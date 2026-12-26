@@ -72,6 +72,7 @@ export const MENU_KEYS = [
   'pricing_costs',
   'driver_scores',
   'attendance',
+  'jobs',
   'expenses',
   'photo_notes',
   'reports',
@@ -157,6 +158,7 @@ export const MENUS: readonly MenuDef[] = [
   { key: 'dms', label: 'DMS dashboard', group: 'safety', path: '/dms', actions: ['view', 'export'] },
   { key: 'driver_scores', label: 'Driver scorecard', group: 'people', path: '/driver-scores', actions: ['view'] },
   { key: 'attendance', label: 'Staff attendance', group: 'people', path: '/attendance', actions: ['view', 'edit', 'export'] },
+  { key: 'jobs', label: 'Field jobs', group: 'people', path: '/jobs', actions: ['view', 'create', 'edit', 'delete', 'export', 'approve'], requires: { companyFeature: 'fieldJobs' } },
   // Costs & reports.
   { key: 'expenses', label: 'Fuel & expenses', group: 'costs', path: '/expenses', actions: ['view', 'create', 'delete'] },
   // Location photo notes (bills, receipts, visits): view = own notes + those within the data scope; edit / delete reach

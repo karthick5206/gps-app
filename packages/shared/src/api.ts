@@ -74,11 +74,13 @@ export interface AuthTokens {
  * menus; switching it on seeds the billing role templates (PRICING_ROLE_TEMPLATES).
  * visitLog / travelClaim / safeCheckin: Tracker app field work (packages/shared field-work.ts): the visit log on staff
  * phones + VISIT_LOG report, the TRAVEL_CLAIM report, and "I'm safe" / "Reached home" on personal / family phones.
+ * fieldJobs: Field jobs (packages/shared field-jobs.ts): customers, company-defined job types, jobs assigned to staff
+ * phones with status steps, proof and customer messages; menu "Field jobs" (switching it on grants it to Admin / Manager).
  * nearby: live map → vehicle → Nearby (places + vehicles). ON by default (DEFAULT_ON_COMPANY_FEATURES): it is off only
  * when the Super Admin switched it off (kept in Company.settings.featuresOff). The company admin can also hide it
  * (Settings → Features, Company.settings.photos.nearby); Nearby shows only when both are on (nearbyEnabled).
  */
-export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing', 'visitLog', 'travelClaim', 'safeCheckin', 'nearby'] as const;
+export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing', 'visitLog', 'travelClaim', 'safeCheckin', 'nearby', 'fieldJobs'] as const;
 export type CompanyFeature = (typeof COMPANY_FEATURES)[number];
 /** Add-ons that are on unless the Super Admin switched them off (Company.settings.featuresOff). */
 export const DEFAULT_ON_COMPANY_FEATURES: readonly CompanyFeature[] = ['nearby'];

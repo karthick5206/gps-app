@@ -489,6 +489,11 @@ export class MobileTrackerService {
     };
   }
 
+  /** The phone's device id from its Bearer token (other modules' Tracker routes, e.g. field jobs). */
+  async deviceOf(authorization: string | undefined): Promise<string> {
+    return (await this.session(authorization)).deviceId;
+  }
+
   /** Resolves the Bearer token: 401 REVOKED / INVALID, 403 INACTIVE. */
   private async session(authorization: string | undefined, allowRevoked = false): Promise<CachedSession> {
     const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];

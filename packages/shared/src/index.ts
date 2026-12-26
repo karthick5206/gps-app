@@ -45,6 +45,7 @@ export * from './dms';
 export * from './expenses';
 export * from './vehicle-health';
 export * from './field-work';
+export * from './field-jobs';
 export * from './photo-notes';
 export * from './inventory';
 export * from './sim';

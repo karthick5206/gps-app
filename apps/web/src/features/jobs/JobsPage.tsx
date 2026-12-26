@@ -1,0 +1,697 @@
+import { JOB_PRIORITY_LABELS, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
+import maplibregl from 'maplibre-gl';
+import { BriefcaseIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PageHeader } from '@/components/page-header';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { useAuth } from '@/features/auth/auth-context';
+import { useBasemap } from '@/features/geofences/map/use-basemap';
+import { getReportTimeZone, todayInZone } from '@/features/reports/report-time';
+import { errorMessage } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { jobsApi, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
+import { CustomerDialog, JobDetailSheet, JobFormDialog, JobStatusBadge, JobTypeDialog, windowText } from './JobDialogs';
+
+type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'summary' | 'settings';
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const BOARD: { key: string; label: string; statuses: JobStatus[] }[] = [
+  { key: 'new', label: 'To assign / approve', statuses: ['PENDING_APPROVAL', 'UNASSIGNED'] },
+  { key: 'assigned', label: 'Assigned', statuses: ['ASSIGNED', 'ACCEPTED'] },
+  { key: 'moving', label: 'On the way / on site', statuses: ['ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'] },
+  { key: 'done', label: 'Done', statuses: ['COMPLETED'] },
+  { key: 'closed', label: 'Not done', statuses: ['FAILED', 'CANCELLED', 'REJECTED'] },
+];
+
+export function JobsPage() {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const today = todayInZone(getReportTimeZone());
+  const [tab, setTab] = useState<Tab>('jobs');
+  const [from, setFrom] = useState(today);
+  const [to, setTo] = useState(today);
+  const [openJob, setOpenJob] = useState<string | null>(null);
+  const [editJob, setEditJob] = useState<JobDto | null | undefined>(undefined);
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title={t('Field jobs')}
+        description={t('Give staff jobs, follow them live, and see proof of the work done.')}
+        actions={
+          can('jobs', 'create') && (
+            <Button onClick={() => setEditJob(null)}>
+              <PlusIcon /> {t('New job')}
+            </Button>
+          )
+        }
+      />
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList>
+          <TabsTrigger value="jobs">{t('Jobs')}</TabsTrigger>
+          <TabsTrigger value="map">{t('Map')}</TabsTrigger>
+          <TabsTrigger value="customers">{t('Customers')}</TabsTrigger>
+          <TabsTrigger value="types">{t('Job types')}</TabsTrigger>
+          <TabsTrigger value="summary">{t('Summary')}</TabsTrigger>
+          {can('jobs', 'edit') && <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>}
+        </TabsList>
+      </Tabs>
+      {(tab === 'jobs' || tab === 'map' || tab === 'summary') && <RangeBar from={from} to={to} today={today} onChange={(f, tt) => (setFrom(f), setTo(tt))} />}
+      {tab === 'jobs' && <JobsTab from={from} to={to} onOpen={setOpenJob} />}
+      {tab === 'map' && <JobsMap from={from} to={to} onOpen={setOpenJob} />}
+      {tab === 'customers' && <CustomersTab />}
+      {tab === 'types' && <TypesTab />}
+      {tab === 'summary' && <SummaryTab from={from} to={to} />}
+      {tab === 'settings' && <SettingsTab />}
+      <JobDetailSheet jobId={openJob} onOpenChange={(o) => !o && setOpenJob(null)} onEdit={(j) => setEditJob(j)} />
+      <JobFormDialog open={editJob !== undefined} onOpenChange={(o) => !o && setEditJob(undefined)} job={editJob ?? null} defaultDay={from} onSaved={(j) => setOpenJob(j.id)} />
+    </div>
+  );
+}
+
+function RangeBar({ from, to, today, onChange }: { from: string; to: string; today: string; onChange: (from: string, to: string) => void }) {
+  const { t } = useTranslation();
+  const single = from === to;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="icon" variant="outline" aria-label={t('Previous day')} onClick={() => onChange(addDays(from, -1), single ? addDays(to, -1) : to)}>
+        <ChevronLeftIcon />
+      </Button>
+      <Input type="date" value={from} onChange={(e) => e.target.value && onChange(e.target.value, e.target.value > to ? e.target.value : to)} className="w-40" aria-label={t('From')} />
+      <span className="text-sm text-muted-foreground">{t('to')}</span>
+      <Input type="date" value={to} onChange={(e) => e.target.value && onChange(e.target.value < from ? e.target.value : from, e.target.value)} className="w-40" aria-label={t('To')} />
+      <Button size="icon" variant="outline" aria-label={t('Next day')} onClick={() => onChange(single ? addDays(from, 1) : from, addDays(to, 1))}>
+        <ChevronRightIcon />
+      </Button>
+      <Button size="sm" variant={single && from === today ? 'secondary' : 'ghost'} onClick={() => onChange(today, today)}>
+        {t('Today')}
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => onChange(addDays(today, -6), today)}>
+        {t('Last 7 days')}
+      </Button>
+    </div>
+  );
+}
+
+function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: string) => void }) {
+  const { t } = useTranslation();
+  const [view, setView] = useState<'list' | 'board'>('board');
+  const [status, setStatus] = useState<string>('');
+  const [assigneeId, setAssigneeId] = useState<string>('');
+  const [typeId, setTypeId] = useState<string>('');
+  const [q, setQ] = useState('');
+  const dq = useDeferredValue(q);
+  const staff = useJobStaff();
+  const types = useJobTypes();
+  const jobs = useJobs({ from, to, status: view === 'list' ? status || undefined : undefined, assigneeId: assigneeId || undefined, typeId: typeId || undefined, q: dq || undefined });
+  const list = jobs.data?.jobs ?? [];
+  const counts = jobs.data?.counts ?? {};
+  const multiDay = from !== to;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Search job no., title, customer, address')} className="w-72" />
+        <Select value={assigneeId || 'all'} onValueChange={(v) => setAssigneeId(v === 'all' ? '' : v)}>
+          <SelectTrigger className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t('All staff')}</SelectItem>
+            <SelectItem value="none">{t('Not assigned')}</SelectItem>
+            {(staff.data ?? []).map((s) => (
+              <SelectItem key={s.objectId} value={s.objectId}>
+                {s.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={typeId || 'all'} onValueChange={(v) => setTypeId(v === 'all' ? '' : v)}>
+          <SelectTrigger className="w-44">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">{t('All job types')}</SelectItem>
+            {(types.data ?? []).map((x) => (
+              <SelectItem key={x.id} value={x.id}>
+                {x.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div className="ml-auto flex gap-1">
+          <Button size="sm" variant={view === 'board' ? 'secondary' : 'ghost'} onClick={() => setView('board')}>
+            <ColumnsIcon /> {t('Board')}
+          </Button>
+          <Button size="sm" variant={view === 'list' ? 'secondary' : 'ghost'} onClick={() => setView('list')}>
+            <ListIcon /> {t('List')}
+          </Button>
+        </div>
+      </div>
+
+      {view === 'list' && (
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" variant={!status ? 'secondary' : 'outline'} onClick={() => setStatus('')}>
+            {t('All')} · {Object.values(counts).reduce((a, b) => a + (b ?? 0), 0)}
+          </Button>
+          {JOB_STATUSES.filter((s) => counts[s]).map((s) => (
+            <Button key={s} size="sm" variant={status === s ? 'secondary' : 'outline'} onClick={() => setStatus(s)}>
+              {t(JOB_STATUS_LABELS[s])} · {counts[s]}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {jobs.isLoading ? (
+        <Skeleton className="h-64" />
+      ) : jobs.isError ? (
+        <p className="text-sm text-destructive">{errorMessage(jobs.error)}</p>
+      ) : list.length === 0 ? (
+        <EmptyState icon={BriefcaseIcon} title={t('No jobs')} description={t('Create a job with New job, or change the dates and filters.')} />
+      ) : view === 'board' ? (
+        <div className="grid gap-3 lg:grid-cols-5">
+          {BOARD.map((col) => {
+            const items = list.filter((j) => col.statuses.includes(j.status));
+            return (
+              <div key={col.key} className="min-w-0 space-y-2 rounded-lg bg-muted/50 p-2">
+                <div className="flex items-center justify-between px-1 text-sm font-semibold">
+                  {t(col.label)} <Badge variant="neutral">{items.length}</Badge>
+                </div>
+                {items.map((j) => (
+                  <JobCard key={j.id} job={j} showDay={multiDay} onOpen={() => onOpen(j.id)} />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <Card className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Job')}</TableHead>
+                <TableHead>{t('When')}</TableHead>
+                <TableHead>{t('Customer / place')}</TableHead>
+                <TableHead>{t('Staff')}</TableHead>
+                <TableHead>{t('Status')}</TableHead>
+                <TableHead className="text-right">{t('Proof')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list.map((j) => (
+                <TableRow key={j.id} className="cursor-pointer" onClick={() => onOpen(j.id)}>
+                  <TableCell>
+                    <div className="font-medium">
+                      {j.number} · {j.title}
+                    </div>
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <span className="size-2 rounded-full" style={{ background: j.typeColor }} aria-hidden />
+                      {j.typeName}
+                      {j.priority !== 'NORMAL' && <span> · {t(JOB_PRIORITY_LABELS[j.priority])}</span>}
+                    </div>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {multiDay && <div>{j.day}</div>}
+                    <div className="text-muted-foreground">{windowText(j, t('Any time'))}</div>
+                  </TableCell>
+                  <TableCell className="max-w-64 truncate">{j.customerName ?? j.contactName ?? j.address ?? '—'}</TableCell>
+                  <TableCell>{j.assigneeName ?? <span className="text-muted-foreground">{t('Not assigned')}</span>}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <JobStatusBadge status={j.status} />
+                      {j.late && <Badge variant="warning">{t('Late')}</Badge>}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right text-xs text-muted-foreground">
+                    {[j.photoCount ? t('{{n}} photos', { n: j.photoCount }) : null, j.hasSignature ? t('signed') : null, j.otpVerified ? t('code ✓') : null].filter(Boolean).join(' · ') || '—'}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function JobCard({ job: j, showDay, onOpen }: { job: JobDto; showDay: boolean; onOpen: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button type="button" onClick={onOpen} className="w-full space-y-1 rounded-md border border-l-4 bg-card p-2 text-left text-sm shadow-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" style={{ borderLeftColor: j.typeColor }}>
+      <div className="flex items-start justify-between gap-1">
+        <span className="font-medium">{j.title}</span>
+        {j.priority === 'URGENT' || j.priority === 'HIGH' ? <Badge variant="destructive">{t(JOB_PRIORITY_LABELS[j.priority])}</Badge> : null}
+      </div>
+      <div className="text-xs text-muted-foreground">
+        {j.number} · {showDay ? `${j.day} · ` : ''}
+        {windowText(j, t('Any time'))}
+      </div>
+      {(j.customerName || j.address) && <div className="truncate text-xs">{j.customerName ?? j.address}</div>}
+      <div className="flex flex-wrap items-center gap-1">
+        <JobStatusBadge status={j.status} />
+        {j.late && <Badge variant="warning">{t('Late')}</Badge>}
+        <span className="ml-auto text-xs text-muted-foreground">{j.assigneeName ?? t('Not assigned')}</span>
+      </div>
+    </button>
+  );
+}
+
+function JobsMap({ from, to, onOpen }: { from: string; to: string; onOpen: (id: string) => void }) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLDivElement>(null);
+  const { map, unsupported } = useBasemap(ref);
+  const jobs = useJobs({ from, to });
+  const staff = useJobStaff();
+  const [showStaff, setShowStaff] = useState(true);
+
+  useEffect(() => {
+    if (!map) return;
+    const markers: maplibregl.Marker[] = [];
+    const bounds = new maplibregl.LngLatBounds();
+    for (const j of jobs.data?.jobs ?? []) {
+      if (j.lat === null || j.lng === null) continue;
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.title = `${j.number} · ${j.title} · ${t(JOB_STATUS_LABELS[j.status])}`;
+      el.setAttribute('aria-label', el.title);
+      el.className = 'size-5 rounded-full border-2 border-white shadow-md';
+      el.style.background = j.status === 'COMPLETED' ? '#16a34a' : ['FAILED', 'CANCELLED', 'REJECTED'].includes(j.status) ? '#9ca3af' : j.typeColor;
+      el.onclick = () => onOpen(j.id);
+      markers.push(new maplibregl.Marker({ element: el }).setLngLat([j.lng, j.lat]).addTo(map));
+      bounds.extend([j.lng, j.lat]);
+    }
+    if (showStaff)
+      for (const s of staff.data ?? []) {
+        if (s.lat === null || s.lng === null) continue;
+        const el = document.createElement('div');
+        el.className = 'rounded-full border bg-card px-2 py-0.5 text-xs font-medium shadow';
+        el.textContent = `● ${s.name}`;
+        el.title = `${s.name} · ${t('{{n}} open today', { n: s.openToday })}`;
+        markers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map));
+        bounds.extend([s.lng, s.lat]);
+      }
+    if (!bounds.isEmpty()) {
+      try {
+        map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 300 });
+      } catch {
+        /* map removed */
+      }
+    }
+    return () => markers.forEach((m) => m.remove());
+  }, [map, jobs.data, staff.data, showStaff, onOpen, t]);
+
+  return (
+    <Card className="relative h-[calc(100dvh-300px)] min-h-[420px] overflow-hidden p-0">
+      <div ref={ref} className="h-full w-full" role="region" aria-label={t('Jobs map')} />
+      <label className="absolute top-2 left-2 flex items-center gap-2 rounded-md border bg-card/95 px-2 py-1 text-sm shadow-sm">
+        <Switch checked={showStaff} onCheckedChange={setShowStaff} /> {t('Show staff')}
+      </label>
+      {unsupported && <div className="absolute inset-0 flex items-center justify-center bg-muted p-6 text-center text-sm text-muted-foreground">{t("The map can't be shown because WebGL is turned off or not supported in this browser.")}</div>}
+    </Card>
+  );
+}
+
+const pick = (row: Record<string, unknown>, ...names: string[]) => {
+  const keys = Object.keys(row);
+  for (const n of names) {
+    const k = keys.find((x) => x.trim().toLowerCase() === n);
+    if (k && String(row[k]).trim()) return String(row[k]).trim();
+  }
+  return null;
+};
+
+function CustomersTab() {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const [q, setQ] = useState('');
+  const dq = useDeferredValue(q);
+  const customers = useJobCustomers(dq, true);
+  const [edit, setEdit] = useState<JobCustomerDto | null | undefined>(undefined);
+  const [del, setDel] = useState<JobCustomerDto | null>(null);
+  const [preview, setPreview] = useState<{ rows: unknown[]; result: Awaited<ReturnType<typeof jobsApi.importCustomers>> } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const remove = useJobsMutation((id: string) => jobsApi.deleteCustomer(id));
+  const imp = useJobsMutation((v: { rows: unknown[]; commit: boolean }) => jobsApi.importCustomers(v.rows, v.commit));
+
+  const readFile = async (file: File) => {
+    try {
+      const XLSX = await import('xlsx');
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const raw = ws ? XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { raw: false, defval: '' }) : [];
+      const rows = raw
+        .map((r) => {
+          const lat = Number(pick(r, 'latitude', 'lat'));
+          const lng = Number(pick(r, 'longitude', 'lng', 'long'));
+          return {
+            name: pick(r, 'name', 'customer', 'customer name') ?? '',
+            contactName: pick(r, 'contact', 'contact name'),
+            mobile: pick(r, 'mobile', 'phone', 'mobile number'),
+            email: pick(r, 'email', 'e-mail'),
+            address: pick(r, 'address'),
+            lat: Number.isFinite(lat) && lat ? lat : null,
+            lng: Number.isFinite(lng) && lng ? lng : null,
+            notes: pick(r, 'notes', 'note'),
+          };
+        })
+        .filter((r) => r.name);
+      if (!rows.length) throw new Error(t('No rows found. The sheet needs a "Name" column.'));
+      const result = await jobsApi.importCustomers(rows, false);
+      setPreview({ rows, result });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const list = customers.data ?? [];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Search name, mobile, address')} className="w-72" />
+        {can('jobs', 'create') && (
+          <div className="ml-auto flex gap-2">
+            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => e.target.files?.[0] && readFile(e.target.files[0])} />
+            <Button variant="outline" onClick={() => fileRef.current?.click()}>
+              <UploadIcon /> {t('Import Excel')}
+            </Button>
+            <Button onClick={() => setEdit(null)}>
+              <PlusIcon /> {t('New customer')}
+            </Button>
+          </div>
+        )}
+      </div>
+      {preview && (
+        <Card className="space-y-2 p-3">
+          <p className="text-sm">
+            {t('{{n}} new, {{u}} to update, {{e}} with errors.', {
+              n: preview.result.rows.filter((r) => r.action === 'NEW').length,
+              u: preview.result.rows.filter((r) => r.action === 'UPDATE').length,
+              e: preview.result.rows.filter((r) => r.action === 'ERROR').length,
+            })}
+          </p>
+          {preview.result.rows
+            .filter((r) => r.action === 'ERROR')
+            .slice(0, 10)
+            .map((r) => (
+              <p key={r.row} className="text-xs text-destructive">
+                {t('Row {{row}}', { row: r.row })}: {r.name} — {r.error}
+              </p>
+            ))}
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={imp.isPending}
+              onClick={() =>
+                imp.mutate(
+                  { rows: preview.rows, commit: true },
+                  {
+                    onSuccess: (r) => {
+                      toast.success(t('{{c}} added, {{u}} updated', { c: r.created, u: r.updated }));
+                      setPreview(null);
+                    },
+                    onError: (e) => toast.error(errorMessage(e)),
+                  },
+                )
+              }
+            >
+              {imp.isPending && <Spinner />}
+              {t('Import')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>
+              {t('Cancel')}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">{t('Columns: Name, Contact, Mobile, Email, Address, Latitude, Longitude, Notes. Same name + mobile updates the customer.')}</p>
+        </Card>
+      )}
+      {customers.isLoading ? (
+        <Skeleton className="h-48" />
+      ) : list.length === 0 ? (
+        <EmptyState icon={BriefcaseIcon} title={t('No customers yet')} description={t('Add the customers or sites your staff visit, or import them from Excel.')} />
+      ) : (
+        <Card className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Name')}</TableHead>
+                <TableHead>{t('Contact')}</TableHead>
+                <TableHead>{t('Address')}</TableHead>
+                <TableHead>{t('On map')}</TableHead>
+                <TableHead className="text-right">{t('Jobs')}</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list.map((c) => (
+                <TableRow key={c.id} className={cn(!c.isActive && 'opacity-50')}>
+                  <TableCell className="font-medium">{c.name}</TableCell>
+                  <TableCell>{[c.contactName, c.mobile].filter(Boolean).join(' · ') || '—'}</TableCell>
+                  <TableCell className="max-w-72 truncate">{c.address ?? '—'}</TableCell>
+                  <TableCell>{c.lat !== null ? t('Yes') : <span className="text-warning">{t('No place')}</span>}</TableCell>
+                  <TableCell className="text-right">{c.jobCount ?? 0}</TableCell>
+                  <TableCell className="text-right whitespace-nowrap">
+                    {can('jobs', 'edit') && (
+                      <Button size="icon" variant="ghost" aria-label={t('Edit')} onClick={() => setEdit(c)}>
+                        <PencilIcon />
+                      </Button>
+                    )}
+                    {can('jobs', 'delete') && c.isActive && (
+                      <Button size="icon" variant="ghost" aria-label={t('Remove')} onClick={() => setDel(c)}>
+                        <Trash2Icon />
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+      <CustomerDialog open={edit !== undefined} onOpenChange={(o) => !o && setEdit(undefined)} customer={edit ?? null} />
+      <ConfirmDialog
+        open={!!del}
+        onOpenChange={(o) => !o && setDel(null)}
+        title={t('Remove {{name}}?', { name: del?.name ?? '' })}
+        description={t('It is hidden from new jobs. Old jobs keep it.')}
+        destructive
+        pending={remove.isPending}
+        onConfirm={() => del && remove.mutate(del.id, { onSuccess: () => setDel(null), onError: (e) => toast.error(errorMessage(e)) })}
+      />
+    </div>
+  );
+}
+
+function TypesTab() {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const types = useJobTypes();
+  const [edit, setEdit] = useState<JobTypeDto | null | undefined>(undefined);
+  const [del, setDel] = useState<JobTypeDto | null>(null);
+  const remove = useJobsMutation((id: string) => jobsApi.deleteType(id));
+  const proofLine = (x: JobTypeDto) =>
+    [
+      x.proof.photo === 'REQUIRED' ? t('{{n}} photo(s)', { n: x.proof.minPhotos }) : null,
+      x.proof.note === 'REQUIRED' ? t('note') : null,
+      x.proof.signature === 'REQUIRED' ? t('signature') : null,
+      x.proof.customerOtp === 'REQUIRED' ? t('customer code') : null,
+      x.proof.mustBeOnSite ? t('at the place') : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || t('Nothing required');
+  return (
+    <div className="space-y-3">
+      {can('jobs', 'edit') && (
+        <div className="flex justify-end">
+          <Button onClick={() => setEdit(null)}>
+            <PlusIcon /> {t('New job type')}
+          </Button>
+        </div>
+      )}
+      {types.isLoading ? (
+        <Skeleton className="h-40" />
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {(types.data ?? []).map((x) => (
+            <Card key={x.id} className={cn('space-y-2 border-l-4 p-4', !x.isActive && 'opacity-60')} style={{ borderLeftColor: x.color }}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold">{x.name}</div>
+                  <div className="text-xs text-muted-foreground">{t('{{n}} min on site', { n: x.durationMin })}</div>
+                </div>
+                {!x.isActive && <Badge variant="muted">{t('Archived')}</Badge>}
+              </div>
+              <p className="text-sm">
+                <span className="text-muted-foreground">{t('Needed to complete')}: </span>
+                {proofLine(x)}
+              </p>
+              <p className="text-sm">
+                <span className="text-muted-foreground">{t('Form')}: </span>
+                {x.fields.length ? x.fields.map((f) => f.label).join(', ') : t('none')}
+              </p>
+              <p className="text-sm">
+                <span className="text-muted-foreground">{t('Customer messages')}: </span>
+                {x.notify.channels.length ? x.notify.channels.join(', ') : t('off')}
+              </p>
+              {can('jobs', 'edit') && (
+                <div className="flex gap-1">
+                  <Button size="sm" variant="outline" onClick={() => setEdit(x)}>
+                    <PencilIcon /> {t('Edit')}
+                  </Button>
+                  {can('jobs', 'delete') && x.isActive && (
+                    <Button size="sm" variant="ghost" onClick={() => setDel(x)}>
+                      <Trash2Icon /> {t('Remove')}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </Card>
+          ))}
+        </div>
+      )}
+      <JobTypeDialog open={edit !== undefined} onOpenChange={(o) => !o && setEdit(undefined)} type={edit ?? null} />
+      <ConfirmDialog
+        open={!!del}
+        onOpenChange={(o) => !o && setDel(null)}
+        title={t('Remove job type {{name}}?', { name: del?.name ?? '' })}
+        description={t('If jobs already use it, it is archived instead, so their history stays.')}
+        destructive
+        pending={remove.isPending}
+        onConfirm={() =>
+          del &&
+          remove.mutate(del.id, {
+            onSuccess: (r) => {
+              setDel(null);
+              toast.success(r.archived ? t('Archived') : t('Removed'));
+            },
+            onError: (e) => toast.error(errorMessage(e)),
+          })
+        }
+      />
+    </div>
+  );
+}
+
+function SummaryTab({ from, to }: { from: string; to: string }) {
+  const { t } = useTranslation();
+  const s = useJobSummary(from, to);
+  const rows = s.data?.rows ?? [];
+  const total = useMemo(() => rows.reduce((a, r) => ({ total: a.total + r.total, completed: a.completed + r.completed, failed: a.failed + r.failed, late: a.late + r.late, km: a.km + r.travelKm }), { total: 0, completed: 0, failed: 0, late: 0, km: 0 }), [rows]);
+  if (s.isLoading) return <Skeleton className="h-48" />;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-5">
+        {[
+          [t('Jobs'), total.total],
+          [t('Completed'), total.completed],
+          [t('Not done'), total.failed],
+          [t('Late'), total.late],
+          [t('Travel km'), Math.round(total.km * 10) / 10],
+        ].map(([l, v]) => (
+          <Card key={String(l)} className="p-3">
+            <div className="text-xs text-muted-foreground">{l}</div>
+            <div className="text-2xl font-semibold tabular-nums">{v}</div>
+          </Card>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <EmptyState icon={BriefcaseIcon} title={t('No jobs in these dates')} />
+      ) : (
+        <Card className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Staff')}</TableHead>
+                <TableHead className="text-right">{t('Jobs')}</TableHead>
+                <TableHead className="text-right">{t('Completed')}</TableHead>
+                <TableHead className="text-right">{t('Not done')}</TableHead>
+                <TableHead className="text-right">{t('Open')}</TableHead>
+                <TableHead className="text-right">{t('Late')}</TableHead>
+                <TableHead className="text-right">{t('Avg. on site')}</TableHead>
+                <TableHead className="text-right">{t('Travel km')}</TableHead>
+                <TableHead className="text-right">{t('Rating')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.objectId ?? 'none'}>
+                  <TableCell className="font-medium">{r.objectId ? r.name : t('Not assigned')}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.total}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.completed}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.failed}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.open}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.late}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.avgOnSiteMin === null ? '—' : t('{{n}} min', { n: r.avgOnSiteMin })}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.travelKm}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {r.avgRating === null ? (
+                      '—'
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        {r.avgRating} <StarIcon className="size-3 fill-warning text-warning" />
+                      </span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function SettingsTab() {
+  const { t } = useTranslation();
+  const s = useJobSettings();
+  const [v, setV] = useState<JobSettingsDto | null>(null);
+  const save = useJobsMutation((b: JobSettingsDto) => jobsApi.saveSettings(b));
+  useEffect(() => {
+    if (s.data) setV(s.data);
+  }, [s.data]);
+  if (!v) return <Skeleton className="h-40" />;
+  const row = (key: 'staffCanCreate' | 'staffCanReject' | 'autoArrive', title: string, hint: string) => (
+    <label className="flex items-start gap-3">
+      <Switch checked={v[key]} onCheckedChange={(c) => setV({ ...v, [key]: c })} className="mt-0.5" />
+      <span>
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted-foreground">{hint}</span>
+      </span>
+    </label>
+  );
+  return (
+    <Card className="max-w-2xl space-y-4 p-4">
+      {row('staffCanCreate', t('Staff can add their own jobs'), t('For walk-in visits. They wait for your approval before counting.'))}
+      {row('staffCanReject', t('Staff can hand back a job'), t('With a reason. The job goes back to “To assign”.'))}
+      {row('autoArrive', t('Arrival by GPS'), t('The job turns “Arrived” when the phone reaches the job’s place.'))}
+      <label className="block max-w-xs space-y-1">
+        <span className="text-sm font-medium">{t('Job number prefix')}</span>
+        <Input value={v.numberPrefix} onChange={(e) => setV({ ...v, numberPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8) })} />
+      </label>
+      <Button disabled={save.isPending} onClick={() => save.mutate(v, { onSuccess: () => toast.success(t('Saved')), onError: (e) => toast.error(errorMessage(e)) })}>
+        {save.isPending && <Spinner />}
+        {t('Save')}
+      </Button>
+    </Card>
+  );
+}
+

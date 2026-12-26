@@ -16,6 +16,7 @@ import { LiveShareModule } from './live-share/live-share.module';
 import { SmartSearchModule } from './smart-search/smart-search.module';
 import { DriverScoresModule } from './driver-scores/driver-scores.module';
 import { AttendanceModule } from './attendance/attendance.module';
+import { FieldJobsModule } from './field-jobs/field-jobs.module';
 import { DmsModule } from './dms/dms.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { StockModule } from './stock/stock.module';
@@ -86,6 +87,7 @@ import { PricingModule } from './pricing/pricing.module';
     SmartSearchModule,
     DriverScoresModule,
     AttendanceModule,
+    FieldJobsModule,
     ExpensesModule,
     StockModule,
     DmsModule,

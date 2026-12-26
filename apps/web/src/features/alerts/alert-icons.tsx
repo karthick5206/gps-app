@@ -53,6 +53,7 @@ import {
   WifiOffIcon,
   WrenchIcon,
   type LucideIcon,
+  BriefcaseIcon,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
@@ -70,6 +71,7 @@ export const ALERT_ICON: Record<AlertTypeCode, LucideIcon> = {
   GEOFENCE_OVERSPEED: MapPinnedIcon,
   POWER_CUT: UnplugIcon,
   SOS: SirenIcon,
+  FIELD_JOB: BriefcaseIcon,
   LOW_BATTERY: BatteryLowIcon,
   DEVICE_OFFLINE: WifiOffIcon,
   DEVICE_ONLINE: WifiIcon,

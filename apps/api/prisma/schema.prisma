@@ -5190,3 +5190,160 @@ model StaffNoticeSeen {
   @@id([noticeId, objectId])
   @@index([objectId])
 }
+
+/// Field jobs add-on (packages/shared field-jobs.ts): the company's settings (staff may create / reject, auto arrival,
+/// number prefix) and the next job number.
+model FieldJobSettings {
+  companyId      String   @id @db.Uuid
+  staffCanCreate Boolean  @default(true)
+  staffCanReject Boolean  @default(true)
+  autoArrive     Boolean  @default(true)
+  numberPrefix   String   @default("JOB")
+  /// Last job number given (JOB-0001 = 1).
+  lastNumber     Int      @default(0)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+/// A customer / site jobs are done for (with a place and arrival radius).
+model FieldCustomer {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  branchId    String?  @db.Uuid
+  name        String
+  contactName String?
+  mobile      String?
+  email       String?
+  address     String?
+  lat         Float?
+  lng         Float?
+  radiusM     Int      @default(150)
+  notes       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  jobs FieldJob[]
+
+  @@index([companyId, name])
+}
+
+/// A company-defined kind of job: its form (fields), proof rules and customer messages.
+model FieldJobType {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  name        String
+  color       String   @default("#0f766e")
+  durationMin Int      @default(30)
+  /// JobProofRules
+  proof       Json     @default("{}")
+  /// JobFieldDef[]
+  fields      Json     @default("[]")
+  /// JobNotifyRules
+  notify      Json     @default("{}")
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  jobs FieldJob[]
+
+  @@unique([companyId, name])
+}
+
+/// A job (work order) for one staff member (TrackedObject PERSON with a Tracker phone).
+model FieldJob {
+  id                String    @id @default(uuid()) @db.Uuid
+  companyId         String    @db.Uuid
+  branchId          String?   @db.Uuid
+  number            Int
+  typeId            String    @db.Uuid
+  customerId        String?   @db.Uuid
+  title             String
+  description       String?
+  /// JobStatus
+  status            String    @default("ASSIGNED")
+  priority          String    @default("NORMAL")
+  contactName       String?
+  contactMobile     String?
+  contactEmail      String?
+  address           String?
+  lat               Float?
+  lng               Float?
+  radiusM           Int       @default(150)
+  /// Local day YYYY-MM-DD and optional time window (minutes after midnight).
+  day               String
+  windowFrom        Int?
+  windowTo          Int?
+  assigneeId        String?   @db.Uuid
+  createdById       String?   @db.Uuid
+  /// Created on the phone by this staff member (a walk-in job).
+  createdByObjectId String?   @db.Uuid
+  acceptedAt        DateTime? @db.Timestamptz(3)
+  startedAt         DateTime? @db.Timestamptz(3)
+  arrivedAt         DateTime? @db.Timestamptz(3)
+  workStartedAt     DateTime? @db.Timestamptz(3)
+  completedAt       DateTime? @db.Timestamptz(3)
+  closeReason       String?
+  note              String?
+  answers           Json      @default("{}")
+  /// Customer code (sha256) and its expiry; otpVerifiedAt once typed correctly on the phone.
+  otpHash           String?
+  otpExpiresAt      DateTime? @db.Timestamptz(3)
+  otpTries          Int       @default(0)
+  otpVerifiedAt     DateTime? @db.Timestamptz(3)
+  travelKm          Float?
+  /// Customer tracking / feedback link token (random, url-safe) and the rating they gave.
+  shareToken        String?   @unique
+  rating            Int?
+  ratingNote        String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  type     FieldJobType    @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  customer FieldCustomer?  @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  events   FieldJobEvent[]
+  photos   FieldJobPhoto[]
+
+  @@unique([companyId, number])
+  @@index([companyId, day])
+  @@index([companyId, status])
+  @@index([assigneeId, day])
+  @@index([customerId])
+}
+
+/// Every status change of a job (who, when, where).
+model FieldJobEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  jobId      String   @db.Uuid
+  at         DateTime @default(now()) @db.Timestamptz(3)
+  status     String
+  byUserId   String?  @db.Uuid
+  byObjectId String?  @db.Uuid
+  auto       Boolean  @default(false)
+  lat        Float?
+  lng        Float?
+  note       String?
+
+  job FieldJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, at])
+}
+
+/// Proof photos and the customer's signature: re-encoded JPEG under var/field-jobs/<companyId>/<jobId>/.
+model FieldJobPhoto {
+  id        String   @id @default(uuid()) @db.Uuid
+  jobId     String   @db.Uuid
+  /// PHOTO / SIGNATURE
+  kind      String   @default("PHOTO")
+  path      String
+  thumbPath String
+  width     Int
+  height    Int
+  lat       Float?
+  lng       Float?
+  takenAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  job FieldJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+}

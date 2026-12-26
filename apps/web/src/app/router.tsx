@@ -10,6 +10,7 @@ import { GuidePage } from '@/features/guide/GuidePage';
 import { TroubleshootingPage } from '@/features/guide/TroubleshootingPage';
 import { DownloadPage } from '@/features/download/DownloadPage';
 import { PublicSharePage } from '@/features/live-share/PublicSharePage';
+import { PublicJobPage } from '@/features/jobs/PublicJobPage';
 import { DeleteAccountPage, PrivacyPage } from '@/features/legal/LegalPages';
 import { RedirectIfAuthenticated, RequireAuth, RequirePermission } from '@/features/auth/guards';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -61,6 +62,7 @@ const PAGES: Record<MenuKey, LazyExoticComponent<ComponentType>> = {
   attendance: page(() => import('@/features/attendance/AttendancePage'), 'AttendancePage'),
   expenses: page(() => import('@/features/expenses/ExpensesPage'), 'ExpensesPage'),
   photo_notes: page(() => import('@/features/photo-notes/PhotoNotesPage'), 'PhotoNotesPage'),
+  jobs: page(() => import('@/features/jobs/JobsPage'), 'JobsPage'),
   stock: page(() => import('@/features/stock/StockPage'), 'StockPage'),
   geofences: page(() => import('@/features/geofences/GeofencesPage'), 'GeofencesPage'),
   pois: page(() => import('@/features/pois/PoisPage'), 'PoisPage'),
@@ -154,6 +156,7 @@ export const router = createBrowserRouter([
   { path: '/privacy', element: <PrivacyPage /> },
   // Live location share link: anyone with the link, no sign-in.
   { path: '/share/:token', element: <PublicSharePage /> },
+  { path: '/job/:token', element: <PublicJobPage /> },
   // Interactive deletion page. App stores get the static public/delete-account.html (readable without JavaScript).
   { path: '/delete-account', element: <DeleteAccountPage /> },
   {

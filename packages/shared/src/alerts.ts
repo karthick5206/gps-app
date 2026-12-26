@@ -107,6 +107,7 @@ export const ALERT_TYPE_CODES = [
   'ATTENDANCE_LEFT_SITE',
   'ATTENDANCE_STILL_OUT',
   'ATTENDANCE_REQUEST',
+  'FIELD_JOB',
   'ROUTE_DEVIATION',
   'TRIP_STOP_LATE',
   'TRIP_STOP_SKIPPED',
@@ -259,6 +260,7 @@ export const ALERT_TYPES: readonly AlertTypeDef[] = [
   { code: 'ATTENDANCE_STILL_OUT', label: 'Staff still out', category: 'Compliance', capability: null, defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   // Leave / work from home / permission asked from the Tracker app, waiting for the company admin.
   { code: 'ATTENDANCE_REQUEST', label: 'Staff request', category: 'Compliance', capability: null, defaultSeverity: 'INFO', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
+  { code: 'FIELD_JOB', label: 'Field job', category: 'Compliance', capability: null, defaultSeverity: 'INFO', defaultEnabled: true, mandatory: false, params: [], placeholders: [] },
   // Driving behaviour reported by the tracker itself (Concox 0x29/0x2A/0x2B, Teltonika green driving, AIS-140 HA/HB/RT).
   { code: 'HARSH_ACCELERATION', label: 'Harsh acceleration', category: 'Driving', capability: null, defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: ['speed'] },
   { code: 'HARSH_BRAKING', label: 'Harsh braking', category: 'Driving', capability: null, defaultSeverity: 'WARNING', defaultEnabled: true, mandatory: false, params: [], placeholders: ['speed'] },
@@ -358,6 +360,7 @@ export const DEFAULT_COOLDOWN_MIN: Record<AlertTypeCode, number> = {
   ATTENDANCE_LEFT_SITE: 0,
   ATTENDANCE_STILL_OUT: 0,
   ATTENDANCE_REQUEST: 0,
+  FIELD_JOB: 0,
   HARSH_ACCELERATION: 1,
   HARSH_BRAKING: 1,
   HARSH_CORNERING: 1,
