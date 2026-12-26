@@ -49,6 +49,7 @@ import { calendarDays, change, daysIn, employeeStats, employeeSummary, MAX_PERIO
 import { DaySpanChart, HoursChart, LateByWeekday, StatusSplit, TimeAway, TrendCharts, type ChartFormat } from './EmployeeCharts';
 import { RequestPolicySettings, RequestsTab } from './RequestsTab';
 import { HolidaysTab, NoticesTab } from './StaffNoticesTab';
+import { CheckInSettings, FacesTab, PunchList } from './CheckInParts';
 
 const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
   PRESENT: { label: 'Present', cls: 'bg-success-soft text-success-fg' },
@@ -111,6 +112,8 @@ function StatusBadge({ r }: { r: AttendanceRowDto }) {
     r.overtimeHeld && t('Overtime {{time}} waiting', { time: hours(r.overtimeHeld.minutes) }),
     r.noCheckOut && t('No check-out'),
     r.mockGps && t('Fake GPS'),
+    r.offsiteWaiting ? t('Off-site Check In waiting') : null,
+    r.faceMismatch ? t('Face did not match') : null,
   ].filter(Boolean);
   return (
     <span className="inline-flex flex-col items-start gap-0.5">
@@ -318,6 +321,7 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
               </div>
             ))}
           </dl>
+          <PunchList r={r} canEdit={canEdit} onDone={done} />
           {(r.selfieAt || r.selfieMissing) && (
             <div className="space-y-1.5">
               <h3 className="text-sm font-medium">{t('Check-in selfie')}</h3>
@@ -976,22 +980,8 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
             </label>
           )}
         </div>
-        {/* Prove it's the employee before Check In / Out. Face match comes in a later release. */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">{t('Identity check at Check In')}</span>
-            <span className="block text-xs text-muted-foreground">{t("Before Check In / Check Out the Tracker asks for the phone's fingerprint (or screen lock). Needs Tracker 1.10.0 or newer. Face match comes later.")}</span>
-          </span>
-          <Select value={s.identityCheck === 'FINGERPRINT' ? 'FINGERPRINT' : 'NONE'} onValueChange={(v) => set({ identityCheck: v as 'NONE' | 'FINGERPRINT' })} disabled={!canEdit}>
-            <SelectTrigger className="w-48" aria-label={t('Identity check at Check In')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="NONE">{t('None')}</SelectItem>
-              <SelectItem value="FINGERPRINT">{t('Fingerprint')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        {/* Identity check (fingerprint / face / both), what proves the work site, Check In away from it. */}
+        <CheckInSettings s={s} set={set} canEdit={canEdit} branches={branches} />
         {/* Work before the shift: counted as before, only when the admin approves it, or never (approve anyway on the day). */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
           <span className="min-w-0 flex-1">
@@ -1544,6 +1534,7 @@ export function AttendancePage() {
           <TabsTrigger value="employee">{t('Employee')}</TabsTrigger>
           <TabsTrigger value="notices">{t('Notices')}</TabsTrigger>
           <TabsTrigger value="holidays">{t('Holidays')}</TabsTrigger>
+          <TabsTrigger value="faces">{t('Faces')}</TabsTrigger>
           <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>
         </TabsList>
         <TabsContent value="today" className="pt-3">
@@ -1563,6 +1554,9 @@ export function AttendancePage() {
         </TabsContent>
         <TabsContent value="holidays" className="pt-3">
           <HolidaysTab canEdit={canEdit} />
+        </TabsContent>
+        <TabsContent value="faces" className="pt-3">
+          <FacesTab canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="settings" className="pt-3">
           <SettingsTab canEdit={canEdit} />

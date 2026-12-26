@@ -127,6 +127,11 @@ export default function AttendanceDayScreen() {
     onSuccess: refresh,
     onError: failed,
   });
+  const decidePunch = useMutation({
+    mutationFn: (v: { id: string; approve: boolean }) => api.post<AttendanceRowDto>(`/attendance/punches/${v.id}/decision`, { approve: v.approve }),
+    onSuccess: refresh,
+    onError: failed,
+  });
   const correct = useMutation({
     mutationFn: (v: { status: string | null; note: string }) => api.put<AttendanceRowDto>('/attendance/correction', { objectId, day, ...v }),
     onSuccess: () => {
@@ -213,6 +218,31 @@ export default function AttendanceDayScreen() {
             {r.lastOut ? <Place fix={r.outFix} /> : null}
           </View>
         </Card>
+
+        {!!r.punches?.length && <SectionTitle>{t('Check In / Check Out')}</SectionTitle>}
+        {r.punches?.map((p, i) => (
+          <Card key={p.id ?? i} style={{ gap: 6 }}>
+            <View style={styles.between}>
+              <Text weight="600">{p.kind === 'IN' ? t('Check In') : t('Check Out')}</Text>
+              <Text weight="700">{time(p.at)}</Text>
+            </View>
+            {p.site ? <Text size="sm" tone="muted">{p.site}</Text> : null}
+            <View style={[styles.row, { flexWrap: 'wrap' }]}>
+              {p.faceOk === true && <Pill label={t('Face matched')} color="#059669" />}
+              {p.faceOk === false && <Pill label={p.faceScore == null ? t('No face check') : t('Face did not match')} color="#e11d48" />}
+              {p.offsite === 'PENDING' && <Pill label={t('Waiting for approval')} color="#d97706" />}
+              {p.offsite === 'APPROVED' && <Pill label={t('Approved')} color="#059669" />}
+              {p.offsite === 'REJECTED' && <Pill label={t('Rejected: not counted')} color="#e11d48" />}
+            </View>
+            {p.note ? <Text size="sm">{t('Reason')}: {p.note}</Text> : null}
+            {canEdit && p.id && p.offsite === 'PENDING' && (
+              <View style={styles.row}>
+                <Button title={t('Approve')} onPress={() => decidePunch.mutate({ id: p.id!, approve: true })} loading={decidePunch.isPending} />
+                <Button title={t('Reject')} variant="outline" onPress={() => decidePunch.mutate({ id: p.id!, approve: false })} disabled={decidePunch.isPending} />
+              </View>
+            )}
+          </Card>
+        ))}
 
         {(r.selfieAt || r.selfieMissing) && <SectionTitle>{t('Check-in selfie')}</SectionTitle>}
         {r.selfieAt ? <Selfie r={r} /> : r.selfieMissing ? <Text size="sm" style={{ color: '#b45309' }}>{t('No selfie was taken.')}</Text> : null}

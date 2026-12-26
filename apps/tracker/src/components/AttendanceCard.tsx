@@ -3,9 +3,11 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Camera, CheckCircle2, LogIn, LogOut, MapPinOff, Video } from 'lucide-react-native';
 import * as Location from 'expo-location';
-import { Alert, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { wifiName } from '../../modules/veetrax-tracker';
 import { Appear, Body, Button, Card, Chip, Title } from '@/components/ui';
-import { api, ApiError, type PhoneAttendance } from '@/lib/api';
+import { api, ApiError, type PhoneAttendance, type PunchBody } from '@/lib/api';
+import { CS, faceCheck, faceEnrol, scanQr } from '@/lib/checkin';
 import { confirmIdentity } from '@/lib/identity';
 import { getToken } from '@/lib/state';
 import { applyConfig } from '@/lib/tracking';
@@ -30,6 +32,17 @@ const LEAVE_BG = '#1D4ED8';
 const HOLIDAY_BG = '#B45309';
 const HERO_SUB = 'rgba(255,255,255,0.85)';
 const HERO_FG_DARK = '#0F172A';
+/** An alert whose buttons resolve a value (dismissed = null). */
+const ask = <T,>(title: string, text: string, buttons: { text: string; value: T; style?: 'cancel' | 'default' }[]) =>
+  new Promise<T | null>((resolve) => Alert.alert(title, text, buttons.map((b) => ({ text: b.text, style: b.style, onPress: () => resolve(b.value) })), { cancelable: true, onDismiss: () => resolve(null) }));
+const minOfDay = (iso: string, up = false) => {
+  const d = new Date(iso);
+  return Math.min(1440, d.getHours() * 60 + d.getMinutes() + (up && d.getSeconds() > 0 ? 1 : 0));
+};
+const dayOf = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 const message = (e: unknown) => (e instanceof ApiError ? serverText(e.message) : e instanceof Error ? e.message : String(e));
 
 /** Today's attendance: check-in time, the questions about time outside, and the selfie if the employer asks for one. */
@@ -38,6 +51,12 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   const [a, setA] = useState<PhoneAttendance | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  // Check In away from the work site: the press waiting for a reason.
+  const [offsiteBody, setOffsiteBody] = useState<PunchBody | null>(null);
+  const [reason, setReason] = useState('');
+  // Why early / overtime: the answer, and which periods were already sent.
+  const [extra, setExtra] = useState('');
+  const [extraSent, setExtraSent] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     const token = await getToken();
@@ -90,21 +109,68 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
     if (photo) await run((token) => api.sendSelfie(token, photo));
   };
 
+  /** Sends the press; not at the work site → offer the QR code and / or sending it for approval. */
+  const sendPunch = async (token: string, body: PunchBody): Promise<void> => {
+    try {
+      setA(await api.punch(token, body));
+      // Field force / private modes: tracking starts (or stops) now, not at the next config refresh.
+      void api.me(token).then((me) => applyConfig(me.config)).catch(() => undefined);
+    } catch (e) {
+      if (!(e instanceof ApiError) || (e.code !== 'OFFSITE' && e.code !== 'NOT_AT_SITE')) throw e;
+      const qrOn = !!a?.placeProof?.includes('QR') && !body.qr;
+      const choice = await ask<'qr' | 'approve' | 'cancel'>(body.kind === 'IN' ? S.checkInButton : S.checkOutButton, message(e), [
+        { text: CS.cancel, value: 'cancel', style: 'cancel' },
+        ...(qrOn ? [{ text: CS.scanQr, value: 'qr' as const }] : []),
+        ...(e.code === 'OFFSITE' && body.kind === 'IN' ? [{ text: CS.sendForApproval, value: 'approve' as const }] : []),
+      ]);
+      if (choice === 'qr') {
+        const qr = await scanQr();
+        if (qr) await sendPunch(token, { ...body, qr });
+      } else if (choice === 'approve') {
+        setReason('');
+        setOffsiteBody(body);
+      }
+    }
+  };
+
   const punch = async (kind: 'IN' | 'OUT') => {
     setBusy(true);
     try {
       const token = await getToken();
       if (!token) return;
+      const title = kind === 'IN' ? S.checkInButton : S.checkOutButton;
       if (a?.identityCheck === 'FINGERPRINT' || a?.identityCheck === 'BOTH') {
         const who = await confirmIdentity(kind);
         if (!who.ok) {
-          if (who.message) Alert.alert(kind === 'IN' ? S.checkInButton : S.checkOutButton, who.message);
+          if (who.message) Alert.alert(title, who.message);
           return;
         }
       }
+      // Face match: register once (approved by the admin), then 2 photos before every press.
+      let faceTicket: string | null = null;
+      if (a?.identityCheck === 'FACE' || a?.identityCheck === 'BOTH') {
+        if (a.faceStatus === 'PENDING') {
+          if ((await ask(CS.faceTitle, CS.facePending, [{ text: CS.cancel, value: false, style: 'cancel' }, { text: 'Continue', value: true }])) !== true) return;
+        } else if (a.faceStatus !== 'APPROVED') {
+          if ((await ask(CS.faceTitle, CS.faceNeedEnrol, [{ text: CS.cancel, value: false, style: 'cancel' }, { text: CS.faceRegister, value: true }])) === true) faceEnrol();
+          return;
+        } else {
+          faceTicket = await faceCheck();
+          if (faceTicket === null) return;
+        }
+      }
+      // Work from home / on tour / field force: anywhere is fine, so a missing location is no reason to stop.
+      const anywhere = !!a?.wfh || !!a?.tour || a?.mode === 'FIELD';
+      const proofs = a?.placeProof?.length ? a.placeProof : ['GPS'];
+      const wifi = !anywhere && proofs.includes('WIFI') ? wifiName() : null;
+      // QR code only: scan first.
+      let qr: string | null = null;
+      if (!anywhere && proofs.length === 1 && proofs[0] === 'QR') {
+        qr = await scanQr();
+        if (!qr) return;
+      }
+      const needGps = !anywhere && proofs.includes('GPS') && !qr && !wifi;
       let pos: { lat: number; lng: number; acc: number | null } | null = null;
-      // Work from home / on tour: anywhere is fine, so a missing location is no reason to stop.
-      const anywhere = !!a?.wfh || !!a?.tour;
       const perm = await Location.requestForegroundPermissionsAsync().catch(() => null);
       if (perm?.granted) {
         const fix = await Promise.race([
@@ -113,20 +179,53 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         ]);
         const last = fix ?? (await Location.getLastKnownPositionAsync({ maxAge: 120_000 }).catch(() => null));
         if (last) pos = { lat: last.coords.latitude, lng: last.coords.longitude, acc: last.coords.accuracy ?? null };
-      } else if (!anywhere) {
-        Alert.alert(S.checkInButton, S.locationNeeded);
+      } else if (needGps && !proofs.includes('QR')) {
+        Alert.alert(title, S.locationNeeded);
         return;
       }
-      if (!pos && !anywhere) {
-        Alert.alert(S.checkInButton, S.locationFailed);
+      if (!pos && needGps && !proofs.includes('QR')) {
+        Alert.alert(title, S.locationFailed);
         return;
       }
-      setA(await api.punch(token, { kind, lat: pos?.lat ?? null, lng: pos?.lng ?? null, accuracyM: pos?.acc ?? null }));
-      // Field force / private modes: tracking starts (or stops) now, not at the next config refresh.
-      void api.me(token).then((me) => applyConfig(me.config)).catch(() => undefined);
+      await sendPunch(token, { kind, lat: pos?.lat ?? null, lng: pos?.lng ?? null, accuracyM: pos?.acc ?? null, wifi, qr, faceTicket });
     } catch (e) {
       Alert.alert(kind === 'IN' ? S.checkInButton : S.checkOutButton, message(e));
       void refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Sends the off-site Check In with its reason. */
+  const sendOffsite = async () => {
+    const body = offsiteBody;
+    if (!body || !reason.trim()) return;
+    setOffsiteBody(null);
+    setBusy(true);
+    try {
+      const token = await getToken();
+      if (token) await sendPunch(token, { ...body, offsiteNote: reason.trim() });
+    } catch (e) {
+      Alert.alert(S.checkInButton, message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Time before the shift / overtime held back: asks for it as an on duty request (the admin approves). */
+  const held = a?.earlyStart && !extraSent.includes(a.earlyStart.from) ? { ...a.earlyStart, title: CS.earlyTitle(hm(a.earlyStart.minutes)) } : a?.overtimeHeld && !extraSent.includes(a.overtimeHeld.from) ? { ...a.overtimeHeld, title: CS.overtimeTitle(hm(a.overtimeHeld.minutes)) } : null;
+  const sendExtra = async () => {
+    if (!held || !extra.trim()) return;
+    setBusy(true);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      await api.sendRequest(token, { kind: 'ON_DUTY', fromDay: dayOf(held.from), toDay: dayOf(held.from), fromMin: minOfDay(held.from), toMin: minOfDay(held.to, true), reason: extra.trim() });
+      setExtraSent((x) => [...x, held.from]);
+      setExtra('');
+      Alert.alert(S.attendanceTitle, CS.extraSent);
+    } catch (e) {
+      Alert.alert(S.attendanceTitle, message(e));
     } finally {
       setBusy(false);
     }
@@ -238,6 +337,21 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         </View>
       ) : null}
 
+      {a.offsiteWaiting ? (
+        <View style={styles.done}>
+          <Chip label={CS.offsiteWaiting} tone="idle" />
+        </View>
+      ) : null}
+
+      {held ? (
+        <View style={[styles.box, { borderColor: c.border, backgroundColor: c.background }]}>
+          <Text style={[styles.stepsTitle, { color: c.text }]}>{held.title}</Text>
+          <Body style={{ fontSize: 14 }}>{CS.extraHint}</Body>
+          <TextInput value={extra} onChangeText={setExtra} maxLength={300} placeholder={CS.extraPlaceholder} placeholderTextColor={c.muted} style={[styles.input, { borderColor: c.border, color: c.text }]} accessibilityLabel={CS.extraPlaceholder} />
+          <Button title={CS.send} onPress={() => void sendExtra()} disabled={busy || !extra.trim()} />
+        </View>
+      ) : null}
+
       {a.wfh ? (
         <View style={[styles.box, { borderColor: c.border, backgroundColor: c.background }]}>
           <Text style={[styles.stepsTitle, { color: c.text }]}>{S.wfhStepsTitle}</Text>
@@ -308,11 +422,30 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
           </View>
         </View>
       ) : null}
+      <Modal visible={!!offsiteBody} transparent animationType="fade" onRequestClose={() => setOffsiteBody(null)}>
+        <View style={styles.backdrop}>
+          <View style={[styles.sheet, { backgroundColor: c.card, borderColor: c.border }]}>
+            <Title>{CS.offsiteTitle}</Title>
+            <Body style={{ fontSize: 14 }}>{CS.offsiteHint}</Body>
+            <TextInput value={reason} onChangeText={setReason} maxLength={300} autoFocus placeholder={CS.offsitePlaceholder} placeholderTextColor={c.muted} style={[styles.input, { borderColor: c.border, color: c.text }]} accessibilityLabel={CS.offsitePlaceholder} />
+            <View style={styles.pair}>
+              <View style={{ flex: 1 }}>
+                <Button title={CS.cancel} variant="outline" onPress={() => setOffsiteBody(null)} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button title={CS.send} onPress={() => void sendOffsite()} disabled={!reason.trim()} />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 20 },
+  sheet: { borderRadius: 14, borderWidth: 1, padding: 18, gap: 12 },
   card: { gap: 12 },
   hero: { borderRadius: 14, padding: 16, gap: 8 },
   heroTopRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },

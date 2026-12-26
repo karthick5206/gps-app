@@ -47,7 +47,7 @@ import {
   type AttendanceRequestKind,
   type CompanyHolidayDto,
   type GeofenceGeometry,
-  type PhoneHolidaysDto, type IdentityCheck } from '@veetracer/shared';
+  type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, wifiNameKey } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
@@ -66,6 +66,8 @@ import { addDays, isDayKey, localDayKey, localMidnight, localParts, zonedTimeToU
 import { APP_ROOT } from '../config/env';
 import { companyFeatures } from '../common/company-features';
 import { stampSelfie } from './selfie-stamp';
+import QRCode from 'qrcode';
+import { faceTicketCheck, qrCheck, qrCodeFor } from './checkin-codes';
 
 const JOB_LOCK = 'vt:attendance:lock';
 const RELEASE_LOCK = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0`;
@@ -77,6 +79,24 @@ const SAVE_DAYS_BACK = 3;
 const ALERT_CLAIM_SEC = 2 * 86_400;
 
 const SELFIE_DIR = join(APP_ROOT, 'var', 'selfies');
+/** Face registration photos and the face photos taken at Check In. */
+export const FACES_DIR = join(APP_ROOT, 'var', 'faces');
+
+/** A Check In / Out press from the Tracker. */
+export interface PhonePunchInput {
+  kind: 'IN' | 'OUT';
+  lat?: number | null;
+  lng?: number | null;
+  accuracyM?: number | null;
+  /** The Wi-Fi the phone is connected to (name / SSID). */
+  wifi?: string | null;
+  /** The office QR code the phone scanned. */
+  qr?: string | null;
+  /** Reason, to send a Check In away from the work site for approval. */
+  offsiteNote?: string | null;
+  /** From POST attendance/face-check just before (FACE / BOTH). */
+  faceTicket?: string | null;
+}
 const SELFIE_MAX_BYTES = 8 * 1024 * 1024;
 /** 10 s from a phone at medium quality is 2–8 MB; the limit leaves room for phones that record sharper. */
 const VIDEO_MAX_BYTES = 30 * 1024 * 1024;
@@ -276,6 +296,10 @@ export class AttendanceService {
       checkInOpensMin: r.checkInOpensMin,
       overtimeApproval: r.overtimeApproval,
       identityCheck: (r.identityCheck as IdentityCheck) ?? 'NONE',
+      faceAction: (r.faceAction as FaceAction) ?? 'FLAG',
+      placeProof: r.placeProof?.length ? (r.placeProof as PlaceProof[]) : ['GPS'],
+      officeWifi: Array.isArray(r.officeWifi) ? (r.officeWifi as unknown as OfficeWifi[]) : [],
+      offsiteCheckIn: (r.offsiteCheckIn as OffsiteCheckIn) ?? 'APPROVAL',
     };
   }
 
@@ -323,6 +347,10 @@ export class AttendanceService {
       checkInOpensMin: s.checkInOpensMin === undefined ? (before.checkInOpensMin ?? null) : s.checkInOpensMin,
       overtimeApproval: s.overtimeApproval ?? before.overtimeApproval ?? false,
       identityCheck: s.identityCheck ?? before.identityCheck ?? 'NONE',
+      faceAction: s.faceAction ?? before.faceAction ?? 'FLAG',
+      placeProof: [...new Set(s.placeProof ?? before.placeProof ?? ['GPS'])],
+      officeWifi: (s.officeWifi ?? before.officeWifi ?? []).map((w) => ({ name: w.name.trim().replace(/^"(.*)"$/, '$1'), branchId: w.branchId ?? null })) as unknown as Prisma.InputJsonValue,
+      offsiteCheckIn: s.offsiteCheckIn ?? before.offsiteCheckIn ?? 'APPROVAL',
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -405,7 +433,7 @@ export class AttendanceService {
       this.prisma.attendanceSelfie.findMany({ where: { objectId: { in: ids }, day }, select: { objectId: true, takenAt: true, lat: true, lng: true, videoAt: true } }),
       this.prisma.attendanceRequest.findMany({ where: { objectId: { in: ids }, status: 'APPROVED', fromDay: { lte: day }, toDay: { gte: day } }, select: { objectId: true, kind: true, leaveTypeId: true, half: true, fromMin: true, toMin: true, fromDay: true, toDay: true } }),
       this.prisma.companyHoliday.findMany({ where: { companyId, day }, select: { branchId: true, name: true } }),
-      wantPunches ? this.prisma.attendancePunch.findMany({ where: { objectId: { in: ids }, day }, orderBy: { at: 'asc' }, select: { objectId: true, kind: true, at: true, lat: true, lng: true, accM: true, site: true } }) : [],
+      wantPunches ? this.prisma.attendancePunch.findMany({ where: { objectId: { in: ids }, day }, orderBy: { at: 'asc' }, select: { id: true, objectId: true, kind: true, at: true, lat: true, lng: true, accM: true, site: true, via: true, offsite: true, note: true, faceOk: true, faceScore: true, photoKey: true } }) : [],
       // Phones that used a fake-location app that day (the processor marks those points mock).
       withSignal
         ? this.prisma.$queryRaw<{ id: string }[]>`SELECT DISTINCT "objectId"::text AS id FROM "Position" WHERE "objectId" = ANY(${ids}::text[]::uuid[]) AND "fixTime" >= ${new Date(dayStart).toISOString()}::text::timestamptz AND "fixTime" < ${new Date(Math.min(now, dayEnd)).toISOString()}::text::timestamptz AND "attributes"->>'mock' = 'true'`.catch(() => [])
@@ -469,7 +497,8 @@ export class AttendanceService {
       let noCheckOut = false;
       for (let i = 0; i < myPunches.length; i++) {
         const x = myPunches[i];
-        if (x.kind !== 'IN') continue;
+        // An off-site Check In counts only once the admin approves it.
+        if (x.kind !== 'IN' || x.offsite === 'PENDING' || x.offsite === 'REJECTED') continue;
         const outAt = myPunches.slice(i + 1).find((y) => y.kind === 'OUT');
         const autoOut = Math.max(w.end, x.at.getTime()) + AUTO_CHECKOUT_MIN * 60_000;
         if (!outAt && now >= autoOut) noCheckOut = true;
@@ -526,7 +555,9 @@ export class AttendanceService {
           onDutyMin,
           tour,
           correctedByRequest,
-          punches: myPunches.map((x) => ({ kind: x.kind as 'IN' | 'OUT', at: x.at.toISOString() })),
+          punches: myPunches.map((x) => ({ id: x.id, kind: x.kind as 'IN' | 'OUT', at: x.at.toISOString(), via: (x.via as PunchVia | null) ?? null, site: x.site, offsite: (x.offsite as OffsiteStatus | null) ?? null, note: x.note, faceOk: x.faceOk, faceScore: x.faceScore, hasPhoto: !!x.photoKey })),
+          offsiteWaiting: myPunches.filter((x) => x.offsite === 'PENDING').length,
+          faceMismatch: myPunches.filter((x) => x.faceOk === false).length,
           mode,
           noCheckOut,
           mockGps: mockIds.has(p.id),
@@ -764,14 +795,27 @@ export class AttendanceService {
       lastPunchAt: r.punches?.length ? r.punches[r.punches.length - 1].at : null,
       mode,
       checkInOpensAt: opensAt !== null && c.now < opensAt ? new Date(opensAt).toISOString() : null,
+      placeProof: c.s.placeProof?.length ? c.s.placeProof : ['GPS'],
+      offsiteCheckIn: c.s.offsiteCheckIn ?? 'APPROVAL',
+      offsiteWaiting: !!r.offsiteWaiting,
+      earlyStart: r.earlyStart ?? null,
+      overtimeHeld: r.overtimeHeld ?? null,
+      faceStatus: c.s.identityCheck === 'FACE' || c.s.identityCheck === 'BOTH' ? await this.faceStatusOf(c.p.id) : undefined,
     };
+  }
+
+  /** The person's face registration: APPROVED when one is approved, else the latest one's status. */
+  async faceStatusOf(objectId: string): Promise<FaceStatus> {
+    const rows = await this.prisma.faceProfile.findMany({ where: { objectId, status: { in: ['APPROVED', 'PENDING', 'REJECTED'] } }, orderBy: { createdAt: 'desc' }, select: { status: true }, take: 5 });
+    if (rows.some((x) => x.status === 'APPROVED')) return 'APPROVED';
+    return (rows[0]?.status as FaceStatus | undefined) ?? 'NONE';
   }
 
   /**
    * Check In / Check Out button (when the company has them on): only at one of the person's work sites (the phone's
    * accuracy, up to 75 m, is allowed for), or anywhere on an approved work-from-home / on-tour day.
    */
-  async phonePunch(deviceId: string, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
+  async phonePunch(deviceId: string, b: PhonePunchInput): Promise<PhoneAttendanceDto> {
     const c = await this.coveredPerson(deviceId);
     if (!c) throw new NotFoundException('Attendance is not on for this phone');
     const mode = modeOf(c.s, c.p.id, c.p.branchId);
@@ -787,21 +831,104 @@ export class AttendanceService {
       const opens = zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - c.s.checkInOpensMin * 60_000;
       if (c.now < opens && row.status !== 'DAY_OFF') throw new BadRequestException(`Check In opens at ${String(Math.floor(((opensMin + 1440) % 1440) / 60)).padStart(2, '0')}:${String(((opensMin % 60) + 60) % 60).padStart(2, '0')}`);
     }
+    // Face match (FACE / BOTH): the phone sends the ticket from its face check just before the press.
+    let face: { faceOk: boolean | null; faceScore: number | null; photoKey: string | null } = { faceOk: null, faceScore: null, photoKey: null };
+    if (c.s.identityCheck === 'FACE' || c.s.identityCheck === 'BOTH') {
+      const t = faceTicketCheck(b.faceTicket, deviceId, c.p.id, c.now);
+      if ((c.s.faceAction ?? 'FLAG') === 'BLOCK' && !t?.ok) throw new BadRequestException({ message: t ? 'Your face did not match. Try again in good light, or ask your admin.' : 'Take the face check first', code: 'FACE' });
+      face = { faceOk: t ? t.ok : false, faceScore: t ? Math.round(t.score * 1000) / 1000 : null, photoKey: t?.photoKey ?? null };
+    }
     let site: string | null = null;
+    let via: PunchVia;
+    let offsite: OffsiteStatus | null = null;
+    let note: string | null = null;
     if (mode === 'FIELD') {
       // Field force: anywhere; the place is kept with the press.
       if (b.lat == null || b.lng == null) throw new BadRequestException('Turn on location to check in');
       site = row.wfh ? 'Work from home' : row.tour ? 'On tour' : 'On duty (field)';
-    } else if (!row.wfh && !row.tour) {
-      if (b.lat == null || b.lng == null) throw new BadRequestException('Turn on location to check in');
+      via = 'FIELD';
+    } else if (row.wfh || row.tour) {
+      site = row.wfh ? 'Work from home' : 'On tour';
+      via = row.wfh ? 'WFH' : 'TOUR';
+    } else {
+      const placed = await this.placeOf(c, b);
+      if (placed) ({ site, via } = placed);
+      else if (b.kind === 'OUT') {
+        // Checking out somewhere else is allowed (the place is kept and shown to the admin).
+        site = 'Away from the work site';
+        via = 'OFFSITE';
+      } else if ((c.s.offsiteCheckIn ?? 'APPROVAL') === 'APPROVAL' && b.offsiteNote?.trim()) {
+        site = 'Away from the work site';
+        via = 'OFFSITE';
+        offsite = 'PENDING';
+        note = b.offsiteNote.trim().slice(0, 300);
+      } else {
+        const ways = c.s.placeProof?.length ? c.s.placeProof : ['GPS'];
+        const how = ways.includes('QR') && !ways.includes('GPS') ? 'Scan the QR code at the office to check in.' : ways.includes('WIFI') && !ways.includes('GPS') ? 'Connect to the office Wi-Fi to check in.' : 'Check in when you get there.';
+        if (b.lat == null && b.lng == null && ways.includes('GPS') && !b.qr && !b.wifi) throw new BadRequestException('Turn on location to check in');
+        throw new BadRequestException({ message: `You are not at your work site. ${how}`, code: (c.s.offsiteCheckIn ?? 'APPROVAL') === 'APPROVAL' ? 'OFFSITE' : 'NOT_AT_SITE' });
+      }
+    }
+    await this.prisma.attendancePunch.create({ data: { companyId: c.companyId, objectId: c.p.id, day: c.day, kind: b.kind, at: new Date(c.now), lat: b.lat ?? null, lng: b.lng ?? null, accM: b.accuracyM ?? null, site, via, offsite, note, ...face } });
+    if (offsite === 'PENDING') await this.raiseFor(c.companyId, c.p, 'ATTENDANCE_REQUEST', `Checked in away from the work site. Reason: ${note}`, c.now).catch(() => undefined);
+    if (face.faceOk === false) await this.raiseFor(c.companyId, c.p, 'ATTENDANCE_REQUEST', `${b.kind === 'IN' ? 'Checked in' : 'Checked out'} but the face did not match`, c.now).catch(() => undefined);
+    return this.phoneStatus(deviceId);
+  }
+
+  /** Where the press is accepted: the rotating QR code, the office Wi-Fi or GPS inside a work site (what's ticked). */
+  private async placeOf(c: NonNullable<Awaited<ReturnType<AttendanceService['coveredPerson']>>>, b: PhonePunchInput): Promise<{ site: string; via: PunchVia } | null> {
+    const ways = c.s.placeProof?.length ? c.s.placeProof : ['GPS'];
+    if (ways.includes('QR') && b.qr) {
+      const q = qrCheck(b.qr, c.companyId, c.now);
+      if (!q) throw new BadRequestException('This QR code has expired or is not from your company. Scan the code on the office screen again.');
+      if (siteCountsFor(c.s, c.p.id, c.p.branchId, q.branchId)) {
+        const branch = q.branchId ? await this.prisma.branch.findFirst({ where: { id: q.branchId, companyId: c.companyId }, select: { name: true } }) : null;
+        return { site: branch ? `${branch.name} (QR code)` : 'Office QR code', via: 'QR' };
+      }
+    }
+    if (ways.includes('WIFI') && b.wifi) {
+      const key = wifiNameKey(b.wifi);
+      const w = (c.s.officeWifi ?? []).find((x) => wifiNameKey(x.name) === key && siteCountsFor(c.s, c.p.id, c.p.branchId, x.branchId ?? null));
+      if (key && w) return { site: `Office Wi-Fi (${w.name})`, via: 'WIFI' };
+    }
+    if (ways.includes('GPS') && b.lat != null && b.lng != null) {
       const fences = c.s.geofenceIds.length ? await this.prisma.geofence.findMany({ where: { id: { in: c.s.geofenceIds } }, select: { name: true, branchId: true, geometry: true } }) : [];
       const slack = GEOFENCE_BUFFER_M + Math.min(Math.max(b.accuracyM ?? 0, 0), 75);
       const hit = fences.find((g) => siteCountsFor(c.s, c.p.id, c.p.branchId, g.branchId) && signedDistanceM(g.geometry as unknown as GeofenceGeometry, b.lat!, b.lng!) <= slack);
-      if (!hit) throw new BadRequestException('You are not at your work site. Check in when you get there.');
-      site = hit.name;
-    } else site = row.wfh ? 'Work from home' : 'On tour';
-    await this.prisma.attendancePunch.create({ data: { companyId: c.companyId, objectId: c.p.id, day: c.day, kind: b.kind, at: new Date(c.now), lat: b.lat ?? null, lng: b.lng ?? null, accM: b.accuracyM ?? null, site } });
-    return this.phoneStatus(deviceId);
+      if (hit) return { site: hit.name, via: 'GPS' };
+    }
+    return null;
+  }
+
+  // ───────────── off-site Check In, office QR code, punch photos (web) ─────────────
+
+  /** The admin approves (counted) or rejects (not counted) a Check In away from the work site. */
+  async decidePunch(ctx: AuthContext, id: string, approve: boolean): Promise<AttendanceRowDto> {
+    const p = await this.prisma.attendancePunch.findFirst({ where: { id, companyId: ctx.companyId }, select: { id: true, objectId: true, day: true, offsite: true } });
+    if (!p || !p.offsite) throw new NotFoundException('No off-site Check In to decide');
+    await this.prisma.attendancePunch.update({ where: { id }, data: { offsite: approve ? 'APPROVED' : 'REJECTED', decidedById: ctx.userId, decidedAt: new Date() } });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'AttendancePunch', entityId: id, before: { offsite: p.offsite }, after: { offsite: approve ? 'APPROVED' : 'REJECTED' } });
+    const day = await this.day(ctx, p.day);
+    const row = day.rows.find((r) => r.objectId === p.objectId);
+    if (!row) throw new NotFoundException('Person not found');
+    return row;
+  }
+
+  /** The rotating Check In QR code for the office screen (SVG), for one branch or all. */
+  async qrCode(ctx: AuthContext, branchId?: string): Promise<{ svg: string; expiresAt: string; branch: string | null; refreshMs: number }> {
+    const branch = branchId ? await this.prisma.branch.findFirst({ where: { id: branchId, companyId: ctx.companyId }, select: { id: true, name: true } }) : null;
+    if (branchId && !branch) throw new BadRequestException('Choose one of your branches');
+    const now = Date.now();
+    const { code, expiresAt } = qrCodeFor(ctx.companyId, branch?.id ?? null, now);
+    const svg = await QRCode.toString(code, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return { svg, expiresAt: new Date(expiresAt).toISOString(), branch: branch?.name ?? null, refreshMs: Math.max(2_000, expiresAt - now) };
+  }
+
+  /** The face photo taken at a Check In / Out. */
+  async punchPhoto(ctx: AuthContext, id: string): Promise<StreamableFile> {
+    const p = await this.prisma.attendancePunch.findFirst({ where: { id, companyId: ctx.companyId }, select: { photoKey: true } });
+    if (!p?.photoKey || !/^[\w/-]+\.jpg$/.test(p.photoKey)) throw new NotFoundException('No photo');
+    return new StreamableFile(createReadStream(join(FACES_DIR, p.photoKey)), { type: 'image/jpeg', disposition: 'inline' });
   }
 
   /** Company holidays from today for the phone's person (their branch and company-wide), at most 20. */

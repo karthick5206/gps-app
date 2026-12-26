@@ -2,7 +2,7 @@ import type { PhoneAttendanceDto, PhoneAttendanceMonthDto, PhoneAttention, Phone
 import { VISIT_MIN_SEC } from '@veetracer/shared';
 import { companyFeatures } from '../common/company-features';
 import { addDays, isDayKey, localDayKey, localMidnight } from '../summarizer/tz';
-import { AttendanceService } from '../attendance/attendance.service';
+import { AttendanceService, type PhonePunchInput } from '../attendance/attendance.service';
 import { AttendanceRequestsService, type RequestBody } from '../attendance/attendance-requests.service';
 import { StaffNoticesService } from '../attendance/staff-notices.service';
 import { renderMonthPdf } from '../attendance/month-pdf';
@@ -758,7 +758,7 @@ export class MobileTrackerService {
     return this.requireRequests().phoneCancel(s.deviceId, id);
   }
 
-  async attendancePunch(authorization: string | undefined, b: { kind: 'IN' | 'OUT'; lat?: number | null; lng?: number | null; accuracyM?: number | null }): Promise<PhoneAttendanceDto> {
+  async attendancePunch(authorization: string | undefined, b: PhonePunchInput): Promise<PhoneAttendanceDto> {
     const s = await this.session(authorization);
     this.notices.delete(s.deviceId);
     // Field force tracks only while checked in: the next upload must get the new tracking window.

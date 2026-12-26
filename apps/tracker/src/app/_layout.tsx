@@ -103,6 +103,8 @@ export default function RootLayout() {
           <Stack.Screen name="details" options={{ title: S.phoneCheck }} />
           <Stack.Screen name="profile" options={{ title: S.profileTitle }} />
           <Stack.Screen name="checkin-camera" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
+          <Stack.Screen name="checkin-qr" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
+          <Stack.Screen name="face-check" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
           <Stack.Screen name="features" options={{ title: S.featuresTitle }} />
           <Stack.Screen name="request" options={{ title: S.requestLeaveTitle }} />
           <Stack.Screen name="requests" options={{ title: S.allRequests }} />

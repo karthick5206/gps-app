@@ -17,6 +17,7 @@ import { SmartSearchModule } from './smart-search/smart-search.module';
 import { DriverScoresModule } from './driver-scores/driver-scores.module';
 import { AttendanceModule } from './attendance/attendance.module';
 import { FieldJobsModule } from './field-jobs/field-jobs.module';
+import { FaceModule } from './face/face.module';
 import { DmsModule } from './dms/dms.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { StockModule } from './stock/stock.module';
@@ -88,6 +89,7 @@ import { PricingModule } from './pricing/pricing.module';
     DriverScoresModule,
     AttendanceModule,
     FieldJobsModule,
+    FaceModule,
     ExpensesModule,
     StockModule,
     DmsModule,

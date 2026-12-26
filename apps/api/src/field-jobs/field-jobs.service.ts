@@ -690,8 +690,8 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
 
   // ───────────── status changes (shared) ─────────────
 
-  private async move(job: FieldJob, to: JobStatus, by: { byUserId?: string; byObjectId?: string; auto?: boolean; note?: string | null; lat?: number | null; lng?: number | null }, extra: Prisma.FieldJobUpdateInput = {}): Promise<void> {
-    const now = new Date();
+  private async move(job: FieldJob, to: JobStatus, by: { byUserId?: string; byObjectId?: string; auto?: boolean; note?: string | null; lat?: number | null; lng?: number | null; at?: Date | null }, extra: Prisma.FieldJobUpdateInput = {}): Promise<void> {
+    const now = by.at ?? new Date();
     const stamp = STAMP[to];
     const data: Prisma.FieldJobUpdateInput = { ...extra, status: to, ...(stamp ? { [stamp]: now } : {}) };
     if (to === 'CANCELLED' || to === 'REJECTED' || to === 'FAILED') data.closeReason = by.note ?? null;
@@ -703,7 +703,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     }
     const updated = await this.prisma.fieldJob.updateMany({ where: { id: job.id, status: job.status }, data: data as Prisma.FieldJobUpdateManyMutationInput & { assigneeId?: string | null } });
     if (!updated.count) throw new ConflictException('The job changed meanwhile; refresh and try again');
-    await this.prisma.fieldJobEvent.create({ data: { jobId: job.id, status: to, byUserId: by.byUserId ?? null, byObjectId: by.byObjectId ?? null, auto: !!by.auto, note: by.note ?? null, lat: by.lat ?? null, lng: by.lng ?? null } });
+    await this.prisma.fieldJobEvent.create({ data: { jobId: job.id, at: now, status: to, byUserId: by.byUserId ?? null, byObjectId: by.byObjectId ?? null, auto: !!by.auto, note: by.note ?? null, lat: by.lat ?? null, lng: by.lng ?? null } });
     await this.afterStatus(job.id, to).catch((e: Error) => this.logger.warn(`After ${to} of job ${job.id}: ${e.message}`));
   }
 
@@ -916,7 +916,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The big button: accept / start travel / arrived / start work / complete / could not complete / hand back. */
-  async phoneStatus(deviceId: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown> }): Promise<JobDetailDto> {
+  async phoneStatus(deviceId: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string | null }): Promise<JobDetailDto> {
     const p = await this.requirePhone(deviceId);
     const job = await this.phoneJob(p, id);
     const from = job.status as JobStatus;
@@ -941,7 +941,9 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       const { answers } = cleanJobAnswers(fieldsOf(job.type.fields), { ...((job.answers as Record<string, unknown>) ?? {}), ...b.answers }, false);
       extra.answers = answers as Prisma.InputJsonValue;
     }
-    await this.move(job, to, { byObjectId: p.objectId, note: to === 'COMPLETED' ? null : note, lat: b.lat ?? null, lng: b.lng ?? null }, extra);
+    // A step saved on the phone without signal keeps its own time (up to 2 days back, never in the future).
+    const at = b.at && Number.isFinite(Date.parse(b.at)) ? new Date(Math.min(Date.now(), Math.max(Date.parse(b.at), Date.now() - 2 * 86_400_000, job.updatedAt.getTime()))) : null;
+    await this.move(job, to, { byObjectId: p.objectId, note: to === 'COMPLETED' ? null : note, lat: b.lat ?? null, lng: b.lng ?? null, at }, extra);
     return this.detail(p.companyId, id);
   }
 

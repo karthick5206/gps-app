@@ -3,7 +3,7 @@ import { Briefcase, ChevronRight, Plus } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Body, Button, Card, Chip } from '@/components/ui';
-import { CLOSED, JS, NEXT_STEP, jobsApi, jobsCache, statusTone, windowText, type Job, type PhoneJobs } from '@/lib/jobs';
+import { CLOSED, JS, NEXT_STEP, flushSteps, jobsApi, jobsCache, queuedSteps, statusTone, windowText, type Job, type PhoneJobs } from '@/lib/jobs';
 import { getToken } from '@/lib/state';
 import { serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
@@ -15,16 +15,21 @@ export default function JobsScreen() {
   const [data, setData] = useState<PhoneJobs | null>(jobsCache.get());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [waiting, setWaiting] = useState(0);
 
   const load = useCallback(async () => {
     const token = await getToken();
     if (!token) return;
     try {
+      // Steps saved without signal go first, so the list shows them done.
+      await flushSteps(token).catch(() => undefined);
+      setWaiting(await queuedSteps());
       const next = await jobsApi.list(token);
       jobsCache.set(next);
       setData(next);
       setError(null);
     } catch (e) {
+      setWaiting(await queuedSteps());
       setError(e instanceof Error ? serverText(e.message) : JS.error);
     }
   }, []);
@@ -60,6 +65,7 @@ export default function JobsScreen() {
   return (
     <ScrollView style={{ backgroundColor: c.background }} contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[c.primary]} />}>
       {error ? <Body muted>{error}</Body> : null}
+      {waiting ? <Chip label={JS.waitingToSend(waiting)} tone="idle" /> : null}
       {data.staffCanCreate ? <Button title={JS.newJob} variant="outline" icon={<Plus color={c.primary} size={18} />} onPress={() => router.push('/job-new')} /> : null}
       {open.length === 0 && closed.length === 0 ? (
         <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 28 }}>

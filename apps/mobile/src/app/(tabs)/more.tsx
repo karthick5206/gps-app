@@ -2,7 +2,8 @@ import { Children, type ReactNode } from 'react';
 import Constants from 'expo-constants';
 import { DisplaySizeCard } from '@/components/DisplaySizeCard';
 import { router, type Href } from 'expo-router';
-import { BellRingIcon, BookOpenIcon, Building2Icon, SmartphoneIcon, UsersRoundIcon, ScanFaceIcon, ChevronRightIcon, CpuIcon, FileBarChartIcon, FileCheck2Icon, HexagonIcon, IdCardIcon, ReceiptIndianRupeeIcon, MapPinIcon, TruckIcon, LogOutIcon, ServerIcon, UserIcon, type LucideIcon, ShieldAlertIcon, SparklesIcon, TrophyIcon, CalendarCheckIcon, FuelIcon, BusIcon, CarFrontIcon, CameraIcon, ToggleRightIcon, FilmIcon, LayoutDashboardIcon } from 'lucide-react-native';
+import { BellRingIcon, BookOpenIcon, Building2Icon, SmartphoneIcon, UsersRoundIcon, ScanFaceIcon, ChevronRightIcon, CpuIcon, FileBarChartIcon, FileCheck2Icon, HexagonIcon, IdCardIcon, ReceiptIndianRupeeIcon, MapPinIcon, TruckIcon, LogOutIcon, ServerIcon, UserIcon, type LucideIcon, ShieldAlertIcon, SparklesIcon, TrophyIcon, BriefcaseIcon,
+  CalendarCheckIcon, FuelIcon, BusIcon, CarFrontIcon, CameraIcon, ToggleRightIcon, FilmIcon, LayoutDashboardIcon } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, View, Switch } from 'react-native';
 import { BrandLockup } from '@/components/BrandMark';
@@ -122,6 +123,7 @@ export default function MoreScreen() {
       <MenuGroup title={t('Drivers & Staff')}>
         {can('driver_scores') && <MenuItem icon={TrophyIcon} label={t('Driver scorecard')} href="/driver-scores" />}
         {can('attendance') && <MenuItem icon={CalendarCheckIcon} label={t('Staff attendance')} href="/attendance" />}
+        {can('jobs') && <MenuItem icon={BriefcaseIcon} label={t('Field jobs')} href="/jobs" />}
       </MenuGroup>
 
       <MenuGroup title={t('Costs & Reports')}>

@@ -81,7 +81,8 @@ main() {
   fi
 
   echo "== build"
-  npm ci --no-audit --no-fund
+  # Face match runs on the CPU runtime that ships in onnxruntime-node; skip its optional NVIDIA GPU download.
+  ONNXRUNTIME_NODE_INSTALL=skip npm ci --no-audit --no-fund
   npm run build:shared
   build_web || web_build_failed "$prev" "nothing was migrated or restarted" full
   (cd apps/api && npx prisma generate && npm run build)

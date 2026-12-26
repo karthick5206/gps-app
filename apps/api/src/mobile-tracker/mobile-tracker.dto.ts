@@ -67,6 +67,11 @@ export class TrackerPunchBody {
   @IsOptional() @IsNumber() @Min(-90) @Max(90) lat?: number | null;
   @IsOptional() @IsNumber() @Min(-180) @Max(180) lng?: number | null;
   @IsOptional() @IsNumber() @Min(0) @Max(100000) accuracyM?: number | null;
+  /** v1.42: the Wi-Fi name the phone is on, the office QR code scanned, a reason for an off-site Check In, the face check ticket. */
+  @IsOptional() @IsString() @MaxLength(64) wifi?: string | null;
+  @IsOptional() @IsString() @MaxLength(200) qr?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) offsiteNote?: string | null;
+  @IsOptional() @IsString() @MaxLength(2000) faceTicket?: string | null;
 }
 
 export class TrackerCheckinBody {

@@ -143,6 +143,7 @@ function RootStack() {
           <Stack.Screen name="attendance-person" options={{ title: t('Staff attendance') }} />
           <Stack.Screen name="attendance-requests" options={{ title: t('Staff requests') }} />
           <Stack.Screen name="attendance-add" options={{ title: t('Add for staff') }} />
+          <Stack.Screen name="jobs" options={{ title: t('Field jobs') }} />
           <Stack.Screen name="staff-notices" options={{ title: t('Notices to staff') }} />
           <Stack.Screen name="dashboard" options={{ title: t('Dashboard') }} />
           <Stack.Screen name="driver-scores" options={{ title: t('Driver scorecard') }} />

@@ -65,6 +65,7 @@ interface NativeModuleShape {
   manufacturer(): string;
   takeCrash(): string | null;
   deviceInfo(): DeviceInfo;
+  wifiName?(): string | null;
   installId(): string;
   savedToken(): string;
   setLanguage(code: string): void;
@@ -188,6 +189,15 @@ export function savedToken(): string {
     return Native ? Native.savedToken() : '';
   } catch {
     return '';
+  }
+}
+
+/** The Wi-Fi name the phone is on (Android; null on iPhone, older builds or without location permission). */
+export function wifiName(): string | null {
+  try {
+    return Native?.wifiName ? Native.wifiName() : null;
+  } catch {
+    return null;
   }
 }
 

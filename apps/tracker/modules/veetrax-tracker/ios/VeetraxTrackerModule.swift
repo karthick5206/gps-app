@@ -123,6 +123,11 @@ public class VeetraxTrackerModule: Module {
     }
 
     /// Phone details for crash / support reports (the "android" key carries the iOS version, for the shared type).
+    /// iOS gives apps the Wi-Fi name only with an extra entitlement; the office Wi-Fi check is Android only.
+    Function("wifiName") { () -> String? in
+      nil
+    }
+
     Function("deviceInfo") { () -> [String: Any] in
       ["manufacturer": "Apple", "model": DeviceModel.identifier, "android": DeviceModel.osVersion, "sdk": 0]
     }

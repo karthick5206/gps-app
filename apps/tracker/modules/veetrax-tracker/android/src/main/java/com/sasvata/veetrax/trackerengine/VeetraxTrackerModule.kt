@@ -160,6 +160,18 @@ class VeetraxTrackerModule : Module() {
       engine.prefs.token ?: ""
     }
 
+    /** The Wi-Fi name (SSID) the phone is connected to, for the office Wi-Fi check at Check In; null when unknown. */
+    Function("wifiName") {
+      try {
+        val wm = context.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        val ssid = wm?.connectionInfo?.ssid?.trim()?.removeSurrounding("\"")
+        if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") null else ssid
+      } catch (e: Exception) {
+        null
+      }
+    }
+
     /** Phone details for crash / support reports. */
     Function("deviceInfo") {
       mapOf("manufacturer" to (Build.MANUFACTURER ?: ""), "model" to (Build.MODEL ?: ""), "android" to (Build.VERSION.RELEASE ?: ""), "sdk" to Build.VERSION.SDK_INT.toDouble())

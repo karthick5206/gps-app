@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Put, Query, StreamableFile } from '@nestjs/common';
-import { ATTENDANCE_MODES, ATTENDANCE_OVERRIDES, CHECK_IN_PROOFS, EARLY_WORK_RULES, type AttendanceMode, type EarlyWorkRule, type CheckInProof, type AttendanceDayDto, type AttendanceFix, type AttendanceOverride, type AttendanceRowDto, type AttendanceSettingsDto, type OutingKind, IDENTITY_CHECKS, type IdentityCheck } from '@veetracer/shared';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, StreamableFile } from '@nestjs/common';
+import { ATTENDANCE_MODES, ATTENDANCE_OVERRIDES, CHECK_IN_PROOFS, EARLY_WORK_RULES, type AttendanceMode, type EarlyWorkRule, type CheckInProof, type AttendanceDayDto, type AttendanceFix, type AttendanceOverride, type AttendanceRowDto, type AttendanceSettingsDto, type OutingKind, IDENTITY_CHECKS, type IdentityCheck, FACE_ACTIONS, type FaceAction, PLACE_PROOFS, type PlaceProof, OFFSITE_CHECK_INS, type OffsiteCheckIn } from '@veetracer/shared';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
@@ -78,6 +78,23 @@ class SettingsBody {
   @IsOptional() @IsInt() @Min(0) @Max(240) checkInOpensMin?: number | null;
   @IsOptional() @IsBoolean() overtimeApproval?: boolean;
   @IsOptional() @IsIn(IDENTITY_CHECKS) identityCheck?: IdentityCheck;
+  @IsOptional() @IsIn(FACE_ACTIONS) faceAction?: FaceAction;
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsIn(PLACE_PROOFS, { each: true }) placeProof?: PlaceProof[];
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => OfficeWifiBody) officeWifi?: OfficeWifiBody[];
+  @IsOptional() @IsIn(OFFSITE_CHECK_INS) offsiteCheckIn?: OffsiteCheckIn;
+}
+
+class PunchDecisionBody {
+  @IsBoolean() approve!: boolean;
+}
+
+class QrQuery {
+  @IsOptional() @IsUUID() branchId?: string;
+}
+
+class OfficeWifiBody {
+  @IsString() @MaxLength(64) name!: string;
+  @IsOptional() @IsUUID() branchId?: string | null;
 }
 
 class ModeOverrideBody {
@@ -143,6 +160,24 @@ export class AttendanceController {
   @Put('outing') @RequirePermission('attendance', 'edit')
   outing(@Auth() ctx: AuthContext, @Body() body: OutingBody): Promise<AttendanceRowDto> {
     return this.attendance.decideOuting(ctx, body);
+  }
+
+  /** Approve (counted) or reject (not counted) a Check In away from the work site. */
+  @Post('punches/:id/decision') @HttpCode(200) @RequirePermission('attendance', 'edit')
+  decidePunch(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: PunchDecisionBody): Promise<AttendanceRowDto> {
+    return this.attendance.decidePunch(ctx, id, body.approve);
+  }
+
+  /** The rotating Check In QR code for the office screen. */
+  @Get('qr') @RequirePermission('attendance', 'edit')
+  qr(@Auth() ctx: AuthContext, @Query() q: QrQuery) {
+    return this.attendance.qrCode(ctx, q.branchId);
+  }
+
+  /** The face photo taken at a Check In / Out. */
+  @Get('punches/:id/photo') @RequirePermission('attendance', 'view')
+  punchPhoto(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    return this.attendance.punchPhoto(ctx, id);
   }
 
   @Put('correction') @RequirePermission('attendance', 'edit')

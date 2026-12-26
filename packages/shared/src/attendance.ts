@@ -94,9 +94,39 @@ export interface AttendanceSettingsDto {
   checkInOpensMin?: number | null;
   /** Overtime counts only when the admin approves it (an approved on duty covering the time). Default off. */
   overtimeApproval?: boolean;
-  /** Prove it is the employee before Check In / Out (default NONE). FACE / BOTH need face match (later release). */
+  /** Prove it is the employee before Check In / Out (default NONE). FACE / BOTH: face match against the approved face. */
   identityCheck?: IdentityCheck;
+  /** Face doesn't match at Check In: FLAG (accept, mark the day) or BLOCK (refuse). Default FLAG. */
+  faceAction?: FaceAction;
+  /**
+   * What proves the employee is at the work site for Check In / Out (Office mode and the buttons): GPS inside a work
+   * site, the office Wi-Fi, or the rotating QR code shown at the office. Any one ticked way is enough. Default ['GPS'].
+   */
+  placeProof?: PlaceProof[];
+  /** Office Wi-Fi names (SSID) that count as being at the work site; branchId null = any branch. */
+  officeWifi?: OfficeWifi[];
+  /** Check In away from the work site: BLOCK, or APPROVAL (sent to the admin, counted once approved). Default APPROVAL. */
+  offsiteCheckIn?: OffsiteCheckIn;
 }
+
+export const FACE_ACTIONS = ['FLAG', 'BLOCK'] as const;
+export type FaceAction = (typeof FACE_ACTIONS)[number];
+export const PLACE_PROOFS = ['GPS', 'WIFI', 'QR'] as const;
+export type PlaceProof = (typeof PLACE_PROOFS)[number];
+export const OFFSITE_CHECK_INS = ['BLOCK', 'APPROVAL'] as const;
+export type OffsiteCheckIn = (typeof OFFSITE_CHECK_INS)[number];
+export interface OfficeWifi {
+  name: string;
+  branchId?: string | null;
+}
+/** Wi-Fi names as phones report them: without quotes, trimmed, case ignored. */
+export function wifiNameKey(name: string | null | undefined): string {
+  return (name ?? '').trim().replace(/^"(.*)"$/, '$1').trim().toLowerCase();
+}
+/** How a Check In / Out was accepted. */
+export type PunchVia = 'GPS' | 'WIFI' | 'QR' | 'OFFSITE' | 'FIELD' | 'WFH' | 'TOUR';
+export type OffsiteStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type FaceStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export const IDENTITY_CHECKS = ['NONE', 'FINGERPRINT', 'FACE', 'BOTH'] as const;
 export type IdentityCheck = (typeof IDENTITY_CHECKS)[number];
@@ -259,8 +289,12 @@ export interface AttendanceRowDto {
   tour?: boolean;
   /** In / out times fixed by an approved attendance correction. */
   correctedByRequest?: boolean;
-  /** Check In / Check Out button presses that day. */
-  punches?: { kind: 'IN' | 'OUT'; at: string }[];
+  /** Check In / Check Out button presses that day (v1.42: how each was accepted, the face match result). */
+  punches?: { id?: string; kind: 'IN' | 'OUT'; at: string; via?: PunchVia | null; site?: string | null; offsite?: OffsiteStatus | null; note?: string | null; faceOk?: boolean | null; faceScore?: number | null; hasPhoto?: boolean }[];
+  /** Check In away from the work site waiting for the admin (not counted until approved). */
+  offsiteWaiting?: number;
+  /** Check In / Out where the face didn't match the approved face. */
+  faceMismatch?: number;
   /** Time worked before the shift that is not counted (company rule APPROVAL / NONE) until the admin approves it. */
   earlyStart?: { from: string; to: string; minutes: number } | null;
   /** Overtime waiting for approval (company rule overtimeApproval). */
@@ -332,6 +366,16 @@ export interface PhoneAttendanceDto {
   /** v1.42: the person's attendance mode, and when Check In opens today (null = any time). */
   mode?: AttendanceMode;
   checkInOpensAt?: string | null;
+  /** v1.42: what proves the work site for Check In, and whether Check In elsewhere can be sent for approval. */
+  placeProof?: PlaceProof[];
+  offsiteCheckIn?: OffsiteCheckIn;
+  /** An off-site Check In today still waits for the admin. */
+  offsiteWaiting?: boolean;
+  /** Time before the shift / overtime not counted until approved: the app asks why (an on duty request). */
+  earlyStart?: { from: string; to: string; minutes: number } | null;
+  overtimeHeld?: { from: string; to: string; minutes: number } | null;
+  /** Face registration of this person (FACE / BOTH). */
+  faceStatus?: FaceStatus;
 }
 
 /** GET /tracker/v1/attendance/month: the employee's own month for the Tracker app calendar (days up to today). */
@@ -757,6 +801,9 @@ export function attendanceSettingsError(s: AttendanceSettingsDto): string | null
   if (s.earlyWork !== undefined && !EARLY_WORK_RULES.includes(s.earlyWork)) return 'Choose how work before the shift counts';
   if (s.attendanceMode !== undefined && !ATTENDANCE_MODES.includes(s.attendanceMode)) return 'Choose how attendance is taken';
   for (const o of s.modeOverrides ?? []) if (!ATTENDANCE_MODES.includes(o.mode) || !Array.isArray(o.branchIds) || !Array.isArray(o.objectIds)) return 'Check the attendance mode for branches and staff';
+  if (s.placeProof !== undefined && (!Array.isArray(s.placeProof) || !s.placeProof.length || s.placeProof.some((p) => !PLACE_PROOFS.includes(p)))) return 'Tick at least one way to prove the work site';
+  if (s.placeProof?.includes('WIFI') && !(s.officeWifi ?? []).some((w) => wifiNameKey(w.name))) return 'Add the office Wi-Fi name, or untick Office Wi-Fi';
+  if ((s.officeWifi ?? []).some((w) => !wifiNameKey(w.name) || w.name.length > 64)) return 'Wi-Fi names are 1–64 characters';
   if (s.checkInOpensMin != null && (!Number.isInteger(s.checkInOpensMin) || s.checkInOpensMin < 0 || s.checkInOpensMin > 240)) return 'Check In opens 0–240 minutes before the shift';
   if (s.earlyGraceMin !== undefined && (!Number.isInteger(s.earlyGraceMin) || s.earlyGraceMin < 0 || s.earlyGraceMin > 120)) return 'Early minutes that always count must be 0–120';
   if (s.enabled && !s.geofenceIds.length) return 'Choose at least one work-site geofence';

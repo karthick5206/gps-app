@@ -130,6 +130,27 @@ export interface PhoneAttendance {
   checkInButtons?: boolean;
   punchedIn?: boolean;
   lastPunchAt?: string | null;
+  /** v1.42: what proves the work site (GPS / office Wi-Fi / QR), Check In elsewhere for approval, the face registration. */
+  placeProof?: ('GPS' | 'WIFI' | 'QR')[];
+  offsiteCheckIn?: 'BLOCK' | 'APPROVAL';
+  /** The person's attendance mode (OFFICE / AUTO / AUTO_PRIVATE / FIELD). */
+  mode?: 'OFFICE' | 'AUTO' | 'AUTO_PRIVATE' | 'FIELD';
+  offsiteWaiting?: boolean;
+  faceStatus?: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  /** Time before the shift / overtime not counted until the admin approves it: the app asks why. */
+  earlyStart?: { from: string; to: string; minutes: number } | null;
+  overtimeHeld?: { from: string; to: string; minutes: number } | null;
+}
+
+export interface PunchBody {
+  kind: 'IN' | 'OUT';
+  lat: number | null;
+  lng: number | null;
+  accuracyM: number | null;
+  wifi?: string | null;
+  qr?: string | null;
+  offsiteNote?: string | null;
+  faceTicket?: string | null;
 }
 
 /** GET /attendance/month (packages/shared PhoneAttendanceMonthDto): the employee's own month; older servers: 404. */
@@ -343,7 +364,7 @@ export const api = {
   sendRequest: (token: string, body: NewRequest) => request<PhoneRequests>('POST', '/attendance/requests', body, token),
   cancelRequest: (token: string, id: string) => request<PhoneRequests>('POST', `/attendance/requests/${id}/cancel`, {}, token),
   /** Check In / Check Out button (only when the company has them on). */
-  punch: (token: string, body: { kind: 'IN' | 'OUT'; lat: number | null; lng: number | null; accuracyM: number | null }) => request<PhoneAttendance>('POST', '/attendance/punch', body, token),
+  punch: (token: string, body: PunchBody) => request<PhoneAttendance>('POST', '/attendance/punch', body, token),
   holidays: (token: string) => request<{ holidays: { day: string; name: string }[] }>('GET', '/attendance/holidays', undefined, token),
   /** One-time link to the month as a PDF: open it in the browser. */
   monthPdfUrl: async (token: string, month: string) => {

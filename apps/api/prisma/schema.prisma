@@ -399,6 +399,7 @@ model TrackedObject {
   attendanceRequests    AttendanceRequest[]
   leaveAdjustments      LeaveAdjustment[]
   attendancePunches     AttendancePunch[]
+  faceProfiles          FaceProfile[]
   noticesSeen           StaffNoticeSeen[]
   stockMovements        StockMovement[]
   /// ETMS E2: seats / wheelchair spaces (side table, doc 15 §7.3).
@@ -1337,6 +1338,14 @@ model AttendanceSettings {
   checkInOpensMin    Int?
   overtimeApproval   Boolean  @default(false)
   identityCheck      String   @default("NONE")
+  /// FLAG | BLOCK: what a face mismatch at Check In does.
+  faceAction         String   @default("FLAG")
+  /// GPS | WIFI | QR: what proves the work site for Check In (any one).
+  placeProof         String[] @default(["GPS"])
+  /// [{ name, branchId }] office Wi-Fi names.
+  officeWifi         Json     @default("[]")
+  /// BLOCK | APPROVAL: Check In away from the work site.
+  offsiteCheckIn     String   @default("APPROVAL")
   requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
@@ -5149,10 +5158,47 @@ model AttendancePunch {
   lng       Float?
   accM      Float?
   site      String?
+  /// GPS | WIFI | QR | OFFSITE | FIELD | WFH | TOUR
+  via       String?
+  /// Off-site Check In: PENDING | APPROVED | REJECTED (counted only when APPROVED).
+  offsite   String?
+  note      String?
+  decidedById String? @db.Uuid
+  decidedAt DateTime? @db.Timestamptz(3)
+  /// Face match at the press: similarity (0–1) and whether it passed.
+  faceScore Float?
+  faceOk    Boolean?
+  /// Storage key of the face photo taken at the press.
+  photoKey  String?
 
   object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
 
   @@index([objectId, day])
+  @@index([companyId, offsite])
+}
+
+/// A person's registered face for face match at Check In: waits for the admin, used once APPROVED.
+model FaceProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  objectId    String   @db.Uuid
+  /// PENDING | APPROVED | REJECTED
+  status      String   @default("PENDING")
+  /// SELF (from the Tracker) | ADMIN (taken by the admin)
+  source      String   @default("SELF")
+  /// Face codes (SFace, 128 numbers each) of the registration photos.
+  embeddings  Json
+  /// Storage key of the small photo the admin sees.
+  photoKey    String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  decidedAt   DateTime? @db.Timestamptz(3)
+  decidedById String?  @db.Uuid
+  note        String?
+
+  object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, status])
+  @@index([objectId, status])
 }
 
 /// Plain-text notices to staff in the Tracker app (phone notification + Home card).

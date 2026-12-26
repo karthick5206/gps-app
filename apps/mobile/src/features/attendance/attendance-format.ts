@@ -33,6 +33,12 @@ export function dayNotes(r: AttendanceRowDto, t: (k: string, o?: Record<string, 
     !!r.onDutyMin && t('On duty {{n}} min', { n: r.onDutyMin }),
     r.correctedByRequest && t('Corrected by request'),
     !!r.punches?.length && t('Check In button: {{n}}', { n: r.punches.length }),
+    r.earlyStart && t('Early start {{time}} not counted', { time: hours(r.earlyStart.minutes) }),
+    r.overtimeHeld && t('Overtime {{time}} waiting', { time: hours(r.overtimeHeld.minutes) }),
+    r.noCheckOut && t('No check-out'),
+    r.mockGps && t('Fake GPS'),
+    !!r.offsiteWaiting && t('Off-site Check In waiting'),
+    !!r.faceMismatch && t('Face did not match'),
   ].filter((x): x is string => typeof x === 'string' && !!x);
 }
 export const LIVE: Record<AttendanceLiveState, { label: string; color: string }> = {

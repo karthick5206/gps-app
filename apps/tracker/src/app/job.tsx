@@ -7,7 +7,8 @@ import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platfor
 import { SignaturePad } from '@/components/SignaturePad';
 import { Body, Button, Card, Chip } from '@/components/ui';
 import { PICKER_JPEG } from '@/lib/photo-notes';
-import { CLOSED, JS, NEXT_STEP, herePosition, jobsApi, jobsCache, statusTone, windowText, type Job, type JobField, type JobStatus } from '@/lib/jobs';
+import { CLOSED, JS, NEXT_STEP, QUEUEABLE, herePosition, jobsApi, jobsCache, queueStep, statusTone, windowText, type Job, type JobField, type JobStatus } from '@/lib/jobs';
+import { NetworkError } from '@/lib/api';
 import { getToken } from '@/lib/state';
 import { serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
@@ -84,7 +85,17 @@ export default function JobScreen() {
   const move = (status: JobStatus, why?: string) =>
     run(`status:${status}`, async (t) => {
       const pos = await herePosition();
-      const j = await jobsApi.status(t, job.id, { status, note: why ?? (status === 'COMPLETED' ? note.trim() || null : undefined), lat: pos?.lat ?? null, lng: pos?.lng ?? null, answers: status === 'COMPLETED' ? answers : undefined });
+      const body = { status, note: why ?? (status === 'COMPLETED' ? note.trim() || null : undefined), lat: pos?.lat ?? null, lng: pos?.lng ?? null, answers: status === 'COMPLETED' ? answers : undefined };
+      let j: Job;
+      try {
+        j = await jobsApi.status(t, job.id, body);
+      } catch (e) {
+        // No signal: keep the step on the phone (with its time) and send it later.
+        if (!(e instanceof NetworkError) || !QUEUEABLE.includes(status)) throw e;
+        await queueStep({ jobId: job.id, kind: 'status', body });
+        j = { ...job, status };
+        Alert.alert(JS.title, JS.savedOffline);
+      }
       update(j);
       setAsk(null);
       setReason('');
@@ -117,7 +128,17 @@ export default function JobScreen() {
       setSigning(false);
     });
 
-  const save = () => run('save', async (t) => update(await jobsApi.save(t, job.id, { note: note.trim() || null, answers })));
+  const save = () =>
+    run('save', async (t) => {
+      const body = { note: note.trim() || null, answers };
+      try {
+        update(await jobsApi.save(t, job.id, body));
+      } catch (e) {
+        if (!(e instanceof NetworkError)) throw e;
+        await queueStep({ jobId: job.id, kind: 'save', body });
+        Alert.alert(JS.title, JS.savedOffline);
+      }
+    });
 
   const openMaps = () => {
     if (job.lat === null || job.lng === null) return;

@@ -1,5 +1,6 @@
+import { File, Paths } from 'expo-file-system';
 import * as Location from 'expo-location';
-import { apiBase, request, uploadForm } from './api';
+import { ApiError, apiBase, NetworkError, request, uploadForm } from './api';
 
 /** Field jobs on the phone (company add-on `fieldJobs`). Types mirror packages/shared/src/field-jobs.ts. */
 
@@ -87,7 +88,7 @@ const P = '/jobs';
 export const jobsApi = {
   list: (token: string) => request<PhoneJobs>('GET', P, undefined, token),
   create: (token: string, b: NewJob) => request<PhoneJobs>('POST', P, b, token),
-  status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown> }) => request<Job>('POST', `${P}/${id}/status`, b, token),
+  status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
   save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown> }) => request<Job>('POST', `${P}/${id}/save`, b, token),
   photo: (token: string, id: string, file: { uri: string; type: string; name: string }, kind: 'PHOTO' | 'SIGNATURE', pos: { lat: number; lng: number } | null) => {
     const form = new FormData();
@@ -100,6 +101,64 @@ export const jobsApi = {
   sendOtp: (token: string, id: string) => request<{ sent: boolean; to: string | null; expiresAt: string }>('POST', `${P}/${id}/otp`, {}, token),
   verifyOtp: (token: string, id: string, code: string) => request<Job>('POST', `${P}/${id}/otp/verify`, { code }, token),
 };
+
+// ───────────── steps saved on the phone without signal ─────────────
+
+/** Steps that can wait for signal: everything but finishing a job (that needs its proof checked by the server). */
+export const QUEUEABLE: JobStatus[] = ['ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'];
+type QueuedStep = { jobId: string; kind: 'status' | 'save'; body: Record<string, unknown>; at: string };
+const queueFile = () => new File(Paths.document, 'job-steps-queue.json');
+
+async function readQueue(): Promise<QueuedStep[]> {
+  try {
+    const f = queueFile();
+    return f.exists ? (JSON.parse(await f.text()) as QueuedStep[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeQueue(q: QueuedStep[]): void {
+  const f = queueFile();
+  if (!q.length) {
+    if (f.exists) f.delete();
+    return;
+  }
+  if (!f.exists) f.create({ overwrite: true });
+  f.write(JSON.stringify(q));
+}
+
+export async function queueStep(step: Omit<QueuedStep, 'at'>): Promise<void> {
+  const q = await readQueue();
+  q.push({ ...step, at: new Date().toISOString() });
+  writeQueue(q.slice(-200));
+}
+
+export async function queuedSteps(): Promise<number> {
+  return (await readQueue()).length;
+}
+
+/** Sends saved steps in order; stops at the first network error. A step the server refuses is dropped (and counted). */
+export async function flushSteps(token: string): Promise<{ sent: number; refused: number; left: number }> {
+  const q = await readQueue();
+  let sent = 0;
+  let refused = 0;
+  while (q.length) {
+    const s = q[0];
+    try {
+      if (s.kind === 'status') await jobsApi.status(token, s.jobId, { ...(s.body as { status: JobStatus }), at: s.at });
+      else await jobsApi.save(token, s.jobId, s.body);
+      sent++;
+    } catch (e) {
+      if (e instanceof NetworkError) break;
+      if (!(e instanceof ApiError)) break;
+      refused++;
+    }
+    q.shift();
+    writeQueue(q);
+  }
+  return { sent, refused, left: q.length };
+}
 
 /** Best-effort position for a status change or photo (last fix if fresh, else a quick new one). */
 export async function herePosition(): Promise<{ lat: number; lng: number } | null> {
@@ -142,6 +201,8 @@ export const windowText = (j: Pick<Job, 'windowFrom' | 'windowTo'>) => (j.window
  * fluent review, so these follow when that review happens.
  */
 export const JS = {
+  savedOffline: 'No signal. Saved on the phone; it will be sent when you are online.',
+  waitingToSend: (n: number) => `${n} step${n === 1 ? '' : 's'} saved on the phone, waiting for signal`,
   tab: 'Jobs',
   title: 'My jobs',
   today: 'Today',

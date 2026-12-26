@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { JOB_FIELD_TYPES, JOB_NOTIFY_CHANNELS, JOB_NOTIFY_STEPS, JOB_PRIORITIES, JOB_STATUSES, PROOF_MODES, type JobFieldType, type JobPriority, type JobStatus } from '@veetracer/shared';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
 import { MobileTrackerService } from '../mobile-tracker/mobile-tracker.service';
@@ -93,6 +93,8 @@ class StatusBody {
 }
 
 class PhoneStatusBody extends StatusBody {
+  /** When the step happened, for a step saved on the phone without signal. */
+  @IsOptional() @IsISO8601() at?: string | null;
   @IsOptional() @IsNumber() lat?: number | null;
   @IsOptional() @IsNumber() lng?: number | null;
   @IsOptional() @IsObject() answers?: Record<string, unknown>;
@@ -122,7 +124,8 @@ class ListQuery {
   @IsOptional() @IsString() from?: string;
   @IsOptional() @IsString() to?: string;
   @IsOptional() @IsString() @MaxLength(200) status?: string;
-  @IsOptional() @IsUUID() assigneeId?: string;
+  /** A staff member, or none = not assigned yet. */
+  @IsOptional() @Matches(/^(none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i) assigneeId?: string;
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsUUID() typeId?: string;
   @IsOptional() @IsString() @MaxLength(100) q?: string;

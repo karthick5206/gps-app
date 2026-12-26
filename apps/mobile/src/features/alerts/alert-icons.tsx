@@ -2,6 +2,7 @@ import type { AlertSeverity, AlertTypeCode } from '@veetracer/shared';
 import { View } from 'react-native';
 import {
   AirVentIcon,
+  BriefcaseIcon,
   CalendarCheckIcon,
   ArrowDownToDotIcon,
   DoorClosedIcon,
@@ -128,6 +129,7 @@ export const ALERT_ICON: Record<AlertTypeCode, LucideIcon> = {
   TRIP_STOP_SKIPPED: MapPinXIcon,
   TRIP_NOT_STARTED: CalendarClockIcon,
   TRIP_COMPLETED: FlagIcon,
+  FIELD_JOB: BriefcaseIcon,
 };
 
 export const alertIcon = (type: string): LucideIcon => ALERT_ICON[type as AlertTypeCode] ?? BellIcon;
