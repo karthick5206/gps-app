@@ -9,6 +9,7 @@ import { handleAuthError, restoreActivation, syncStopReason } from '@/lib/contro
 import { initLanguage } from '@/lib/language';
 import { getToken, hasToken, sessionFrom, store, useStoreVersion } from '@/lib/state';
 import { S } from '@/lib/strings';
+import { JS } from '@/lib/jobs';
 import { useColors } from '@/lib/theme';
 import { applyConfig, resumeIfWanted, Tracker } from '@/lib/tracking';
 
@@ -105,6 +106,8 @@ export default function RootLayout() {
           <Stack.Screen name="features" options={{ title: S.featuresTitle }} />
           <Stack.Screen name="request" options={{ title: S.requestLeaveTitle }} />
           <Stack.Screen name="requests" options={{ title: S.allRequests }} />
+          <Stack.Screen name="job" options={{ title: JS.title }} />
+          <Stack.Screen name="job-new" options={{ title: JS.newJobTitle }} />
           <Stack.Screen name="notices" options={{ title: S.noticesTitle }} />
           <Stack.Screen name="notice" options={{ title: S.noticesTitle }} />
         </Stack.Protected>

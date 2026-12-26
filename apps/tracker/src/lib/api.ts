@@ -38,7 +38,7 @@ export async function setDemoServer(demo: boolean): Promise<void> {
   noteServerUrl(await Tracker.setServerUrl(demo ? DEMO_SERVER_URL : BUILD_SERVER_URL));
 }
 
-const apiBase = () => `${serverUrl}/api/tracker/v1`;
+export const apiBase = () => `${serverUrl}/api/tracker/v1`;
 
 /** Image URL of a photo-note photo (send the Bearer token as a header). */
 export function photoNotePhotoUrl(noteId: string, photoId: string, size: 'thumb' | 'full' = 'thumb'): string {
@@ -272,7 +272,7 @@ export class NetworkError extends Error {
 const TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 90_000;
 
-async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, token?: string): Promise<T> {
+export async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, token?: string): Promise<T> {
   // Lets the server keep this phone's app version current (shown in Devices → Tracker app).
   const headers: Record<string, string> = { Accept: 'application/json', 'X-App-Version': APP_VERSION };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -307,7 +307,7 @@ function parseResponse<T>(ok: boolean, status: number, text: string): T {
 }
 
 /** Sends a photo by file uri. Expo's fetch refuses that in FormData ("Unsupported FormDataPart implementation"); XMLHttpRequest takes it. */
-async function uploadForm<T>(path: string, form: FormData, token: string): Promise<T> {
+export async function uploadForm<T>(path: string, form: FormData, token: string): Promise<T> {
   await syncServerUrl();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
