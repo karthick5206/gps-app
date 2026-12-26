@@ -50,6 +50,7 @@ import { DaySpanChart, HoursChart, LateByWeekday, StatusSplit, TimeAway, TrendCh
 import { RequestPolicySettings, RequestsTab } from './RequestsTab';
 import { HolidaysTab, NoticesTab } from './StaffNoticesTab';
 import { CheckInSettings, FacesTab, PunchList } from './CheckInParts';
+import { FACE_MATCH_ON } from '@veetracer/shared';
 
 const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
   PRESENT: { label: 'Present', cls: 'bg-success-soft text-success-fg' },
@@ -1534,7 +1535,7 @@ export function AttendancePage() {
           <TabsTrigger value="employee">{t('Employee')}</TabsTrigger>
           <TabsTrigger value="notices">{t('Notices')}</TabsTrigger>
           <TabsTrigger value="holidays">{t('Holidays')}</TabsTrigger>
-          <TabsTrigger value="faces">{t('Faces')}</TabsTrigger>
+          {FACE_MATCH_ON && <TabsTrigger value="faces">{t('Faces')}</TabsTrigger>}
           <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>
         </TabsList>
         <TabsContent value="today" className="pt-3">

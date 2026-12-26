@@ -47,7 +47,7 @@ import {
   type AttendanceRequestKind,
   type CompanyHolidayDto,
   type GeofenceGeometry,
-  type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, wifiNameKey } from '@veetracer/shared';
+  type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, wifiNameKey, effectiveIdentityCheck } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
@@ -295,7 +295,7 @@ export class AttendanceService {
       modeOverrides: Array.isArray(r.modeOverrides) ? (r.modeOverrides as unknown as AttendanceModeOverride[]) : [],
       checkInOpensMin: r.checkInOpensMin,
       overtimeApproval: r.overtimeApproval,
-      identityCheck: (r.identityCheck as IdentityCheck) ?? 'NONE',
+      identityCheck: effectiveIdentityCheck(r.identityCheck as IdentityCheck),
       faceAction: (r.faceAction as FaceAction) ?? 'FLAG',
       placeProof: r.placeProof?.length ? (r.placeProof as PlaceProof[]) : ['GPS'],
       officeWifi: Array.isArray(r.officeWifi) ? (r.officeWifi as unknown as OfficeWifi[]) : [],
@@ -346,7 +346,7 @@ export class AttendanceService {
       modeOverrides: (s.modeOverrides ?? before.modeOverrides ?? []).filter((o) => o.mode !== (s.attendanceMode ?? before.attendanceMode ?? 'AUTO') || o.branchIds.length || o.objectIds.length).map((o) => ({ mode: o.mode, branchIds: [...new Set(o.branchIds)], objectIds: [...new Set(o.objectIds)] })) as unknown as Prisma.InputJsonValue,
       checkInOpensMin: s.checkInOpensMin === undefined ? (before.checkInOpensMin ?? null) : s.checkInOpensMin,
       overtimeApproval: s.overtimeApproval ?? before.overtimeApproval ?? false,
-      identityCheck: s.identityCheck ?? before.identityCheck ?? 'NONE',
+      identityCheck: effectiveIdentityCheck(s.identityCheck ?? before.identityCheck),
       faceAction: s.faceAction ?? before.faceAction ?? 'FLAG',
       placeProof: [...new Set(s.placeProof ?? before.placeProof ?? ['GPS'])],
       officeWifi: (s.officeWifi ?? before.officeWifi ?? []).map((w) => ({ name: w.name.trim().replace(/^"(.*)"$/, '$1'), branchId: w.branchId ?? null })) as unknown as Prisma.InputJsonValue,

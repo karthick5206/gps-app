@@ -34,14 +34,15 @@ export interface FaceCheckResult {
   status: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 }
 
-const photoForm = (uris: string[]) => {
+const photoForm = (uris: string[], consent = false) => {
   const form = new FormData();
+  if (consent) form.append('consent', 'yes');
   uris.forEach((uri, i) => form.append('photos', { uri, type: 'image/jpeg', name: `face${i + 1}.jpg` } as unknown as Blob));
   return form;
 };
 
 export const faceApi = {
-  enrol: (token: string, uris: string[]) => uploadForm<{ status: FaceCheckResult['status'] }>('/face/enrol', photoForm(uris), token),
+  enrol: (token: string, uris: string[]) => uploadForm<{ status: FaceCheckResult['status'] }>('/face/enrol', photoForm(uris, true), token),
   check: (token: string, uris: string[]) => uploadForm<FaceCheckResult>('/face/check', photoForm(uris), token),
 };
 
@@ -58,6 +59,16 @@ export const CS = {
   cancel: 'Cancel',
   offsiteWaiting: 'Your Check In away from the work site waits for your admin',
   faceTitle: 'Face check',
+  consentTitle: 'Before you register your face',
+  consentPoints: [
+    'Your company uses face check to confirm it is really you at Check In.',
+    'We take 3 photos now and 2 quick photos at each Check In.',
+    'Your face is turned into a code on VeeTrax servers. It is not used for ads and not shared with anyone else.',
+    'Your company admin sees your registered photo and your Check In photos.',
+    'Your face data is deleted when you leave the company or when you ask your admin to remove it.',
+  ],
+  consentAgree: 'I agree, continue',
+  consentLater: 'Not now',
   faceEnrolTitle: 'Register your face',
   faceEnrolSteps: ['Look straight at the camera', 'Turn your head a little to the left', 'Turn your head a little to the right'],
   faceCheckSteps: ['Look straight at the camera', 'Now turn your head a little to one side'],

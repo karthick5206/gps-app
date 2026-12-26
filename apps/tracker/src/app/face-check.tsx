@@ -26,11 +26,13 @@ export default function FaceCheckScreen() {
   const [ready, setReady] = useState(false);
   const [shots, setShots] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
+  // Registration starts with a clear notice; nothing is taken until the person agrees.
+  const [agreed, setAgreed] = useState(!enrol);
   const gave = useRef(false);
 
   useEffect(() => {
-    if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
-  }, [permission]);
+    if (agreed && permission && !permission.granted && permission.canAskAgain) void requestPermission();
+  }, [permission, agreed]);
 
   useEffect(
     () => () => {
@@ -82,6 +84,22 @@ export default function FaceCheckScreen() {
     if (next.length >= steps.length) void send(next);
   };
 
+  if (!agreed) {
+    return (
+      <SafeAreaView style={[styles.dark, styles.consent]}>
+        <Text style={styles.title} accessibilityRole="header">{CS.consentTitle}</Text>
+        <View style={styles.points}>
+          {CS.consentPoints.map((p) => (
+            <Text key={p} style={styles.point}>{`•  ${p}`}</Text>
+          ))}
+        </View>
+        <View style={styles.bottom}>
+          <Button title={CS.consentAgree} onPress={() => setAgreed(true)} />
+          <Button title={CS.consentLater} variant="outline" onPress={() => finish(null)} />
+        </View>
+      </SafeAreaView>
+    );
+  }
   if (!permission) return <View style={styles.dark} />;
   if (!permission.granted) {
     return (
@@ -130,4 +148,7 @@ const styles = StyleSheet.create({
   oval: { width: 230, height: 300, borderRadius: 150, borderWidth: 3, borderColor: 'rgba(255,255,255,0.9)' },
   bottom: { alignSelf: 'stretch', gap: 12, padding: 24 },
   white: { color: '#ffffff', fontSize: 16, textAlign: 'center' },
+  consent: { justifyContent: 'center', padding: 24, gap: 20 },
+  points: { gap: 12 },
+  point: { color: '#ffffff', fontSize: 15, lineHeight: 22 },
 });

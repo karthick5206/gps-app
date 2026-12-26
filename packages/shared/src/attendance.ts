@@ -109,6 +109,15 @@ export interface AttendanceSettingsDto {
   offsiteCheckIn?: OffsiteCheckIn;
 }
 
+/** Master switch for face match. While false: FACE → NONE, BOTH → FINGERPRINT, and the web hides it. */
+export const FACE_MATCH_ON = true;
+/** The identity check that is really applied, with face match parked. */
+export function effectiveIdentityCheck(v: IdentityCheck | null | undefined): IdentityCheck {
+  const c = v ?? 'NONE';
+  if (FACE_MATCH_ON) return c;
+  return c === 'FACE' ? 'NONE' : c === 'BOTH' ? 'FINGERPRINT' : c;
+}
+
 export const FACE_ACTIONS = ['FLAG', 'BLOCK'] as const;
 export type FaceAction = (typeof FACE_ACTIONS)[number];
 export const PLACE_PROOFS = ['GPS', 'WIFI', 'QR'] as const;

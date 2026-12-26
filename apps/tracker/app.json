@@ -13,7 +13,7 @@
       "supportsTablet": false,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "Take your check-in selfie or video, if your employer asks for one, or a photo of a bill or place to save with its location.",
+        "NSCameraUsageDescription": "Take your check-in selfie, video or face check, if your employer asks for one, or a photo of a bill or place to save with its location.",
         "NSPhotoLibraryUsageDescription": "Choose a photo for your profile or a photo note.",
         "NSLocationWhenInUseUsageDescription": "Share this phone's location with your employer's VeeTrax fleet account while tracking is switched on, save the place where a photo note was taken and show your position."
       },
@@ -121,7 +121,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "VeeTrax Tracker uses the camera for your check-in selfie or video, if your employer asks for one, your profile photo, and photos of bills or places saved with their location.",
+          "cameraPermission": "VeeTrax Tracker uses the camera for your check-in selfie, video or face check, if your employer asks for one, a Check In QR code, your profile photo, and photos of bills or places saved with their location.",
           "microphonePermission": "VeeTrax Tracker records check-in videos without sound. It does not use the microphone.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": false
@@ -130,7 +130,7 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Take your check-in selfie or video if your employer asks for one, your profile photo, or a photo of a bill or place to save with its location.",
+          "cameraPermission": "Take your check-in selfie, video or face check if your employer asks for one, scan a Check In QR code, your profile photo, or a photo of a bill or place to save with its location.",
           "photosPermission": "Choose a photo for your profile or a photo note.",
           "microphonePermission": false
         }

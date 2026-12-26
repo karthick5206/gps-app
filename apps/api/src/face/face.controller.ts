@@ -62,8 +62,8 @@ export class FaceTrackerController {
 
   /** Multipart `photos` (3: straight, a little left, a little right). */
   @Public() @Post('enrol') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 5 } }) @UseInterceptors(PHOTOS(5))
-  async enrol(@Headers('authorization') authorization: string | undefined, @UploadedFiles() files: { buffer: Buffer }[] | undefined) {
-    return this.faces.phoneEnrol(await this.tracker.deviceOf(authorization), buffers(files));
+  async enrol(@Headers('authorization') authorization: string | undefined, @UploadedFiles() files: { buffer: Buffer }[] | undefined, @Body('consent') consent: string | undefined) {
+    return this.faces.phoneEnrol(await this.tracker.deviceOf(authorization), buffers(files), consent === 'yes');
   }
 
   /** Multipart `photos` (2: straight, then the head turned a little). Returns the ticket to send with the press. */

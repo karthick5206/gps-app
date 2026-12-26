@@ -80,7 +80,7 @@ export class FaceService {
     return read;
   }
 
-  private async saveProfile(companyId: string, objectId: string, read: FaceReading[], source: 'SELF' | 'ADMIN', userId: string | null) {
+  private async saveProfile(companyId: string, objectId: string, read: FaceReading[], source: 'SELF' | 'ADMIN', userId: string | null, note: string | null = null) {
     const id = randomUUID();
     const key = `profiles/${id}.jpg`;
     await mkdir(join(FACES_DIR, 'profiles'), { recursive: true });
@@ -95,16 +95,18 @@ export class FaceService {
     }
     if (source === 'ADMIN') await this.prisma.faceProfile.updateMany({ where: { objectId, status: 'APPROVED' }, data: { status: 'REPLACED' } });
     await this.prisma.faceProfile.create({
-      data: { id, companyId, objectId, status: source === 'ADMIN' ? 'APPROVED' : 'PENDING', source, embeddings: read.map((r) => r.code!.map((v) => Math.round(v * 1e6) / 1e6)), photoKey: key, decidedAt: source === 'ADMIN' ? new Date() : null, decidedById: userId },
+      data: { id, companyId, objectId, status: source === 'ADMIN' ? 'APPROVED' : 'PENDING', source, embeddings: read.map((r) => r.code!.map((v) => Math.round(v * 1e6) / 1e6)), photoKey: key, decidedAt: source === 'ADMIN' ? new Date() : null, decidedById: userId, note },
     });
   }
 
   // ───────────── Tracker ─────────────
 
-  async phoneEnrol(deviceId: string, photos: Buffer[]): Promise<{ status: FaceStatus }> {
+  async phoneEnrol(deviceId: string, photos: Buffer[], consent: boolean): Promise<{ status: FaceStatus }> {
+    // Store rules + DPDP: the person agrees on the phone before any face photo is kept.
+    if (!consent) throw new BadRequestException('Agree to the face check notice first');
     const c = await this.person(deviceId);
     const read = await this.readRegistration(photos);
-    await this.saveProfile(c.companyId, c.p.id, read, 'SELF', null);
+    await this.saveProfile(c.companyId, c.p.id, read, 'SELF', null, `Consent given on the phone ${new Date().toISOString()}`);
     await this.attendance.raiseFor(c.companyId, c.p, 'ATTENDANCE_REQUEST', 'Registered their face for Check In. Approve it in Staff attendance → Faces.').catch(() => undefined);
     return { status: await this.attendance.faceStatusOf(c.p.id) };
   }

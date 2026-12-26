@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PLACE_PROOFS, type AttendanceRowDto, type AttendanceSettingsDto, type FaceAction, type IdentityCheck, type OffsiteCheckIn, type PlaceProof, type PunchVia } from '@veetracer/shared';
+import { FACE_MATCH_ON, PLACE_PROOFS, type AttendanceRowDto, type AttendanceSettingsDto, type FaceAction, type IdentityCheck, type OffsiteCheckIn, type PlaceProof, type PunchVia } from '@veetracer/shared';
 import { CheckIcon, ExpandIcon, PlusIcon, QrCodeIcon, ScanFaceIcon, Trash2Icon, UploadIcon, XIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -50,8 +50,8 @@ export function CheckInSettings({ s, set, canEdit, branches }: { s: AttendanceSe
           <SelectContent>
             <SelectItem value="NONE">{t('None')}</SelectItem>
             <SelectItem value="FINGERPRINT">{t('Fingerprint')}</SelectItem>
-            <SelectItem value="FACE">{t('Face match')}</SelectItem>
-            <SelectItem value="BOTH">{t('Fingerprint and face')}</SelectItem>
+            {FACE_MATCH_ON && <SelectItem value="FACE">{t('Face match')}</SelectItem>}
+            {FACE_MATCH_ON && <SelectItem value="BOTH">{t('Fingerprint and face')}</SelectItem>}
           </SelectContent>
         </Select>
         {face && (
