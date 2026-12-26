@@ -15,7 +15,7 @@ import { api, errorMessage } from "@/lib/api";
 const COMPANY = "Vibhav Enterprise Solutions";
 const SUPPORT_PHONE = "94449 07658";
 const SUPPORT_EMAIL = "info@sasvatamobility.com";
-const UPDATED = "24 October 2026";
+const UPDATED = "27 December 2026";
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useTranslation();
@@ -192,6 +192,36 @@ export function PrivacyPage() {
               administrators and deleted after 90 days.
             </li>
             <li>
+              <b>Face check (only if your employer turns it on):</b> before you
+              register, the app shows what is collected and asks you to agree. You
+              take 3 face photos once, and 2 quick photos at each Check In. Our
+              server turns your face into a code (a list of numbers) to confirm it
+              is really you, and keeps one small photo so your employer&apos;s
+              attendance administrators can see it. Face data is used only for
+              attendance, never for advertising, and is not shared with anyone else.
+              It is not your phone&apos;s Face ID or face unlock.
+            </li>
+            <li>
+              <b>Fingerprint (only if your employer turns it on):</b> the app asks
+              the phone to confirm your fingerprint or screen lock before Check In.
+              The phone only tells the app yes or no. Your fingerprint never leaves
+              the phone.
+            </li>
+            <li>
+              <b>Office Wi-Fi name and Check In QR code:</b> if your employer uses
+              them to confirm you are at work, the name of the Wi-Fi your phone is
+              connected to (Android only) or the QR code you scan, sent only when you
+              tap Check In or Check Out.
+            </li>
+            <li>
+              <b>Field jobs (only if your employer uses them):</b> the job steps you
+              tap with time and place, photos you take as proof, the customer&apos;s
+              signature or code, and your notes. These go to your employer&apos;s
+              VeeTrax account. Customers of your employer may get a message with a
+              link that shows your location on the way to their job, only until you
+              arrive.
+            </li>
+            <li>
               <b>Device identifier:</b> the Android ID the phone gives this app,
               stored only as a one-way code, so the same phone can carry on
               tracking after the app is updated or reinstalled without a new
@@ -260,6 +290,11 @@ export function PrivacyPage() {
               default), then deleted automatically.
             </li>
             <li>Raw device data: 7 days. Encrypted backups: up to 100 days.</li>
+            <li>
+              Check-in selfies and Check In face photos: 90 days. Face
+              registration: until the employer removes it or deletes the person,
+              then deleted within 30 days.
+            </li>
             <li>Invoices: as long as tax law requires.</li>
             <li>
               Everything else: until you delete the device or the account.

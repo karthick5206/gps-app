@@ -1148,6 +1148,25 @@ export class AttendanceService {
     return rows.length;
   }
 
+  /**
+   * Face data follows the privacy policy: Check In face photos go after the same days as selfies, and a person's
+   * face registrations go 30 days after the person is deleted (a hard delete removes them at once by cascade).
+   */
+  async removeOldFaceData(now: number): Promise<number> {
+    const old = new Date(now - ATTENDANCE_SELFIE_KEEP_DAYS * 86_400_000);
+    const punches = await this.prisma.attendancePunch.findMany({ where: { photoKey: { not: null }, at: { lt: old } }, select: { id: true, photoKey: true }, take: 500 });
+    for (const p of punches) {
+      await unlink(join(FACES_DIR, p.photoKey!)).catch(() => undefined);
+      await this.prisma.attendancePunch.update({ where: { id: p.id }, data: { photoKey: null } });
+    }
+    const gone = await this.prisma.faceProfile.findMany({ where: { object: { deletedAt: { lt: new Date(now - 30 * 86_400_000) } } }, select: { id: true, photoKey: true }, take: 500 });
+    for (const g of gone) {
+      await unlink(join(FACES_DIR, g.photoKey)).catch(() => undefined);
+      await this.prisma.faceProfile.delete({ where: { id: g.id } });
+    }
+    return punches.length + gone.length;
+  }
+
   // ───────────── job ─────────────
 
   @Interval(60_000)
@@ -1165,6 +1184,7 @@ export class AttendanceService {
         if ((await this.redis.client.set(`vt:attendance:saved:${hour}`, '1', 'EX', 7200, 'NX')) === 'OK') {
           await this.saveFinishedDays(now);
           await this.removeOldSelfies(now);
+          await this.removeOldFaceData(now);
         }
       }
     } catch (error) {
