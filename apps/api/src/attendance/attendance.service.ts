@@ -47,8 +47,7 @@ import {
   type AttendanceRequestKind,
   type CompanyHolidayDto,
   type GeofenceGeometry,
-  type PhoneHolidaysDto,
-} from '@veetracer/shared';
+  type PhoneHolidaysDto, type IdentityCheck } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
@@ -276,6 +275,7 @@ export class AttendanceService {
       modeOverrides: Array.isArray(r.modeOverrides) ? (r.modeOverrides as unknown as AttendanceModeOverride[]) : [],
       checkInOpensMin: r.checkInOpensMin,
       overtimeApproval: r.overtimeApproval,
+      identityCheck: (r.identityCheck as IdentityCheck) ?? 'NONE',
     };
   }
 
@@ -322,6 +322,7 @@ export class AttendanceService {
       modeOverrides: (s.modeOverrides ?? before.modeOverrides ?? []).filter((o) => o.mode !== (s.attendanceMode ?? before.attendanceMode ?? 'AUTO') || o.branchIds.length || o.objectIds.length).map((o) => ({ mode: o.mode, branchIds: [...new Set(o.branchIds)], objectIds: [...new Set(o.objectIds)] })) as unknown as Prisma.InputJsonValue,
       checkInOpensMin: s.checkInOpensMin === undefined ? (before.checkInOpensMin ?? null) : s.checkInOpensMin,
       overtimeApproval: s.overtimeApproval ?? before.overtimeApproval ?? false,
+      identityCheck: s.identityCheck ?? before.identityCheck ?? 'NONE',
       updatedById: ctx.userId,
     };
     await this.prisma.attendanceSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
@@ -739,6 +740,7 @@ export class AttendanceService {
     const wfhSelfie = !!r.wfh && !r.selfieAt && c.now < zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz) && c.now >= zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - 60 * 60_000;
     return {
       enabled: true,
+      identityCheck: c.s.identityCheck ?? 'NONE',
       firstIn: r.firstIn,
       state: r.state,
       site: r.site,

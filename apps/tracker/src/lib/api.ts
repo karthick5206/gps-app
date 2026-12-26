@@ -119,6 +119,8 @@ export interface PhoneAttendance {
   workedMin?: number;
   /** Approved work from home today (the selfie is taken where the employee is); older servers send nothing. */
   wfh?: boolean;
+  /** v1.42: confirm it's the employee (fingerprint / screen lock) before Check In / Out. */
+  identityCheck?: 'NONE' | 'FINGERPRINT' | 'FACE' | 'BOTH';
   /** Approved leave today: the leave type's name, and the half for a half day. */
   leave?: string | null;
   leaveHalf?: 'FIRST' | 'SECOND' | null;

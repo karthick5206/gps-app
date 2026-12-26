@@ -2,7 +2,7 @@
   "expo": {
     "name": "VeeTrax Tracker",
     "slug": "veetrax-tracker",
-    "version": "1.9.2",
+    "version": "1.10.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "veetrax-tracker",
@@ -54,7 +54,7 @@
     },
     "android": {
       "package": "com.sasvata.veetrax.tracker",
-      "versionCode": 38,
+      "versionCode": 39,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0E5E57",
@@ -86,6 +86,12 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow VeeTrax Tracker to use Face ID to confirm it is you when you check in."
+        }
+      ],
       [
         "expo-splash-screen",
         {

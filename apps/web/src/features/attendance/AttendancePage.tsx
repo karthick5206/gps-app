@@ -976,6 +976,22 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
             </label>
           )}
         </div>
+        {/* Prove it's the employee before Check In / Out. Face match comes in a later release. */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{t('Identity check at Check In')}</span>
+            <span className="block text-xs text-muted-foreground">{t("Before Check In / Check Out the Tracker asks for the phone's fingerprint (or screen lock). Needs Tracker 1.10.0 or newer. Face match comes later.")}</span>
+          </span>
+          <Select value={s.identityCheck === 'FINGERPRINT' ? 'FINGERPRINT' : 'NONE'} onValueChange={(v) => set({ identityCheck: v as 'NONE' | 'FINGERPRINT' })} disabled={!canEdit}>
+            <SelectTrigger className="w-48" aria-label={t('Identity check at Check In')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="NONE">{t('None')}</SelectItem>
+              <SelectItem value="FINGERPRINT">{t('Fingerprint')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         {/* Work before the shift: counted as before, only when the admin approves it, or never (approve anyway on the day). */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
           <span className="min-w-0 flex-1">

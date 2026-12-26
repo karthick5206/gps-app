@@ -6,7 +6,9 @@ import * as Location from 'expo-location';
 import { Alert, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Appear, Body, Button, Card, Chip, Title } from '@/components/ui';
 import { api, ApiError, type PhoneAttendance } from '@/lib/api';
+import { confirmIdentity } from '@/lib/identity';
 import { getToken } from '@/lib/state';
+import { applyConfig } from '@/lib/tracking';
 import { S, serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 
@@ -93,6 +95,13 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
     try {
       const token = await getToken();
       if (!token) return;
+      if (a?.identityCheck === 'FINGERPRINT' || a?.identityCheck === 'BOTH') {
+        const who = await confirmIdentity(kind);
+        if (!who.ok) {
+          if (who.message) Alert.alert(kind === 'IN' ? S.checkInButton : S.checkOutButton, who.message);
+          return;
+        }
+      }
       let pos: { lat: number; lng: number; acc: number | null } | null = null;
       // Work from home / on tour: anywhere is fine, so a missing location is no reason to stop.
       const anywhere = !!a?.wfh || !!a?.tour;
@@ -113,6 +122,8 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         return;
       }
       setA(await api.punch(token, { kind, lat: pos?.lat ?? null, lng: pos?.lng ?? null, accuracyM: pos?.acc ?? null }));
+      // Field force / private modes: tracking starts (or stops) now, not at the next config refresh.
+      void api.me(token).then((me) => applyConfig(me.config)).catch(() => undefined);
     } catch (e) {
       Alert.alert(kind === 'IN' ? S.checkInButton : S.checkOutButton, message(e));
       void refresh();

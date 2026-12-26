@@ -4,3 +4,4 @@ ALTER TABLE "AttendanceSettings" ADD COLUMN "attendanceMode" TEXT NOT NULL DEFAU
 ALTER TABLE "AttendanceSettings" ADD COLUMN "modeOverrides" JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE "AttendanceSettings" ADD COLUMN "checkInOpensMin" INTEGER;
 ALTER TABLE "AttendanceSettings" ADD COLUMN "overtimeApproval" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "AttendanceSettings" ADD COLUMN "identityCheck" TEXT NOT NULL DEFAULT 'NONE';

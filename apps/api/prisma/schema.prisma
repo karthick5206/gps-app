@@ -1336,6 +1336,7 @@ model AttendanceSettings {
   modeOverrides      Json     @default("[]")
   checkInOpensMin    Int?
   overtimeApproval   Boolean  @default(false)
+  identityCheck      String   @default("NONE")
   requestPolicy      Json?
   updatedById        String?  @db.Uuid
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)

@@ -94,7 +94,12 @@ export interface AttendanceSettingsDto {
   checkInOpensMin?: number | null;
   /** Overtime counts only when the admin approves it (an approved on duty covering the time). Default off. */
   overtimeApproval?: boolean;
+  /** Prove it is the employee before Check In / Out (default NONE). FACE / BOTH need face match (later release). */
+  identityCheck?: IdentityCheck;
 }
+
+export const IDENTITY_CHECKS = ['NONE', 'FINGERPRINT', 'FACE', 'BOTH'] as const;
+export type IdentityCheck = (typeof IDENTITY_CHECKS)[number];
 
 /**
  * OFFICE: Check In / Check Out at the work site, no tracking. AUTO: automatic by the work site, tracking in working
@@ -310,6 +315,8 @@ export interface PhoneAttendanceDto {
   workedMin?: number;
   /** Approved work from home today: the selfie is taken where the employee is, not at a work site. */
   wfh?: boolean;
+  /** v1.42: ask for the phone's fingerprint / screen lock (FINGERPRINT, BOTH) before Check In / Out. */
+  identityCheck?: IdentityCheck;
   /** Approved leave today (name of the type), with the half for a half day. */
   leave?: string | null;
   leaveHalf?: LeaveHalf | null;
