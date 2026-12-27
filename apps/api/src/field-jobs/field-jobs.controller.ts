@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, StreamableFile, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-import { JOB_FIELD_TYPES, JOB_NOTIFY_CHANNELS, JOB_NOTIFY_STEPS, JOB_PRIORITIES, JOB_STATUSES, PROOF_MODES, type JobFieldType, type JobPriority, type JobStatus } from '@veetracer/shared';
+import { JOB_FIELD_TYPES, JOB_NOTIFY_CHANNELS, JOB_NOTIFY_STEPS, JOB_PRIORITIES, JOB_STATUSES, PROOF_MODES, type JobFieldType, type JobPriority, type JobStatus, JOB_PLAN_EVERY, type JobPlanEvery } from '@veetracer/shared';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
@@ -24,6 +24,21 @@ class ProofBody {
   @IsOptional() @IsIn(PROOF_MODES) signature?: (typeof PROOF_MODES)[number];
   @IsOptional() @IsIn(PROOF_MODES) customerOtp?: (typeof PROOF_MODES)[number];
   @IsOptional() @IsBoolean() mustBeOnSite?: boolean;
+  @IsOptional() @IsIn(['BLOCK', 'FLAG', 'OFF']) placeCheck?: 'BLOCK' | 'FLAG' | 'OFF';
+}
+
+class PlanBody {
+  @IsIn(JOB_PLAN_EVERY) every!: JobPlanEvery;
+  @IsString() @MaxLength(10) startDay!: string;
+  @IsOptional() @IsString() @MaxLength(10) endDay?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) name?: string | null;
+}
+
+class PlanUpdateBody {
+  @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsString() @MaxLength(10) endDay?: string | null;
+  @IsOptional() @IsUUID() assigneeId?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) name?: string | null;
 }
 
 class NotifyBody {
@@ -202,6 +217,26 @@ export class FieldJobsController {
   staff(@Auth() ctx: AuthContext, @Query('lat') lat?: string, @Query('lng') lng?: string) {
     const near = lat && lng && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? { lat: Number(lat), lng: Number(lng) } : undefined;
     return this.jobs.staff(ctx, near);
+  }
+
+  @Get('plans') @RequirePermission('jobs', 'view')
+  plans(@Auth() ctx: AuthContext) {
+    return this.jobs.plans(ctx);
+  }
+
+  @Put('plans/:id') @RequirePermission('jobs', 'edit')
+  updatePlan(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: PlanUpdateBody) {
+    return this.jobs.updatePlan(ctx, id, b);
+  }
+
+  @Delete('plans/:id') @RequirePermission('jobs', 'delete')
+  deletePlan(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.jobs.deletePlan(ctx, id);
+  }
+
+  @Post(':id/plan') @RequirePermission('jobs', 'create')
+  createPlan(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: PlanBody) {
+    return this.jobs.createPlan(ctx, id, b);
   }
 
   @Get('summary') @RequirePermission('jobs', 'view')

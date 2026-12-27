@@ -21,8 +21,12 @@ import {
   type JobStatus,
   type JobTypeDto,
   type ProofMode,
+  JOB_PLAN_EVERY,
+  JOB_PLAN_EVERY_LABELS,
+  planOccurrence,
+  type JobPlanEvery,
 } from '@veetracer/shared';
-import { CheckIcon, FileTextIcon, ImageOffIcon, MapPinIcon, PhoneIcon, PlusIcon, StarIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { CheckIcon, FileTextIcon, RepeatIcon, ImageOffIcon, MapPinIcon, PhoneIcon, PlusIcon, StarIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -338,6 +342,7 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
   const [reasonFor, setReasonFor] = useState<JobStatus | null>(null);
   const [reason, setReason] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [recurring, setRecurring] = useState(false);
   const status = useJobsMutation((v: { status: JobStatus; note?: string }) => jobsApi.status(jobId!, v.status, v.note));
   const remove = useJobsMutation(() => jobsApi.remove(jobId!));
   const j = job.data;
@@ -371,11 +376,19 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
             <Skeleton className="h-40" />
           ) : (
             <>
-              {j.status === 'COMPLETED' && (
-                <Button size="sm" variant="outline" onClick={() => downloadFile(`/jobs/${j.id}/report.pdf`, `Service-report-${j.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}>
-                  <FileTextIcon /> {t('Service report (PDF)')}
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {j.status === 'COMPLETED' && (
+                  <Button size="sm" variant="outline" onClick={() => downloadFile(`/jobs/${j.id}/report.pdf`, `Service-report-${j.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}>
+                    <FileTextIcon /> {t('Service report (PDF)')}
+                  </Button>
+                )}
+                {can('jobs', 'create') && (
+                  <Button size="sm" variant="outline" onClick={() => setRecurring(true)}>
+                    <RepeatIcon /> {t('Make it recurring')}
+                  </Button>
+                )}
+              </div>
+              <RecurringDialog job={recurring ? j : null} onClose={() => setRecurring(false)} />
               {canEdit && (
                 <div className="flex flex-wrap gap-2">
                   {j.status === 'PENDING_APPROVAL' && (
@@ -858,4 +871,65 @@ export const useOpenCount = (jobs: JobDto[]) => useMemo(() => jobs.filter((j) =>
 
 function distText(m: number): string {
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
+}
+
+/** "Make it recurring": the job is copied every week / month / quarter / half year / year (AMC, regular visits). */
+function RecurringDialog({ job, onClose }: { job: JobDto | null; onClose: () => void }) {
+  const { t } = useTranslation();
+  const [every, setEvery] = useState<JobPlanEvery>('MONTH');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const save = useJobsMutation((b: { every: JobPlanEvery; startDay: string; endDay: string | null }) => jobsApi.createPlan(job!.id, b));
+  useEffect(() => {
+    if (job) setStart(planOccurrence(job.day, every, 1));
+  }, [job, every]);
+  if (!job) return null;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t('Make it recurring')}</DialogTitle>
+          <DialogDescription>{t('A copy of this job, with the same customer, place, staff and time, is made {{days}} days before each date.', { days: 7 })}</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-3">
+          <Field label={t('How often')}>
+            <Select value={every} onValueChange={(v) => setEvery(v as JobPlanEvery)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {JOB_PLAN_EVERY.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {t(JOB_PLAN_EVERY_LABELS[e])}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label={t('First new visit')}>
+            <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+          </Field>
+          <Field label={t('Until (optional, e.g. contract end)')}>
+            <Input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} />
+          </Field>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            disabled={!start || save.isPending}
+            onClick={() =>
+              save.mutate(
+                { every, startDay: start, endDay: end || null },
+                { onSuccess: () => (toast.success(t('Recurring job saved. See Jobs → Recurring.')), onClose()), onError: (e) => toast.error(errorMessage(e)) },
+              )
+            }
+          >
+            {t('Save')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

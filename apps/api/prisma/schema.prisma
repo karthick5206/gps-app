@@ -5298,6 +5298,29 @@ model FieldJobType {
 }
 
 /// A job (work order) for one staff member (TrackedObject PERSON with a Tracker phone).
+/// Recurring jobs (AMC contracts, regular visits): a job copied every week / month / quarter / half year / year.
+model FieldJobPlan {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  sourceJobId String?  @db.Uuid
+  name        String
+  /// The job to copy: type, title, customer, place, time window, assignee, branch.
+  template    Json
+  /// WEEK / MONTH / QUARTER / HALF_YEAR / YEAR
+  every       String
+  startDay    String
+  endDay      String?
+  nextDay     String
+  jobsCreated Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([companyId])
+  @@index([isActive, nextDay])
+}
+
 model FieldJob {
   id                String    @id @default(uuid()) @db.Uuid
   companyId         String    @db.Uuid
@@ -5342,6 +5365,8 @@ model FieldJob {
   /// Metres from the job place when Arrived / Completed was recorded (null = no job pin or no phone GPS).
   arrivedDistM      Int?
   completedDistM    Int?
+  /// Made by a recurring plan (AMC / regular visit).
+  planId            String?   @db.Uuid
   /// Customer tracking / feedback link token (random, url-safe) and the rating they gave.
   shareToken        String?   @unique
   rating            Int?

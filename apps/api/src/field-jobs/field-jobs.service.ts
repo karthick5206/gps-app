@@ -12,7 +12,12 @@ import {
   JOB_RADIUS_MAX_M,
   JOB_RADIUS_MIN_M,
   JOB_STATUSES,
+  JOB_PLAN_AHEAD_DAYS,
+  JOB_PLAN_EVERY,
   JOB_TOO_FAST_SEC,
+  planOccurrence,
+  type JobPlanDto,
+  type JobPlanEvery,
   jobDistanceM,
   jobNumber,
   jobPlaceRadiusM,
@@ -58,6 +63,8 @@ export const FIELD_JOBS_DIR = join(APP_ROOT, 'var', 'field-jobs');
 const OTP_TTL_MS = 30 * 60_000;
 const OTP_MAX_TRIES = 5;
 const ARRIVE_EVERY_MS = 60_000;
+/** Recurring jobs are checked every hour. */
+const PLAN_EVERY_MS = 60 * 60_000;
 /** A live position older than this is not used for arrival. */
 const ARRIVE_FIX_MAX_AGE_MS = 10 * 60_000;
 const TRACK_LINK_HOURS = 4;
@@ -166,6 +173,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('FieldJobs');
   private readonly webUrl = loadEnv().webUrl.replace(/\/+$/, '');
   private timer: NodeJS.Timeout | null = null;
+  private planTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -181,10 +189,14 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     if (process.env.NODE_ENV === 'test' || process.env.FIELD_JOBS_ARRIVAL === 'off') return;
     this.timer = setInterval(() => void this.arrivalSweep().catch((e: Error) => this.logger.warn(`Arrival check failed: ${e.message}`)), ARRIVE_EVERY_MS);
     this.timer.unref?.();
+    this.planTimer = setInterval(() => void this.planSweep().catch((e: Error) => this.logger.warn(`Recurring jobs failed: ${e.message}`)), PLAN_EVERY_MS);
+    this.planTimer.unref?.();
+    setTimeout(() => void this.planSweep().catch(() => undefined), 60_000).unref?.();
   }
 
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.planTimer) clearInterval(this.planTimer);
   }
 
   // ───────────── settings ─────────────
@@ -1136,6 +1148,131 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const p = await this.requirePhone(deviceId);
     await this.phoneJob(p, jobId);
     return this.photoFile(p.companyId, jobId, photoId, thumb);
+  }
+
+  // ───────────── recurring jobs (AMC / regular visits) ─────────────
+
+  async plans(ctx: AuthContext): Promise<JobPlanDto[]> {
+    const rows = await this.prisma.fieldJobPlan.findMany({ where: { companyId: ctx.companyId }, orderBy: [{ isActive: 'desc' }, { nextDay: 'asc' }], take: 2000 });
+    const tpl = rows.map((r) => r.template as Record<string, string | null>);
+    const ids = (k: string) => [...new Set(tpl.map((t) => t[k]).filter((x): x is string => !!x))];
+    const [types, customers, people] = await Promise.all([
+      this.prisma.fieldJobType.findMany({ where: { id: { in: ids('typeId') } }, select: { id: true, name: true } }),
+      this.prisma.fieldCustomer.findMany({ where: { id: { in: ids('customerId') } }, select: { id: true, name: true } }),
+      this.prisma.trackedObject.findMany({ where: { id: { in: ids('assigneeId') } }, select: { id: true, name: true } }),
+    ]);
+    const name = (list: { id: string; name: string }[], id: string | null | undefined) => (id ? (list.find((x) => x.id === id)?.name ?? null) : null);
+    return rows.map((r, i) => ({
+      id: r.id,
+      name: r.name,
+      every: r.every as JobPlanEvery,
+      startDay: r.startDay,
+      endDay: r.endDay,
+      nextDay: r.nextDay,
+      jobsCreated: r.jobsCreated,
+      isActive: r.isActive,
+      title: tpl[i].title ?? r.name,
+      typeName: name(types, tpl[i].typeId),
+      customerName: name(customers, tpl[i].customerId),
+      assigneeId: tpl[i].assigneeId ?? null,
+      assigneeName: name(people, tpl[i].assigneeId),
+      finished: !!r.endDay && r.nextDay > r.endDay,
+    }));
+  }
+
+  /** "Make it recurring": copies the job's details into a plan; the first new job is on startDay. */
+  async createPlan(ctx: AuthContext, jobId: string, b: { every: JobPlanEvery; startDay: string; endDay?: string | null; name?: string | null }): Promise<JobPlanDto[]> {
+    const job = await this.prisma.fieldJob.findFirst({ where: { AND: [this.scopeWhere(ctx), { id: jobId }] } });
+    if (!job) throw new NotFoundException('Job not found');
+    if (!JOB_PLAN_EVERY.includes(b.every)) throw new BadRequestException('Choose how often');
+    if (!isDayKey(b.startDay)) throw new BadRequestException('Choose the first date');
+    if (b.endDay && (!isDayKey(b.endDay) || b.endDay < b.startDay)) throw new BadRequestException('The end date must be after the first date');
+    const template = { typeId: job.typeId, title: job.title, description: job.description, priority: job.priority, customerId: job.customerId, contactName: job.contactName, contactMobile: job.contactMobile, contactEmail: job.contactEmail, address: job.address, lat: job.lat, lng: job.lng, radiusM: job.radiusM, windowFrom: job.windowFrom, windowTo: job.windowTo, assigneeId: job.assigneeId, branchId: job.branchId };
+    const plan = await this.prisma.fieldJobPlan.create({ data: { companyId: ctx.companyId, sourceJobId: job.id, name: text(b.name, 120) ?? job.title, template: template as Prisma.InputJsonValue, every: b.every, startDay: b.startDay, endDay: b.endDay || null, nextDay: b.startDay, createdById: ctx.userId } });
+    await this.audit.record(ctx, { action: 'CREATE', entity: 'FieldJobPlan', entityId: plan.id, after: { name: plan.name, every: plan.every, startDay: plan.startDay, endDay: plan.endDay } });
+    await this.runPlan(plan.id).catch((e: Error) => this.logger.warn(`Plan ${plan.id}: ${e.message}`));
+    return this.plans(ctx);
+  }
+
+  async updatePlan(ctx: AuthContext, id: string, b: { isActive?: boolean; endDay?: string | null; assigneeId?: string | null; name?: string | null }): Promise<JobPlanDto[]> {
+    const plan = await this.prisma.fieldJobPlan.findFirst({ where: { id, companyId: ctx.companyId } });
+    if (!plan) throw new NotFoundException('Recurring job not found');
+    const data: Prisma.FieldJobPlanUpdateInput = {};
+    if (b.isActive !== undefined) data.isActive = b.isActive;
+    if (b.name !== undefined) data.name = text(b.name, 120) ?? plan.name;
+    if (b.endDay !== undefined) {
+      if (b.endDay && (!isDayKey(b.endDay) || b.endDay < plan.startDay)) throw new BadRequestException('The end date must be after the first date');
+      data.endDay = b.endDay || null;
+    }
+    if (b.assigneeId !== undefined) {
+      const who = b.assigneeId ? await this.person(ctx.companyId, b.assigneeId) : null;
+      data.template = { ...(plan.template as Record<string, unknown>), assigneeId: who?.id ?? null } as Prisma.InputJsonValue;
+    }
+    await this.prisma.fieldJobPlan.update({ where: { id }, data });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'FieldJobPlan', entityId: id, after: { ...b } });
+    return this.plans(ctx);
+  }
+
+  /** Stops the plan; jobs it already made stay. */
+  async deletePlan(ctx: AuthContext, id: string): Promise<JobPlanDto[]> {
+    const plan = await this.prisma.fieldJobPlan.findFirst({ where: { id, companyId: ctx.companyId } });
+    if (!plan) throw new NotFoundException('Recurring job not found');
+    await this.prisma.fieldJobPlan.delete({ where: { id } });
+    await this.audit.record(ctx, { action: 'DELETE', entity: 'FieldJobPlan', entityId: id, before: { name: plan.name, every: plan.every } });
+    return this.plans(ctx);
+  }
+
+  /** Hourly: makes the jobs of active plans that fall within the next JOB_PLAN_AHEAD_DAYS days. */
+  async planSweep(): Promise<number> {
+    if (this.redis) {
+      const got = await this.redis.client.set('fieldjobs:plan-lock', '1', 'PX', PLAN_EVERY_MS - 60_000, 'NX');
+      if (!got) return 0;
+    }
+    const horizon = addDays(new Date().toISOString().slice(0, 10), JOB_PLAN_AHEAD_DAYS + 1);
+    const due = await this.prisma.fieldJobPlan.findMany({ where: { isActive: true, nextDay: { lte: horizon } }, select: { id: true }, take: 2000 });
+    let n = 0;
+    for (const p of due) n += await this.runPlan(p.id).catch((e: Error) => (this.logger.warn(`Plan ${p.id}: ${e.message}`), 0));
+    return n;
+  }
+
+  private async runPlan(id: string): Promise<number> {
+    const plan = await this.prisma.fieldJobPlan.findUnique({ where: { id } });
+    if (!plan || !plan.isActive) return 0;
+    const tz = await this.tz(plan.companyId);
+    const last = addDays(localDayKey(Date.now(), tz), JOB_PLAN_AHEAD_DAYS);
+    const tpl = plan.template as Record<string, unknown>;
+    let k = plan.jobsCreated;
+    let day = plan.nextDay;
+    let made = 0;
+    while (day <= last && (!plan.endDay || day <= plan.endDay) && made < 12) {
+      const type = await this.prisma.fieldJobType.findFirst({ where: { id: String(tpl.typeId), companyId: plan.companyId }, select: { id: true } });
+      if (!type) {
+        await this.prisma.fieldJobPlan.update({ where: { id }, data: { isActive: false } });
+        this.logger.warn(`Plan ${id} paused: its job type was removed`);
+        return made;
+      }
+      const assigneeId = typeof tpl.assigneeId === 'string' && (await this.prisma.trackedObject.findFirst({ where: { id: tpl.assigneeId, companyId: plan.companyId, isActive: true }, select: { id: true } })) ? tpl.assigneeId : null;
+      const status: JobStatus = assigneeId ? 'ASSIGNED' : 'UNASSIGNED';
+      const nextK = k + 1;
+      const nextDay = planOccurrence(plan.startDay, plan.every as JobPlanEvery, nextK);
+      const row = await this.prisma.$transaction(async (tx) => {
+        // Claim this occurrence first so two servers never make it twice.
+        const claimed = await tx.fieldJobPlan.updateMany({ where: { id, jobsCreated: k }, data: { jobsCreated: nextK, nextDay } });
+        if (!claimed.count) return null;
+        const number = await this.nextNumber(tx, plan.companyId);
+        const s = (key: string) => (typeof tpl[key] === 'string' ? (tpl[key] as string) : null);
+        const num = (key: string) => (typeof tpl[key] === 'number' ? (tpl[key] as number) : null);
+        return tx.fieldJob.create({
+          data: { companyId: plan.companyId, branchId: s('branchId'), number, typeId: type.id, customerId: s('customerId'), title: s('title') ?? plan.name, description: s('description'), priority: s('priority') ?? 'NORMAL', contactName: s('contactName'), contactMobile: s('contactMobile'), contactEmail: s('contactEmail'), address: s('address'), lat: num('lat'), lng: num('lng'), radiusM: num('radiusM') ?? JOB_RADIUS_DEFAULT_M, day, windowFrom: num('windowFrom'), windowTo: num('windowTo'), assigneeId, planId: id, status, events: { create: { status, auto: true, note: `Recurring: ${plan.name}` } } },
+        });
+      });
+      if (!row) return made;
+      if (assigneeId) await this.afterStatus(row.id, 'ASSIGNED').catch(() => undefined);
+      made++;
+      k = nextK;
+      day = nextDay;
+    }
+    return made;
   }
 
   // ───────────── reports ─────────────

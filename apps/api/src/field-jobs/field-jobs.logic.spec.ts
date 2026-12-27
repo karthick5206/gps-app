@@ -1,3 +1,4 @@
+import { planOccurrence } from '@veetracer/shared';
 import { checkJobFields, cleanJobAnswers, jobNumber, missingProof, type JobFieldDef } from '@veetracer/shared';
 import { canMove, customerText, fieldsOf, notifyOf, proofOf } from './field-jobs.logic';
 
@@ -59,5 +60,14 @@ describe('field jobs rules', () => {
     expect(jobNumber('SRV', 42)).toBe('SRV-0042');
     expect(customerText('ON_THE_WAY', { company: 'Acme', staff: 'Ravi', job: 'JOB-0001', link: 'https://x/share/t' })).toBe('Acme: Ravi is on the way for JOB-0001. Track: https://x/share/t');
     expect(customerText('COMPLETED', { company: 'Acme', staff: 'Ravi', job: 'JOB-0001', link: null })).toBe('Acme: JOB-0001 is completed by Ravi. Thank you.');
+  });
+
+  it('spaces recurring jobs without drifting off the start day', () => {
+    expect(planOccurrence('2026-01-31', 'MONTH', 1)).toBe('2026-02-28');
+    expect(planOccurrence('2026-01-31', 'MONTH', 2)).toBe('2026-03-31');
+    expect(planOccurrence('2026-01-15', 'QUARTER', 3)).toBe('2026-10-15');
+    expect(planOccurrence('2026-12-27', 'WEEK', 1)).toBe('2027-01-03');
+    expect(planOccurrence('2024-02-29', 'YEAR', 1)).toBe('2025-02-28');
+    expect(planOccurrence('2026-06-30', 'HALF_YEAR', 1)).toBe('2026-12-30');
   });
 });

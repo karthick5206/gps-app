@@ -1,6 +1,6 @@
-import { JOB_PRIORITY_LABELS, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
+import { JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
 import maplibregl from 'maplibre-gl';
-import { BriefcaseIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
+import { BriefcaseIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -22,10 +22,10 @@ import { useBasemap } from '@/features/geofences/map/use-basemap';
 import { getReportTimeZone, todayInZone } from '@/features/reports/report-time';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { jobsApi, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
+import { jobsApi, useJobPlans, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
 import { CustomerDialog, JobDetailSheet, JobFormDialog, JobStatusBadge, JobTypeDialog, windowText } from './JobDialogs';
 
-type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'summary' | 'settings';
+type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'recurring' | 'summary' | 'settings';
 const addDays = (day: string, n: number) => {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -68,6 +68,7 @@ export function JobsPage() {
           <TabsTrigger value="map">{t('Map')}</TabsTrigger>
           <TabsTrigger value="customers">{t('Customers')}</TabsTrigger>
           <TabsTrigger value="types">{t('Job types')}</TabsTrigger>
+          <TabsTrigger value="recurring">{t('Recurring')}</TabsTrigger>
           <TabsTrigger value="summary">{t('Summary')}</TabsTrigger>
           {can('jobs', 'edit') && <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>}
         </TabsList>
@@ -77,6 +78,7 @@ export function JobsPage() {
       {tab === 'map' && <JobsMap from={from} to={to} onOpen={setOpenJob} />}
       {tab === 'customers' && <CustomersTab />}
       {tab === 'types' && <TypesTab />}
+      {tab === 'recurring' && <RecurringTab />}
       {tab === 'summary' && <SummaryTab from={from} to={to} />}
       {tab === 'settings' && <SettingsTab />}
       <JobDetailSheet jobId={openJob} onOpenChange={(o) => !o && setOpenJob(null)} onEdit={(j) => setEditJob(j)} />
@@ -501,6 +503,103 @@ function CustomersTab() {
         destructive
         pending={remove.isPending}
         onConfirm={() => del && remove.mutate(del.id, { onSuccess: () => setDel(null), onError: (e) => toast.error(errorMessage(e)) })}
+      />
+    </div>
+  );
+}
+
+function RecurringTab() {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const plans = useJobPlans();
+  const staff = useJobStaff(null);
+  const [del, setDel] = useState<JobPlanDto | null>(null);
+  const update = useJobsMutation((v: { id: string; b: { isActive?: boolean; endDay?: string | null; assigneeId?: string | null } }) => jobsApi.updatePlan(v.id, v.b));
+  const remove = useJobsMutation((id: string) => jobsApi.deletePlan(id));
+  const rows = plans.data ?? [];
+  const fail = (e: unknown) => toast.error(errorMessage(e));
+  if (plans.isLoading) return <Skeleton className="h-40" />;
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">{t('AMC contracts and regular visits. To add one, open a job and press Make it recurring. Each job is made 7 days before its date.')}</p>
+      {rows.length === 0 ? (
+        <EmptyState icon={RepeatIcon} title={t('No recurring jobs yet')} description={t('Open a job and press Make it recurring.')} />
+      ) : (
+        <Card className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Job')}</TableHead>
+                <TableHead>{t('Customer')}</TableHead>
+                <TableHead>{t('How often')}</TableHead>
+                <TableHead>{t('Next')}</TableHead>
+                <TableHead>{t('Until')}</TableHead>
+                <TableHead>{t('Staff')}</TableHead>
+                <TableHead className="text-right">{t('Made')}</TableHead>
+                <TableHead>{t('On')}</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((p) => (
+                <TableRow key={p.id} className={cn(!p.isActive && 'opacity-60')}>
+                  <TableCell>
+                    <div className="font-medium">{p.name}</div>
+                    <div className="text-xs text-muted-foreground">{p.typeName ?? '—'}</div>
+                  </TableCell>
+                  <TableCell>{p.customerName ?? '—'}</TableCell>
+                  <TableCell>{t(JOB_PLAN_EVERY_LABELS[p.every])}</TableCell>
+                  <TableCell className="whitespace-nowrap">{p.finished ? <Badge variant="muted">{t('Finished')}</Badge> : p.nextDay}</TableCell>
+                  <TableCell>
+                    {can('jobs', 'edit') ? (
+                      <Input type="date" value={p.endDay ?? ''} min={p.startDay} className="h-8 w-36" onChange={(e) => update.mutate({ id: p.id, b: { endDay: e.target.value || null } }, { onError: fail })} aria-label={t('Until')} />
+                    ) : (
+                      (p.endDay ?? '—')
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {can('jobs', 'edit') ? (
+                      <Select value={p.assigneeId ?? 'none'} onValueChange={(v) => update.mutate({ id: p.id, b: { assigneeId: v === 'none' ? null : v } }, { onError: fail })}>
+                        <SelectTrigger className="h-8 w-40">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">{t('Not assigned')}</SelectItem>
+                          {(staff.data ?? []).map((s) => (
+                            <SelectItem key={s.objectId} value={s.objectId}>
+                              {s.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      (p.assigneeName ?? t('Not assigned'))
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{p.jobsCreated}</TableCell>
+                  <TableCell>
+                    <Switch checked={p.isActive} disabled={!can('jobs', 'edit')} onCheckedChange={(v) => update.mutate({ id: p.id, b: { isActive: v } }, { onError: fail })} aria-label={t('On')} />
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {can('jobs', 'delete') && (
+                      <Button size="icon" variant="ghost" aria-label={t('Remove')} onClick={() => setDel(p)}>
+                        <Trash2Icon />
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+      <ConfirmDialog
+        open={!!del}
+        onOpenChange={(o) => !o && setDel(null)}
+        title={t('Stop this recurring job?')}
+        description={t('No more jobs will be made. Jobs already made stay.')}
+        confirmLabel={t('Stop')}
+        onConfirm={() => del && remove.mutate(del.id, { onSuccess: () => setDel(null), onError: fail })}
       />
     </div>
   );

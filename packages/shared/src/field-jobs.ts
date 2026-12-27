@@ -300,6 +300,44 @@ export interface JobStaffDto {
   suggested?: boolean;
 }
 
+/** Recurring jobs (AMC contracts, regular visits). */
+export const JOB_PLAN_EVERY = ['WEEK', 'MONTH', 'QUARTER', 'HALF_YEAR', 'YEAR'] as const;
+export type JobPlanEvery = (typeof JOB_PLAN_EVERY)[number];
+export const JOB_PLAN_EVERY_LABELS: Record<JobPlanEvery, string> = { WEEK: 'Every week', MONTH: 'Every month', QUARTER: 'Every 3 months', HALF_YEAR: 'Every 6 months', YEAR: 'Every year' };
+/** Jobs of a plan are made this many days before their date, so staff and customers see them in time. */
+export const JOB_PLAN_AHEAD_DAYS = 7;
+
+/** The k-th date of a plan (k = 0 is the start), keeping the start's day of the month (31 → the month's last day). */
+export function planOccurrence(startDay: string, every: JobPlanEvery, k: number): string {
+  const [y, m, d] = startDay.split('-').map(Number);
+  if (every === 'WEEK') {
+    const t = new Date(Date.UTC(y, m - 1, d + 7 * k));
+    return t.toISOString().slice(0, 10);
+  }
+  const months = { MONTH: 1, QUARTER: 3, HALF_YEAR: 6, YEAR: 12 }[every] * k;
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+export interface JobPlanDto {
+  id: string;
+  name: string;
+  every: JobPlanEvery;
+  startDay: string;
+  endDay: string | null;
+  nextDay: string;
+  jobsCreated: number;
+  isActive: boolean;
+  title: string;
+  typeName: string | null;
+  customerName: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  /** The plan has run past its end date. */
+  finished: boolean;
+}
+
 /** Phone: the employee's jobs (GET /tracker/v1/jobs). */
 export interface PhoneJobsDto {
   /** The company has field jobs. */

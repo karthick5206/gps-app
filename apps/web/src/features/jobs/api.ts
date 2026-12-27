@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JobCustomerDto, JobDetailDto, JobListDto, JobSettingsDto, JobStaffDto, JobStatus, JobTypeDto } from '@veetracer/shared';
+import type { JobCustomerDto, JobDetailDto, JobListDto, JobPlanDto, JobPlanEvery, JobSettingsDto, JobStaffDto, JobStatus, JobTypeDto } from '@veetracer/shared';
 import { api, type QueryParams } from '@/lib/api';
 
 /** Every field-jobs query starts with this key, so one invalidation refreshes the page. */
@@ -80,6 +80,13 @@ export const jobsApi = {
   deleteCustomer: (id: string) => api.delete<{ ok: true }>(`/jobs/customers/${id}`),
   importCustomers: (rows: unknown[], commit: boolean) => api.post<{ rows: { row: number; name: string; action: 'NEW' | 'UPDATE' | 'ERROR'; error?: string }[]; created: number; updated: number }>('/jobs/customers/import', { rows, commit }),
   saveSettings: (b: JobSettingsDto) => api.put<JobSettingsDto>('/jobs/settings', b),
+  createPlan: (jobId: string, b: { every: JobPlanEvery; startDay: string; endDay?: string | null; name?: string | null }) => api.post<JobPlanDto[]>(`/jobs/${jobId}/plan`, b),
+  updatePlan: (id: string, b: { isActive?: boolean; endDay?: string | null; assigneeId?: string | null; name?: string | null }) => api.put<JobPlanDto[]>(`/jobs/plans/${id}`, b),
+  deletePlan: (id: string) => api.delete<JobPlanDto[]>(`/jobs/plans/${id}`),
 };
+
+export function useJobPlans() {
+  return useQuery({ queryKey: [JOBS_KEY, 'plans'], queryFn: ({ signal }) => api.get<JobPlanDto[]>('/jobs/plans', undefined, signal) });
+}
 
 export const jobPhotoPath = (jobId: string, photoId: string, size: 'thumb' | 'full' = 'thumb') => `/jobs/${jobId}/photos/${photoId}${size === 'thumb' ? '?size=thumb' : ''}`;
