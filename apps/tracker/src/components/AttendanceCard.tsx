@@ -269,11 +269,18 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   const shiftLen = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? (a.shiftEndMin - a.shiftStartMin + 1440) % 1440 || 1440 : 0;
   const progress = a.firstIn && shiftLen && a.workedMin !== undefined ? { worked: a.workedMin, total: shiftLen, pct: Math.min(1, a.workedMin / shiftLen) } : null;
   const now =
-    a.state === 'INSIDE' ? { long: S.stateInside, dot: '#86efac' } : a.state === 'OUT' ? { long: S.stateOut, dot: '#fcd34d' } : a.state === 'NO_SIGNAL' ? { long: S.stateNoSignal, dot: '#cbd5e1' } : null;
+    a.state === 'INSIDE' ? { long: a.site ? S.insideSite(a.site) : S.stateInside, dot: '#86efac' } : a.state === 'OUT' ? { long: S.outsideNow, dot: '#fcd34d' } : a.state === 'NO_SIGNAL' ? { long: S.stateNoSignal, dot: '#cbd5e1' } : null;
   const heroBg = a.wfh ? WFH_BG : a.tour ? TOUR_BG : c.primary;
-  const big = a.firstIn ? S.inSince(time(a.firstIn)) : a.wfh ? S.wfhCardTitle : a.tour ? S.onTourToday : S.notInYet;
+  // One short line each: when they came (or left), then how much is done and how much is left.
+  const big = a.firstIn ? (checkedOut ? S.checkedOutAt(time(a.lastOut!)) : S.atWorkSince(time(a.firstIn))) : a.wfh ? S.wfhCardTitle : a.tour ? S.onTourToday : S.notInYet;
   const sub = a.firstIn
-    ? [progress ? S.workedSoFar(hm(progress.worked)) : null, checkedOut ? S.checkedOutAt(time(a.lastOut!)) : a.site].filter(Boolean).join(' · ')
+    ? progress
+      ? checkedOut
+        ? S.workedToday(hm(progress.worked))
+        : progress.worked >= progress.total
+          ? S.fullDayDone(hm(progress.worked))
+          : S.doneToGo(hm(progress.worked), hm(progress.total - progress.worked))
+      : (a.site ?? '')
     : a.wfh
       ? S.wfhCardBody
       : a.tour
@@ -305,7 +312,6 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
             <View style={[styles.fill, { width: `${Math.round(progress.pct * 100)}%`, backgroundColor: progress.pct >= 1 ? '#86efac' : '#ffffff' }]} />
           </View>
         ) : null}
-        {progress ? <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf(hm(progress.worked), hm(progress.total))}</Text> : null}
         {before ? (
           <>
             <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />

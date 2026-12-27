@@ -49,7 +49,7 @@ import { calendarDays, change, daysIn, employeeStats, employeeSummary, MAX_PERIO
 import { DaySpanChart, HoursChart, LateByWeekday, StatusSplit, TimeAway, TrendCharts, type ChartFormat } from './EmployeeCharts';
 import { RequestPolicySettings, RequestsTab } from './RequestsTab';
 import { HolidaysTab, NoticesTab } from './StaffNoticesTab';
-import { CheckInSettings, FacesTab, PunchList } from './CheckInParts';
+import { FacesTab, PersonCheckSettings, PlaceProofSettings, PunchList } from './CheckInParts';
 import { FACE_MATCH_ON } from '@veetracer/shared';
 
 const STATUS: Record<AttendanceStatus, { label: string; cls: string }> = {
@@ -791,12 +791,10 @@ function ModeSettings({ s, set, canEdit, staff, branches }: { s: AttendanceSetti
     const others = overrides.filter((o) => o.mode !== mode).map((o) => ({ ...o, branchIds: o.branchIds.filter((x) => !next.branchIds.includes(x)), objectIds: o.objectIds.filter((x) => !next.objectIds.includes(x)) }));
     set({ modeOverrides: [...others, next].filter((o) => o.branchIds.length || o.objectIds.length) });
   };
+  const automatic = company === 'AUTO' || company === 'AUTO_PRIVATE';
+  const buttons = !automatic || !!s.checkInButtons;
   return (
-    <div className="space-y-3 border-t pt-4">
-      <div>
-        <span className="block font-medium">{t('How attendance is taken')}</span>
-        <span className="block text-xs text-muted-foreground">{t('Choose for the whole company; some branches or people can have a different way below.')}</span>
-      </div>
+    <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
         {ATTENDANCE_MODES.map((m) => (
           <button key={m} type="button" disabled={!canEdit} onClick={() => set({ attendanceMode: m })} className={cn('rounded-md border p-3 text-left text-sm transition-colors', company === m ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-muted/50', !canEdit && 'cursor-default')} aria-pressed={company === m}>
@@ -805,15 +803,58 @@ function ModeSettings({ s, set, canEdit, staff, branches }: { s: AttendanceSetti
           </button>
         ))}
       </div>
-      {ATTENDANCE_MODES.filter((m) => m !== company).map((m) => (
-        <div key={m} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
-          <span className="text-sm font-medium sm:col-span-2">{t('Use "{{mode}}" for', { mode: t(MODE_TEXT[m].title) })}</span>
-          <MultiSelect id={`mode-${m}-b`} value={of(m).branchIds} onChange={(branchIds) => setOf(m, { branchIds })} options={branches.options} loading={branches.loading} disabled={!canEdit} placeholder={t('Branches')} />
-          <MultiSelect id={`mode-${m}-p`} value={of(m).objectIds} onChange={(objectIds) => setOf(m, { objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('People')} />
+      {automatic && (
+        <label className="flex items-center justify-between gap-3 rounded-md bg-muted/40 p-3 text-sm">
+          <span>
+            <span className="block font-medium">{t('Also give staff Check In / Check Out buttons')}</span>
+            <span className="block text-xs text-muted-foreground">{t('Needed for fingerprint, face check, Wi-Fi and QR. Automatic check-in stays on as a backup.')}</span>
+          </span>
+          <Switch checked={!!s.checkInButtons} onCheckedChange={(checkInButtons) => set({ checkInButtons })} disabled={!canEdit} aria-label={t('Also give staff Check In / Check Out buttons')} />
+        </label>
+      )}
+      {buttons && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/40 p-3 text-sm">
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{t('Check In button opens')}</span>
+            <span className="block text-xs text-muted-foreground">{t('Empty = any time.')}</span>
+          </span>
+          <span className="flex items-center gap-2">
+            <Input id="att-opens" type="number" min={0} max={240} className="w-20" value={s.checkInOpensMin ?? ''} placeholder="—" onChange={(e) => set({ checkInOpensMin: e.target.value === '' ? null : Math.max(0, Math.min(240, Math.round(Number(e.target.value) || 0))) })} disabled={!canEdit} aria-label={t('Check In opens (minutes before the shift)')} />
+            <span className="text-muted-foreground">{t('min before the shift')}</span>
+          </span>
         </div>
-      ))}
-      <p className="text-xs text-muted-foreground">{t('Office and Field force use the Check In / Check Out buttons (Tracker 1.9 or later). Tracking changes on the phone within a few minutes.')}</p>
+      )}
+      <details className="rounded-md border p-3 text-sm" open={overrides.length > 0}>
+        <summary className="cursor-pointer font-medium">{t('Some branches or people work differently')}</summary>
+        <div className="mt-3 space-y-2">
+          {ATTENDANCE_MODES.filter((m) => m !== company).map((m) => (
+            <div key={m} className="grid gap-2 rounded-md border p-3 sm:grid-cols-2">
+              <span className="text-sm font-medium sm:col-span-2">{t('Use "{{mode}}" for', { mode: t(MODE_TEXT[m].title) })}</span>
+              <MultiSelect id={`mode-${m}-b`} value={of(m).branchIds} onChange={(branchIds) => setOf(m, { branchIds })} options={branches.options} loading={branches.loading} disabled={!canEdit} placeholder={t('Branches')} />
+              <MultiSelect id={`mode-${m}-p`} value={of(m).objectIds} onChange={(objectIds) => setOf(m, { objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('People')} />
+            </div>
+          ))}
+        </div>
+      </details>
     </div>
+  );
+}
+
+/** One numbered question on the settings page. */
+function Step({ n, title, hint, children }: { n: number; title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 border-t pt-5 first:border-t-0 first:pt-0" aria-labelledby={`att-step-${n}`}>
+      <div className="flex items-start gap-3">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground" aria-hidden>
+          {n}
+        </span>
+        <div className="min-w-0">
+          <h3 id={`att-step-${n}`} className="font-semibold">{title}</h3>
+          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        </div>
+      </div>
+      <div className="ps-10">{children}</div>
+    </section>
   );
 }
 
@@ -845,118 +886,117 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
   const set = (p: Partial<AttendanceSettingsDto>) => setS({ ...s, ...p });
   const setShift = (id: string, p: Partial<AttendanceShiftDto>) => set({ shifts: s.shifts.map((x) => (x.id === id ? { ...x, ...p } : x)) });
   const addShift = () => set({ shifts: [...s.shifts, { id: crypto.randomUUID(), name: '', days: s.days, startMin: s.startMin, endMin: s.endMin, branchIds: [], objectIds: [] }] });
+  const automatic = (s.attendanceMode ?? 'AUTO') === 'AUTO' || (s.attendanceMode ?? 'AUTO') === 'AUTO_PRIVATE';
   return (
-    <Card className="max-w-2xl space-y-4 p-4">
-      <label className="flex items-center justify-between gap-3">
+    <Card className="max-w-2xl space-y-5 p-4">
+      <label className="flex items-center justify-between gap-3 rounded-md bg-muted/40 p-3">
         <span>
-          <span className="block font-medium">{t('Attendance on')}</span>
-          <span className="block text-xs text-muted-foreground">{t('Staff check in and out automatically when they enter and leave a work site.')}</span>
+          <span className="block font-medium">{t('Staff attendance is on')}</span>
+          <span className="block text-xs text-muted-foreground">{t('Switch off to stop taking attendance for everyone.')}</span>
         </span>
-        <Switch checked={s.enabled} onCheckedChange={(enabled) => set({ enabled })} disabled={!canEdit} />
+        <Switch checked={s.enabled} onCheckedChange={(enabled) => set({ enabled })} disabled={!canEdit} aria-label={t('Staff attendance is on')} />
       </label>
-      <Field label={t('Work sites (geofences)')} htmlFor="att-sites" hint={t('Draw them in Geofences first and give each one its branch.')}>
-        <MultiSelect id="att-sites" value={s.geofenceIds} onChange={(geofenceIds) => set({ geofenceIds })} options={geofences.options} loading={geofences.loading} disabled={!canEdit} placeholder={t('Choose geofences')} />
-      </Field>
-      <Field label={t('Staff (optional)')} htmlFor="att-staff" hint={t('Leave empty to include every person tracked by phone or ID card.')}>
-        <MultiSelect id="att-staff" value={s.objectIds} onChange={(objectIds) => set({ objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('All staff')} />
-      </Field>
-      <ModeSettings s={s} set={set} canEdit={canEdit} staff={staff} branches={branches} />
-      <label className="flex items-center justify-between gap-3">
-        <span>
-          <span className="block font-medium">{t('Count work sites of every branch')}</span>
-          <span className="block text-xs text-muted-foreground">{t('On: being at any of your work sites counts as worked, e.g. a day at another branch or a meeting at head office. Off: staff count only at their own branch.')}</span>
-        </span>
-        <Switch checked={s.otherBranchSites !== false} onCheckedChange={(otherBranchSites) => set({ otherBranchSites })} disabled={!canEdit} aria-label={t('Count work sites of every branch')} />
-      </label>
-      {s.otherBranchSites === false && (
-        <Field label={t('Staff who can attend at any branch')} htmlFor="att-any" hint={t('Optional. Everyone else counts only at their own branch.')}>
-          <MultiSelect id="att-any" value={s.anyBranchObjectIds} onChange={(anyBranchObjectIds) => set({ anyBranchObjectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('Nobody')} />
-        </Field>
-      )}
 
-      <label className="flex items-center justify-between gap-3 border-t pt-4">
-        <span>
-          <span className="block font-medium">{t('Selfie at check-in')}</span>
-          <span className="block text-xs text-muted-foreground">{t('Staff are asked for a selfie in the Tracker app when they reach their work site. It is kept for 90 days. A missing selfie is flagged and does not change the status. Needs Tracker 1.3.5 or later.')}</span>
-        </span>
-        <Switch checked={s.selfieRequired} onCheckedChange={(selfieRequired) => set({ selfieRequired })} disabled={!canEdit} aria-label={t('Selfie at check-in')} />
-      </label>
-      {s.selfieRequired && (
-        <Field label={t('Check-in proof')} htmlFor="att-proof" hint={t(PROOF_HINT[s.checkInProof ?? 'PHOTO'])}>
-          <Select value={s.checkInProof ?? 'PHOTO'} onValueChange={(v) => set({ checkInProof: v as CheckInProof })} disabled={!canEdit}>
-            <SelectTrigger id="att-proof" className="w-64">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CHECK_IN_PROOFS.map((p) => (
-                <SelectItem key={p} value={p}>
-                  {t(PROOF_LABEL[p])}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
+      <Step n={1} title={t('How do staff mark attendance?')} hint={t('Pick one for the whole company.')}>
+        <ModeSettings s={s} set={set} canEdit={canEdit} staff={staff} branches={branches} />
+      </Step>
 
-      <label className="flex items-center justify-between gap-3 border-t pt-4">
-        <span>
-          <span className="block font-medium">{t('Check In / Check Out buttons in the Tracker app')}</span>
-          <span className="block text-xs text-muted-foreground">{t('Staff can press Check In and Check Out themselves. The buttons work only inside a work site (anywhere on an approved work-from-home or on-tour day). Automatic check-in from the work site stays on as a backup. Needs Tracker 1.9 or later.')}</span>
-        </span>
-        <Switch checked={!!s.checkInButtons} onCheckedChange={(checkInButtons) => set({ checkInButtons })} disabled={!canEdit} aria-label={t('Check In / Check Out buttons in the Tracker app')} />
-      </label>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium">{t('Check In opens')}</span>
-          <span className="block text-xs text-muted-foreground">{t('Before this, the Check In button says when it opens. Empty = any time.')}</span>
-        </span>
-        <span className="flex items-center gap-2">
-          <Input id="att-opens" type="number" min={0} max={240} className="w-20" value={s.checkInOpensMin ?? ''} placeholder="—" onChange={(e) => set({ checkInOpensMin: e.target.value === '' ? null : Math.max(0, Math.min(240, Math.round(Number(e.target.value) || 0))) })} disabled={!canEdit} aria-label={t('Check In opens (minutes before the shift)')} />
-          <span className="text-sm text-muted-foreground">{t('min before the shift')}</span>
-        </span>
-      </div>
-
-      <RequestPolicySettings value={s.requests} onChange={(requests) => set({ requests })} disabled={!canEdit} />
-
-      <div className="space-y-3 border-t pt-4">
-        <h3 className="font-medium">{t('Default shift')}</h3>
-        <p className="text-xs text-muted-foreground">{t('For everyone not on one of the shifts below.')}</p>
-        <div className="space-y-1.5">
-          <span className="text-sm font-medium">{t('Working days')}</span>
-          <DayPicker days={s.days} disabled={!canEdit} onChange={(days) => set({ days })} />
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Field label={t('Start')} htmlFor="att-start">
-            <Input id="att-start" type="time" className="w-32" value={formatMinutes(s.startMin)} onChange={(e) => set({ startMin: toMin(e.target.value) })} disabled={!canEdit} />
+      <Step n={2} title={t('Where is work, and who is covered?')}>
+        <div className="space-y-3">
+          <Field label={t('Work sites')} htmlFor="att-sites" hint={t('Draw them in Geofences first and give each one its branch.')}>
+            <MultiSelect id="att-sites" value={s.geofenceIds} onChange={(geofenceIds) => set({ geofenceIds })} options={geofences.options} loading={geofences.loading} disabled={!canEdit} placeholder={t('Choose geofences')} />
           </Field>
-          <Field label={t('End')} htmlFor="att-end">
-            <Input id="att-end" type="time" className="w-32" value={formatMinutes(s.endMin)} onChange={(e) => set({ endMin: toMin(e.target.value) })} disabled={!canEdit} />
+          <Field label={t('Staff')} htmlFor="att-staff" hint={t('Leave empty to include every person tracked by phone or ID card.')}>
+            <MultiSelect id="att-staff" value={s.objectIds} onChange={(objectIds) => set({ objectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('All staff')} />
           </Field>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            <span>
+              <span className="block font-medium">{t("Any branch's work site counts")}</span>
+              <span className="block text-xs text-muted-foreground">{t('Off: staff count only at their own branch.')}</span>
+            </span>
+            <Switch checked={s.otherBranchSites !== false} onCheckedChange={(otherBranchSites) => set({ otherBranchSites })} disabled={!canEdit} aria-label={t("Any branch's work site counts")} />
+          </label>
+          {s.otherBranchSites === false && (
+            <Field label={t('Staff who can attend at any branch')} htmlFor="att-any" hint={t('Optional. Everyone else counts only at their own branch.')}>
+              <MultiSelect id="att-any" value={s.anyBranchObjectIds} onChange={(anyBranchObjectIds) => set({ anyBranchObjectIds })} options={staff.options} loading={staff.loading} disabled={!canEdit} placeholder={t('Nobody')} />
+            </Field>
+          )}
         </div>
-      </div>
+      </Step>
 
-      <div className="space-y-3 border-t pt-4">
-        <h3 className="font-medium">{t('Other shifts')}</h3>
-        {s.shifts.map((shift) => (
-          <ShiftCard company={{ breakMin: s.breakMin ?? 45, travelMaxMin: s.travelMaxMin ?? 120 }} key={shift.id} shift={shift} canEdit={canEdit} branches={branches} staff={staff} onChange={(p) => setShift(shift.id, p)} onRemove={() => set({ shifts: s.shifts.filter((x) => x.id !== shift.id) })} />
-        ))}
-        {canEdit && (
-          <Button variant="outline" onClick={addShift}>
-            <PlusIcon /> {t('Add shift')}
-          </Button>
-        )}
-      </div>
+      <Step n={3} title={t("How do we know they're at work?")} hint={t('When staff press Check In. Tick one or more; any one is enough.')}>
+        <PlaceProofSettings s={s} set={set} canEdit={canEdit} branches={branches} />
+      </Step>
 
-      <div className="space-y-3 border-t pt-4">
-        <h3 className="font-medium">{t('Rules')}</h3>
-        <div className="flex flex-wrap items-start gap-3">
-          <NumberField id="att-grace" label={t('Grace (min)')} hint={me.user.isSuperAdmin ? undefined : t('Set by Super Admin')} value={s.graceMin} max={180} onChange={(graceMin) => set({ graceMin })} disabled={!canEdit || !me.user.isSuperAdmin} />
-          <NumberField id="att-short" label={t('Short exit (min)')} hint={t('Shorter exits count as inside, with no alert')} value={s.shortExitMin} max={60} onChange={(shortExitMin) => set({ shortExitMin })} disabled={!canEdit} />
-          <NumberField id="att-signal" label={t('No signal after (min)')} hint={t('15 at least. No data for this long is not counted as worked')} value={s.noSignalMin} max={240} onChange={(noSignalMin) => set({ noSignalMin })} disabled={!canEdit} />
-          <NumberField id="att-half" label={t('Half day from (hours)')} hint={t('Less than this is absent')} value={s.halfDayMin} max={24} scale={60} step={0.5} onChange={(halfDayMin) => set({ halfDayMin })} disabled={!canEdit} />
-          <NumberField id="att-full" label={t('Full day from (hours)')} value={s.fullDayMin} max={24} scale={60} step={0.5} onChange={(fullDayMin) => set({ fullDayMin })} disabled={!canEdit} />
-          <NumberField id="att-rem" label={t('Still out alert (min)')} hint={t('0 = no second alert')} value={s.outReminderMin} max={720} onChange={(outReminderMin) => set({ outReminderMin })} disabled={!canEdit} />
-        </div>
+      <Step n={4} title={t("How do we know it's really them?")} hint={t('Pick one.')}>
+        <PersonCheckSettings
+          s={s}
+          set={set}
+          canEdit={canEdit}
+          usesButtons={!automatic || !!s.checkInButtons}
+          onButtons={() => set({ checkInButtons: true })}
+          selfieExtra={
+          <Field label={t('Check-in proof')} htmlFor="att-proof" hint={t(PROOF_HINT[s.checkInProof ?? 'PHOTO'])}>
+            <Select value={s.checkInProof ?? 'PHOTO'} onValueChange={(v) => set({ checkInProof: v as CheckInProof })} disabled={!canEdit}>
+              <SelectTrigger id="att-proof" className="w-64">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CHECK_IN_PROOFS.map((p) => (
+                  <SelectItem key={p} value={p}>
+                    {t(PROOF_LABEL[p])}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+            }
+        />
+      </Step>
+
+      <Step n={5} title={t('Working hours')}>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <span className="text-sm font-medium">{t('Working days')}</span>
+            <DayPicker days={s.days} disabled={!canEdit} onChange={(days) => set({ days })} />
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Field label={t('Start')} htmlFor="att-start">
+              <Input id="att-start" type="time" className="w-32" value={formatMinutes(s.startMin)} onChange={(e) => set({ startMin: toMin(e.target.value) })} disabled={!canEdit} />
+            </Field>
+            <Field label={t('End')} htmlFor="att-end">
+              <Input id="att-end" type="time" className="w-32" value={formatMinutes(s.endMin)} onChange={(e) => set({ endMin: toMin(e.target.value) })} disabled={!canEdit} />
+            </Field>
+          </div>
+          <div className="flex flex-wrap items-start gap-3">
+            <NumberField id="att-grace" label={t('Late after (min)')} hint={me.user.isSuperAdmin ? undefined : t('Set by Super Admin')} value={s.graceMin} max={180} onChange={(graceMin) => set({ graceMin })} disabled={!canEdit || !me.user.isSuperAdmin} />
+            <NumberField id="att-half" label={t('Half day from (hours)')} hint={t('Less than this is absent')} value={s.halfDayMin} max={24} scale={60} step={0.5} onChange={(halfDayMin) => set({ halfDayMin })} disabled={!canEdit} />
+            <NumberField id="att-full" label={t('Full day from (hours)')} value={s.fullDayMin} max={24} scale={60} step={0.5} onChange={(fullDayMin) => set({ fullDayMin })} disabled={!canEdit} />
+          </div>
+          <div className="space-y-3 rounded-md border p-3">
+            <h4 className="text-sm font-medium">{t('Other shifts (for some branches or people)')}</h4>
+            {s.shifts.map((shift) => (
+              <ShiftCard company={{ breakMin: s.breakMin ?? 45, travelMaxMin: s.travelMaxMin ?? 120 }} key={shift.id} shift={shift} canEdit={canEdit} branches={branches} staff={staff} onChange={(p) => setShift(shift.id, p)} onRemove={() => set({ shifts: s.shifts.filter((x) => x.id !== shift.id) })} />
+            ))}
+            {canEdit && (
+              <Button variant="outline" onClick={addShift}>
+                <PlusIcon /> {t('Add shift')}
+              </Button>
+            )}
+          </div>
+    
+            </div>
+      </Step>
+
+      <details className="rounded-md border p-3">
+        <summary className="cursor-pointer font-semibold">{t('More rules')}<span className="ms-2 text-xs font-normal text-muted-foreground">{t('requests, overtime, early work, breaks, privacy hours, alerts')}</span></summary>
+        <div className="mt-4 space-y-3">
+          <RequestPolicySettings value={s.requests} onChange={(requests) => set({ requests })} disabled={!canEdit} />
+          <div className="flex flex-wrap items-start gap-3">
+            <NumberField id="att-short" label={t('Short exit (min)')} hint={t('Shorter exits count as inside, with no alert')} value={s.shortExitMin} max={60} onChange={(shortExitMin) => set({ shortExitMin })} disabled={!canEdit} />
+            <NumberField id="att-signal" label={t('No signal after (min)')} hint={t('15 at least. No data for this long is not counted as worked')} value={s.noSignalMin} max={240} onChange={(noSignalMin) => set({ noSignalMin })} disabled={!canEdit} />
+            <NumberField id="att-rem" label={t('Still out alert (min)')} hint={t('0 = no second alert')} value={s.outReminderMin} max={720} onChange={(outReminderMin) => set({ outReminderMin })} disabled={!canEdit} />
+          </div>
         {/* Overtime: the company decides whether it counts at all, and from how many minutes past the shift end. */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
           <span className="min-w-0 flex-1">
@@ -981,8 +1021,6 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
             </label>
           )}
         </div>
-        {/* Identity check (fingerprint / face / both), what proves the work site, Check In away from it. */}
-        <CheckInSettings s={s} set={set} canEdit={canEdit} branches={branches} />
         {/* Work before the shift: counted as before, only when the admin approves it, or never (approve anyway on the day). */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
           <span className="min-w-0 flex-1">
@@ -1038,13 +1076,17 @@ function SettingsTab({ canEdit }: { canEdit: boolean }) {
           )}
           <Switch checked={!!s.trackWorkHoursOnly} onCheckedChange={(trackWorkHoursOnly) => set({ trackWorkHoursOnly })} disabled={!canEdit} aria-label={t('Track staff phones only during work hours')} />
         </div>
-      </div>
-      <p className="text-xs text-muted-foreground">{t('Alerts: "Staff not arrived" after start + grace, "Staff absent" at the end of the shift, "Staff left work site" when someone is out during the shift for longer than a short exit, and "Staff still out" after the time above. Choose who gets them in Alert Settings.')}</p>
+          <p className="text-xs text-muted-foreground">{t('Alerts: "Staff not arrived" after start + grace, "Staff absent" at the end of the shift, "Staff left work site" when someone is out during the shift for longer than a short exit, and "Staff still out" after the time above. Choose who gets them in Alert Settings.')}</p>
+        </div>
+      </details>
+
       {error && <p className="text-sm text-destructive">{t(error)}</p>}
       {canEdit && (
-        <Button onClick={() => save.mutate(s)} disabled={!!error || save.isPending}>
-          {save.isPending && <Spinner />} {t('Save')}
-        </Button>
+        <div className="sticky bottom-0 -mx-4 -mb-4 flex justify-end border-t bg-card p-3">
+          <Button onClick={() => save.mutate(s)} disabled={!!error || save.isPending}>
+            {save.isPending && <Spinner />} {t('Save')}
+          </Button>
+        </div>
       )}
     </Card>
   );

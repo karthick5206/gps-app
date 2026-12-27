@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FACE_MATCH_ON, PLACE_PROOFS, type AttendanceRowDto, type AttendanceSettingsDto, type FaceAction, type IdentityCheck, type OffsiteCheckIn, type PlaceProof, type PunchVia } from '@veetracer/shared';
 import { CheckIcon, ExpandIcon, PlusIcon, QrCodeIcon, ScanFaceIcon, Trash2Icon, UploadIcon, XIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
@@ -12,141 +12,162 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import { named, useEntityOptions } from '@/features/masters/use-options';
 import { api, errorMessage, fetchBlob } from '@/lib/api';
 
 type Opt = { options: { value: string; label: string }[]; loading: boolean };
 
 const PROOF_LABEL: Record<PlaceProof, { title: string; hint: string }> = {
-  GPS: { title: 'GPS at the work site', hint: 'The phone is inside one of the work sites.' },
-  WIFI: { title: 'Office Wi-Fi', hint: 'The phone is connected to the office Wi-Fi (Android).' },
-  QR: { title: 'QR code at the office', hint: 'Staff scan the code on the office screen. It changes every 30 seconds.' },
+  GPS: { title: 'Inside the work site (GPS)', hint: 'The phone is inside one of the work sites in ②.' },
+  WIFI: { title: 'Connected to the office Wi-Fi', hint: 'Android phones only. iPhones use GPS or the QR code.' },
+  QR: { title: 'Scan the QR code at the office', hint: 'A code on an office screen that changes every 30 seconds, so a photo of it stops working.' },
 };
 
-/** Settings: identity check (fingerprint / face / both), what proves the work site, Check In away from it. */
-export function CheckInSettings({ s, set, canEdit, branches }: { s: AttendanceSettingsDto; set: (p: Partial<AttendanceSettingsDto>) => void; canEdit: boolean; branches: Opt }) {
+/** ③ How do we know they're at work: GPS / office Wi-Fi / QR (any one is enough), and Check In from elsewhere. */
+export function PlaceProofSettings({ s, set, canEdit, branches }: { s: AttendanceSettingsDto; set: (p: Partial<AttendanceSettingsDto>) => void; canEdit: boolean; branches: Opt }) {
   const { t } = useTranslation();
   const [qrOpen, setQrOpen] = useState(false);
   const proofs = s.placeProof?.length ? s.placeProof : (['GPS'] as PlaceProof[]);
   const wifi = s.officeWifi ?? [];
-  const face = s.identityCheck === 'FACE' || s.identityCheck === 'BOTH';
   const toggle = (p: PlaceProof, on: boolean) => {
     const next = on ? [...new Set([...proofs, p])] : proofs.filter((x) => x !== p);
     if (next.length) set({ placeProof: next });
   };
   return (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium">{t('Identity check at Check In')}</span>
-          <span className="block text-xs text-muted-foreground">
-            {t("Before Check In / Check Out the Tracker asks for the phone's fingerprint (or screen lock), a face check against the approved face, or both. Needs Tracker 1.10.0 or newer.")}
-          </span>
-        </span>
-        <Select value={s.identityCheck ?? 'NONE'} onValueChange={(v) => set({ identityCheck: v as IdentityCheck })} disabled={!canEdit}>
-          <SelectTrigger className="w-48" aria-label={t('Identity check at Check In')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="NONE">{t('None')}</SelectItem>
-            <SelectItem value="FINGERPRINT">{t('Fingerprint')}</SelectItem>
-            {FACE_MATCH_ON && <SelectItem value="FACE">{t('Face match')}</SelectItem>}
-            {FACE_MATCH_ON && <SelectItem value="BOTH">{t('Fingerprint and face')}</SelectItem>}
-          </SelectContent>
-        </Select>
-        {face && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <span className="min-w-0 flex-1 text-sm">
-              {t('When the face does not match')}
-              <span className="block text-xs text-muted-foreground">{t('Staff register their face once in the Tracker (3 photos); you approve it under Faces. Face data stays on our server and is deleted when you remove it.')}</span>
-            </span>
-            <Select value={s.faceAction ?? 'FLAG'} onValueChange={(v) => set({ faceAction: v as FaceAction })} disabled={!canEdit}>
-              <SelectTrigger className="w-48" aria-label={t('When the face does not match')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="FLAG">{t('Accept and mark the day')}</SelectItem>
-                <SelectItem value="BLOCK">{t('Refuse the Check In')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
-      <div className="space-y-3 rounded-md border p-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">{t('What proves the work site at Check In')}</span>
-            <span className="block text-xs text-muted-foreground">{t('For Check In / Check Out buttons (Office mode). Any one ticked way is enough.')}</span>
-          </span>
-          {proofs.includes('QR') && (
-            <Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
-              <QrCodeIcon /> {t('Show the Check In QR')}
-            </Button>
-          )}
-        </div>
-        <div className="grid gap-2 sm:grid-cols-3">
-          {PLACE_PROOFS.map((p) => (
-            <label key={p} className="flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm">
+    <div className="space-y-3">
+      <div className="space-y-2">
+        {PLACE_PROOFS.map((p) => (
+          <div key={p} className={cn('rounded-md border p-3', proofs.includes(p) && 'border-primary/60 bg-primary/5')}>
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
               <Checkbox checked={proofs.includes(p)} onCheckedChange={(v) => toggle(p, v === true)} disabled={!canEdit || (proofs.length === 1 && proofs.includes(p))} className="mt-0.5" />
-              <span>
+              <span className="min-w-0 flex-1">
                 <span className="block font-medium">{t(PROOF_LABEL[p].title)}</span>
                 <span className="block text-xs text-muted-foreground">{t(PROOF_LABEL[p].hint)}</span>
               </span>
             </label>
-          ))}
-        </div>
-        {proofs.includes('WIFI') && (
-          <div className="space-y-2">
-            <div className="text-sm font-medium">{t('Office Wi-Fi names')}</div>
-            {wifi.map((w, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-2">
-                <Input className="w-56" value={w.name} maxLength={64} placeholder={t('Wi-Fi name')} aria-label={t('Wi-Fi name')} disabled={!canEdit} onChange={(e) => set({ officeWifi: wifi.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-                <Select value={w.branchId ?? '__any__'} onValueChange={(v) => set({ officeWifi: wifi.map((x, j) => (j === i ? { ...x, branchId: v === '__any__' ? null : v } : x)) })} disabled={!canEdit}>
-                  <SelectTrigger className="w-48" aria-label={t('Branch')}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__any__">{t('Any branch')}</SelectItem>
-                    {branches.options.map((b) => (
-                      <SelectItem key={b.value} value={b.value}>
-                        {b.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {canEdit && (
-                  <Button size="icon" variant="ghost" aria-label={t('Remove')} onClick={() => set({ officeWifi: wifi.filter((_, j) => j !== i) })}>
-                    <Trash2Icon />
+            {p === 'WIFI' && proofs.includes('WIFI') && (
+              <div className="mt-3 space-y-2 border-t pt-3 ps-7">
+                {wifi.length === 0 && <p className="text-xs text-warning-fg">{t('Add the name of your office Wi-Fi, exactly as phones show it.')}</p>}
+                {wifi.map((w, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-2">
+                    <Input className="w-56" value={w.name} maxLength={64} placeholder={t('Wi-Fi name')} aria-label={t('Wi-Fi name')} disabled={!canEdit} onChange={(e) => set({ officeWifi: wifi.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                    <Select value={w.branchId ?? '__any__'} onValueChange={(v) => set({ officeWifi: wifi.map((x, j) => (j === i ? { ...x, branchId: v === '__any__' ? null : v } : x)) })} disabled={!canEdit}>
+                      <SelectTrigger className="w-44" aria-label={t('Branch')}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__any__">{t('Any branch')}</SelectItem>
+                        {branches.options.map((b) => (
+                          <SelectItem key={b.value} value={b.value}>
+                            {b.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {canEdit && (
+                      <Button size="icon" variant="ghost" aria-label={t('Remove')} onClick={() => set({ officeWifi: wifi.filter((_, j) => j !== i) })}>
+                        <Trash2Icon />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                {canEdit && wifi.length < 20 && (
+                  <Button size="sm" variant="outline" onClick={() => set({ officeWifi: [...wifi, { name: '', branchId: null }] })}>
+                    <PlusIcon /> {t('Add Wi-Fi')}
                   </Button>
                 )}
               </div>
-            ))}
-            {canEdit && wifi.length < 20 && (
-              <Button size="sm" variant="outline" onClick={() => set({ officeWifi: [...wifi, { name: '', branchId: null }] })}>
-                <PlusIcon /> {t('Add Wi-Fi')}
-              </Button>
             )}
-            <p className="text-xs text-muted-foreground">{t('iPhones cannot report the Wi-Fi name to apps; they use GPS or the QR code.')}</p>
+            {p === 'QR' && proofs.includes('QR') && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3 ps-7">
+                <Button size="sm" variant="outline" onClick={() => setQrOpen(true)}>
+                  <QrCodeIcon /> {t('Show the Check In QR')}
+                </Button>
+                <span className="text-xs text-muted-foreground">{t('Open it on a screen or tablet at the office entrance.')}</span>
+              </div>
+            )}
           </div>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-          <span className="min-w-0 flex-1 text-sm">
-            {t('Check In away from the work site')}
-            <span className="block text-xs text-muted-foreground">{t('With approval, staff can send a Check In from elsewhere with a reason. It counts once you approve it on the day.')}</span>
-          </span>
-          <Select value={s.offsiteCheckIn ?? 'APPROVAL'} onValueChange={(v) => set({ offsiteCheckIn: v as OffsiteCheckIn })} disabled={!canEdit}>
-            <SelectTrigger className="w-48" aria-label={t('Check In away from the work site')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="APPROVAL">{t('Send for approval')}</SelectItem>
-              <SelectItem value="BLOCK">{t('Not allowed')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/40 p-3">
+        <span className="min-w-0 flex-1 text-sm">
+          <span className="block font-medium">{t('If they press Check In somewhere else')}</span>
+          <span className="block text-xs text-muted-foreground">{t('With approval, staff give a reason and the Check In counts once you approve it.')}</span>
+        </span>
+        <Select value={s.offsiteCheckIn ?? 'APPROVAL'} onValueChange={(v) => set({ offsiteCheckIn: v as OffsiteCheckIn })} disabled={!canEdit}>
+          <SelectTrigger className="w-48" aria-label={t('If they press Check In somewhere else')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="APPROVAL">{t('Ask me to approve')}</SelectItem>
+            <SelectItem value="BLOCK">{t("Don't allow")}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
       {qrOpen && <QrScreen branches={branches} onClose={() => setQrOpen(false)} />}
-    </>
+    </div>
+  );
+}
+
+type PersonCheck = 'NONE' | 'SELFIE' | IdentityCheck;
+const PERSON_CHECKS: { value: PersonCheck; title: string; hint: string; face?: boolean }[] = [
+  { value: 'NONE', title: 'Nothing', hint: 'Only the place is checked.' },
+  { value: 'SELFIE', title: 'Selfie photo', hint: 'Staff take a photo when they arrive. You look at it; nothing is compared.' },
+  { value: 'FINGERPRINT', title: 'Fingerprint', hint: "The phone checks the fingerprint (or screen lock) at Check In. Nothing leaves the phone." },
+  { value: 'FACE', title: 'Face check', hint: 'At Check In the face is compared with the face you approved. Staff agree to it in the app first.', face: true },
+  { value: 'BOTH', title: 'Fingerprint and face check', hint: 'Both of the above at every Check In.', face: true },
+];
+
+/** ④ How do we know it's really them: one choice (selfie, fingerprint, face, both) so they never stack. */
+export function PersonCheckSettings({ s, set, canEdit, selfieExtra, usesButtons, onButtons }: { s: AttendanceSettingsDto; set: (p: Partial<AttendanceSettingsDto>) => void; canEdit: boolean; selfieExtra: ReactNode; usesButtons: boolean; onButtons: () => void }) {
+  const { t } = useTranslation();
+  const id = s.identityCheck ?? 'NONE';
+  const current: PersonCheck = id !== 'NONE' ? id : s.selfieRequired ? 'SELFIE' : 'NONE';
+  const choose = (c: PersonCheck) => (c === 'SELFIE' ? set({ identityCheck: 'NONE', selfieRequired: true }) : set({ identityCheck: c as IdentityCheck, selfieRequired: false }));
+  const atButtons = current === 'FINGERPRINT' || current === 'FACE' || current === 'BOTH';
+  return (
+    <div className="space-y-2" role="radiogroup" aria-label={t("How do we know it's really them?")}>
+      {PERSON_CHECKS.filter((c) => FACE_MATCH_ON || !c.face).map((c) => (
+        <div key={c.value} className={cn('rounded-md border p-3', current === c.value && 'border-primary/60 bg-primary/5')}>
+          <label className="flex cursor-pointer items-start gap-3 text-sm">
+            <input type="radio" name="person-check" className="mt-1 accent-primary" checked={current === c.value} onChange={() => choose(c.value)} disabled={!canEdit} />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{t(c.title)}</span>
+              <span className="block text-xs text-muted-foreground">{t(c.hint)}</span>
+            </span>
+          </label>
+          {current === c.value && c.value === 'SELFIE' && <div className="mt-3 border-t pt-3 ps-7">{selfieExtra}</div>}
+          {current === c.value && c.face && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t pt-3 ps-7">
+              <span className="min-w-0 flex-1 text-sm">
+                {t("If the face doesn't match")}
+                <span className="block text-xs text-muted-foreground">{t('Faces are registered in the Tracker (3 photos) or by you, and approved in the Faces tab.')}</span>
+              </span>
+              <Select value={s.faceAction ?? 'FLAG'} onValueChange={(v) => set({ faceAction: v as FaceAction })} disabled={!canEdit}>
+                <SelectTrigger className="w-48" aria-label={t("If the face doesn't match")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="FLAG">{t('Allow, and warn me')}</SelectItem>
+                  <SelectItem value="BLOCK">{t("Don't allow")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+      ))}
+      {atButtons && !usesButtons && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/50 bg-warning-soft p-3 text-sm text-warning-fg">
+          <span className="min-w-0 flex-1">{t('Fingerprint and face check happen when staff press Check In, but your staff have no Check In button yet.')}</span>
+          {canEdit && (
+            <Button size="sm" variant="outline" onClick={onButtons}>
+              {t('Turn on Check In buttons')}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
