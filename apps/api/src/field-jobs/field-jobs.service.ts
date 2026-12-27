@@ -50,6 +50,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { addDays, isDayKey, localDayKey, localDayRange, zonedTimeToUtc } from '../summarizer/tz';
 import { SystemMessagesService } from '../templates/system-messages.service';
+import { renderJobReport, type ReportImage } from './job-report-pdf';
 import { canMove, customerText, fieldsOf, isLate, notifyOf, proofOf, STAMP, statusLabel } from './field-jobs.logic';
 
 /** Under the API's var/ (in the nightly backup): var/field-jobs/<companyId>/<jobId>/<photoId>[-t].jpg */
@@ -761,7 +762,8 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const subject = `${company?.name ?? 'VeeTrax'}: ${jobNumber(s.numberPrefix, job.number)} – ${statusLabel(step)}`;
     for (const ch of rules.channels) {
       if (ch === 'EMAIL' && job.contactEmail && this.mailer) {
-        const r = await this.mailer.sendWithResult({ to: job.contactEmail, subject, text: msg, html: `<p style="font-family:sans-serif;font-size:15px">${msg.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')}</p>` }).catch((e: Error) => ({ provider: null, messageId: null, file: '', error: e.message }));
+        const attachments = step === 'COMPLETED' ? await this.report(job.companyId, job.id).then((x) => [{ filename: x.name, content: x.file, contentType: 'application/pdf' }]).catch(() => undefined) : undefined;
+        const r = await this.mailer.sendWithResult({ to: job.contactEmail, subject, attachments, text: msg, html: `<p style="font-family:sans-serif;font-size:15px">${msg.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')}</p>` }).catch((e: Error) => ({ provider: null, messageId: null, file: '', error: e.message }));
         await this.messages?.log({ companyId: job.companyId, channel: 'EMAIL', recipient: job.contactEmail, templateId: null, subject, body: msg, status: r.provider ? 'SENT' : 'SKIPPED', error: 'error' in r ? (r.error as string) : r.provider ? null : 'Mail not configured', provider: r.provider ?? 'none' });
       }
       if (ch === 'SMS' && job.contactMobile && this.messages) {
@@ -1072,6 +1074,41 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const ph = await this.prisma.fieldJobPhoto.findFirst({ where: { id: photoId, jobId, job: { companyId } } });
     if (!ph) throw new NotFoundException('Photo not found');
     return new StreamableFile(createReadStream(join(FIELD_JOBS_DIR, thumb ? ph.thumbPath : ph.path)), { type: 'image/jpeg', disposition: 'inline' });
+  }
+
+  /** Service report PDF of a job the admin can see. */
+  async reportFor(ctx: AuthContext, id: string): Promise<{ file: Buffer; name: string }> {
+    const ok = await this.prisma.fieldJob.findFirst({ where: { AND: [this.scopeWhere(ctx), { id }] }, select: { id: true } });
+    if (!ok) throw new NotFoundException('Job not found');
+    return this.report(ctx.companyId, id);
+  }
+
+  /** Service report from the customer's link (completed jobs only). */
+  async publicReport(token: string): Promise<{ file: Buffer; name: string }> {
+    const job = await this.prisma.fieldJob.findUnique({ where: { shareToken: token }, select: { id: true, companyId: true, status: true } });
+    if (!job) throw new NotFoundException('Link not found');
+    if (job.status !== 'COMPLETED') throw new ConflictException('The job is not completed yet');
+    return this.report(job.companyId, job.id);
+  }
+
+  private async report(companyId: string, id: string): Promise<{ file: Buffer; name: string }> {
+    const [d, tz, company, rows] = await Promise.all([
+      this.detail(companyId, id),
+      this.tz(companyId),
+      this.prisma.company.findUnique({ where: { id: companyId }, select: { name: true } }),
+      this.prisma.fieldJobPhoto.findMany({ where: { jobId: id }, orderBy: { takenAt: 'asc' }, select: { kind: true, path: true, takenAt: true } }),
+    ]);
+    const images: ReportImage[] = [];
+    for (const r of rows.filter((x) => x.kind === 'SIGNATURE').concat(rows.filter((x) => x.kind === 'PHOTO').slice(0, 9))) {
+      try {
+        const jpeg = await sharp(join(FIELD_JOBS_DIR, r.path)).resize({ width: 700, height: 700, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer();
+        images.push({ kind: r.kind as ReportImage['kind'], jpeg, takenAt: r.takenAt.toISOString() });
+      } catch {
+        // a missing file leaves the photo out
+      }
+    }
+    const file = await renderJobReport(d, company?.name ?? '', tz, images);
+    return { file, name: `Service-report-${d.number.replace(/[^A-Za-z0-9-]/g, '')}.pdf` };
   }
 
   async photoFileFor(ctx: AuthContext, jobId: string, photoId: string, thumb: boolean): Promise<StreamableFile> {

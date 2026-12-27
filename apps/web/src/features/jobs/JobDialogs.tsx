@@ -22,7 +22,7 @@ import {
   type JobTypeDto,
   type ProofMode,
 } from '@veetracer/shared';
-import { CheckIcon, ImageOffIcon, MapPinIcon, PhoneIcon, PlusIcon, StarIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { CheckIcon, FileTextIcon, ImageOffIcon, MapPinIcon, PhoneIcon, PlusIcon, StarIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -42,7 +42,7 @@ import { Switch } from '@/components/ui/switch';
 import { useAuth } from '@/features/auth/auth-context';
 import { LocationPickerMap } from '@/features/photo-notes/LocationPickerMap';
 import { getReportTimeZone } from '@/features/reports/report-time';
-import { errorMessage, fetchBlob } from '@/lib/api';
+import { downloadFile, errorMessage, fetchBlob } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { jobPhotoPath, jobsApi, useJob, useJobCustomers, useJobsMutation, useJobStaff, useJobTypes } from './api';
 
@@ -362,6 +362,11 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
             <Skeleton className="h-40" />
           ) : (
             <>
+              {j.status === 'COMPLETED' && (
+                <Button size="sm" variant="outline" onClick={() => downloadFile(`/jobs/${j.id}/report.pdf`, `Service-report-${j.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}>
+                  <FileTextIcon /> {t('Service report (PDF)')}
+                </Button>
+              )}
               {canEdit && (
                 <div className="flex flex-wrap gap-2">
                   {j.status === 'PENDING_APPROVAL' && (

@@ -66,6 +66,11 @@ export function PublicJobPage() {
                 {job.staff ? ` · ${job.staff}` : ''}
               </p>
             </div>
+            {job.status === 'COMPLETED' && (
+              <a href={`/api/public/jobs/${encodeURIComponent(token)}/report.pdf`} target="_blank" rel="noreferrer" className="inline-flex w-full items-center justify-center rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent">
+                {t('Download service report (PDF)')}
+              </a>
+            )}
             {job.status !== 'COMPLETED' ? (
               <p className="text-sm">{t('You can rate the visit once the job is completed.')}</p>
             ) : job.rating || done ? (

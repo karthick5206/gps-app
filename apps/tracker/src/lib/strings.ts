@@ -102,7 +102,7 @@ const en = {
   notCheckedIn: 'Not checked in yet. You check in automatically when you are at your work site during your shift.',
   stateInside: 'You are inside the work site.',
   stateOut: 'You are outside the work site.',
-  stateNoSignal: 'No recent location from this phone. Keep tracking on.',
+  stateNoSignal: 'No GPS fix right now, so your place is not known. Keep tracking on.',
   checkedInAt: (time: string, site: string | null) => `Checked in at ${time}${site ? ` · ${site}` : ''}`,
   outingQuestion: (from: string, to: string | null, site: string | null) => `You left ${site ?? 'the work site'} at ${from}${to ? ` and came back at ${to}` : ''}. Was it for work?`,
   outingOfficial: 'Official duty',

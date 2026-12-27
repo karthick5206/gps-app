@@ -171,6 +171,9 @@ interface DayRequest {
   toDay: string;
 }
 
+/** Phone fixes rougher than this (metres) are not a usable position for attendance. */
+const SIGNAL_MAX_ACC_M = 300;
+
 /**
  * A person's rules for one day with their approved requests: a half day of leave keeps half the shift (and half the
  * hours), permissions at the start / end shorten the shift and those in the middle are excused, and work from home
@@ -382,6 +385,8 @@ export class AttendanceService {
    * Periods without phone data per person, between `from` and `to`. Fake (mock) locations don't count as data: such a
    * phone's position is unknown, and it would otherwise look inside for as long as it keeps reporting.
    */
+  // Rough phone fixes (tower / Wi-Fi estimates, accuracy worse than this) do not count as signal: the phone's place is
+  // unknown, so the day shows "No GPS fix" instead of keeping the last Inside / Outside.
   private async dataPauses(ids: string[], from: number, to: number, minMin: number): Promise<Map<string, { first: number | null; last: number | null; pauses: TimeSpan[] }>> {
     const out = new Map<string, { first: number | null; last: number | null; pauses: TimeSpan[] }>();
     if (!ids.length || to <= from) return out;
@@ -392,12 +397,14 @@ export class AttendanceService {
         SELECT "objectId"::text AS id, min("fixTime") AS first, max("fixTime") AS last FROM "Position"
         WHERE "objectId" = ANY(${ids}::text[]::uuid[]) AND "fixTime" >= ${fromIso}::text::timestamptz AND "fixTime" < ${toIso}::text::timestamptz
           AND COALESCE("attributes"->>'mock', '') <> 'true'
+          AND COALESCE(("attributes"->>'accuracyM')::float8, 0) <= ${SIGNAL_MAX_ACC_M}
         GROUP BY 1`,
       this.prisma.$queryRaw<{ id: string; prev: Date; at: Date }[]>`
         SELECT id, prev, at FROM (
           SELECT "objectId"::text AS id, "fixTime" AS at, lag("fixTime") OVER (PARTITION BY "objectId" ORDER BY "fixTime") AS prev FROM "Position"
           WHERE "objectId" = ANY(${ids}::text[]::uuid[]) AND "fixTime" >= ${fromIso}::text::timestamptz AND "fixTime" < ${toIso}::text::timestamptz
             AND COALESCE("attributes"->>'mock', '') <> 'true'
+          AND COALESCE(("attributes"->>'accuracyM')::float8, 0) <= ${SIGNAL_MAX_ACC_M}
         ) q WHERE at - prev >= ${minMin}::int * interval '1 minute'`,
     ]);
     for (const b of bounds) out.set(b.id, { first: b.first.getTime(), last: b.last.getTime(), pauses: [] });

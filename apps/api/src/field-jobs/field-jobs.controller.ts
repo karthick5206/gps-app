@@ -244,6 +244,12 @@ export class FieldJobsController {
     return this.jobs.remove(ctx, id);
   }
 
+  @Get(':id/report.pdf') @RequirePermission('jobs', 'view')
+  async report(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    const r = await this.jobs.reportFor(ctx, id);
+    return new StreamableFile(r.file, { type: 'application/pdf', disposition: `attachment; filename="${r.name}"` });
+  }
+
   @Get(':id/photos/:photoId') @RequirePermission('jobs', 'view')
   photo(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('photoId', ParseUUIDPipe) photoId: string, @Query('size') size?: string): Promise<StreamableFile> {
     return this.jobs.photoFileFor(ctx, id, photoId, size === 'thumb');
@@ -324,6 +330,12 @@ export class PublicFieldJobsController {
   @Public() @Get(':token') @Throttle({ default: { ttl: 60_000, limit: 30 } })
   view(@Param('token') token: string) {
     return this.jobs.publicJob(token);
+  }
+
+  @Public() @Get(':token/report.pdf') @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  async report(@Param('token') token: string): Promise<StreamableFile> {
+    const r = await this.jobs.publicReport(token);
+    return new StreamableFile(r.file, { type: 'application/pdf', disposition: `inline; filename="${r.name}"` });
   }
 
   @Public() @Post(':token/rate') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 5 } })
