@@ -168,6 +168,12 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   col<AttendancePayrollRow>({ header: 'Tour days', width: 7, numeric: true, value: (r) => r.tourDays, total: (t) => t.tourDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'On duty (h)', width: 8, numeric: true, value: (r) => r.onDutyHours, total: (t) => t.onDutyHours ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Permission (h)', width: 8, numeric: true, value: (r) => r.permissionHours, total: (t) => t.permissionHours ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Overtime waiting approval (h)', width: 10, numeric: true, value: (r) => r.overtimeWaitingHours, total: (t) => t.overtimeWaitingHours ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Early work waiting approval (h)', width: 10, numeric: true, value: (r) => r.earlyWorkWaitingHours, total: (t) => t.earlyWorkWaitingHours ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'No check-out days', width: 8, numeric: true, value: (r) => r.noCheckOutDays, total: (t) => t.noCheckOutDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Fake GPS days', width: 7, numeric: true, value: (r) => r.fakeGpsDays, total: (t) => t.fakeGpsDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Face mismatch days', width: 8, numeric: true, value: (r) => r.faceMismatchDays, total: (t) => t.faceMismatchDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Off-site waiting days', width: 8, numeric: true, value: (r) => r.offsiteWaitingDays, total: (t) => t.offsiteWaitingDays ?? 0 }),
 ];
 
 const ATTENDANCE_SUMMARY: ReportColumn[] = [

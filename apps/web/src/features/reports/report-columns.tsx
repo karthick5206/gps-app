@@ -803,6 +803,15 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   { id: 'officialDutyHours', header: 'Official duty (h)', value: num('officialDutyHours'), numeric: true, total: 'sum', format: (v) => v.toFixed(2) },
   { id: 'unexplainedHours', header: 'Unexplained (h)', value: num('unexplainedHours'), numeric: true, total: 'sum', format: (v) => v.toFixed(2) },
   countCol('correctedDays', 'Corrected days'),
+  countCol('holidays', 'Holidays'),
+  { id: 'paidLeaveDays', header: 'Paid leave', value: num('paidLeaveDays'), numeric: true, total: 'sum', format: (v) => String(v) },
+  { id: 'unpaidLeaveDays', header: 'Unpaid leave', value: num('unpaidLeaveDays'), numeric: true, total: 'sum', format: (v) => String(v) },
+  countCol('workFromHomeDays', 'Work from home days'),
+  { id: 'overtimeWaitingHours', header: 'Overtime waiting (h)', value: num('overtimeWaitingHours'), numeric: true, total: 'sum', format: (v) => v.toFixed(2) },
+  { id: 'earlyWorkWaitingHours', header: 'Early work waiting (h)', value: num('earlyWorkWaitingHours'), numeric: true, total: 'sum', format: (v) => v.toFixed(2) },
+  countCol('noCheckOutDays', 'No check-out days'),
+  countCol('fakeGpsDays', 'Fake GPS days'),
+  countCol('faceMismatchDays', 'Face mismatch days'),
 ];
 
 const ATTENDANCE_SUMMARY: ReportColumn[] = [

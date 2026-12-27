@@ -105,6 +105,14 @@ export interface AttendancePayrollRow {
   officialDutyHours: number;
   unexplainedHours: number;
   correctedDays: number;
+  /** Overtime and work before the shift waiting for the admin (not paid until approved). */
+  overtimeWaitingHours: number;
+  earlyWorkWaitingHours: number;
+  /** Days that need a look before paying: no check-out, fake GPS, face mismatch, off-site Check In waiting. */
+  noCheckOutDays: number;
+  fakeGpsDays: number;
+  faceMismatchDays: number;
+  offsiteWaitingDays: number;
 }
 
 export interface AttendanceOutingRow {
@@ -239,6 +247,12 @@ export function attendanceSummaryReport(rows: AttendanceRowDto[], objects: Map<s
       selfiesTaken: days.filter((d) => d.selfieAt).length,
       selfiesMissing: days.filter((d) => d.selfieMissing).length,
       correctedDays: days.filter((d) => d.corrected).length,
+      overtimeWaitingHours: decimalHours(sum(days, (d) => d.overtimeHeld?.minutes ?? 0)),
+      earlyWorkWaitingHours: decimalHours(sum(days, (d) => d.earlyStart?.minutes ?? 0)),
+      noCheckOutDays: days.filter((d) => d.noCheckOut).length,
+      fakeGpsDays: days.filter((d) => d.mockGps).length,
+      faceMismatchDays: days.filter((d) => (d.faceMismatch ?? 0) > 0).length,
+      offsiteWaitingDays: days.filter((d) => (d.offsiteWaiting ?? 0) > 0).length,
     };
   });
   all.sort((a, b) => a.name.localeCompare(b.name));
@@ -318,6 +332,12 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
       officialDutyHours: decimalHours(sum(days, (d) => d.officialMin)),
       unexplainedHours: decimalHours(sum(days, (d) => d.unexplainedMin)),
       correctedDays: days.filter((d) => d.corrected).length,
+      overtimeWaitingHours: decimalHours(sum(days, (d) => d.overtimeHeld?.minutes ?? 0)),
+      earlyWorkWaitingHours: decimalHours(sum(days, (d) => d.earlyStart?.minutes ?? 0)),
+      noCheckOutDays: days.filter((d) => d.noCheckOut).length,
+      fakeGpsDays: days.filter((d) => d.mockGps).length,
+      faceMismatchDays: days.filter((d) => (d.faceMismatch ?? 0) > 0).length,
+      offsiteWaitingDays: days.filter((d) => (d.offsiteWaiting ?? 0) > 0).length,
     };
   });
   all.sort((a, b) => a.name.localeCompare(b.name));
@@ -333,6 +353,12 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
     unpaidLeaveDays: sum(all, (r) => r.unpaidLeaveDays),
     workFromHomeDays: sum(all, (r) => r.workFromHomeDays),
     tourDays: sum(all, (r) => r.tourDays),
+    overtimeWaitingHours: sum(all, (r) => r.overtimeWaitingHours),
+    earlyWorkWaitingHours: sum(all, (r) => r.earlyWorkWaitingHours),
+    noCheckOutDays: sum(all, (r) => r.noCheckOutDays),
+    fakeGpsDays: sum(all, (r) => r.fakeGpsDays),
+    faceMismatchDays: sum(all, (r) => r.faceMismatchDays),
+    offsiteWaitingDays: sum(all, (r) => r.offsiteWaitingDays),
     onDutyHours: decimalHours(sum(all, (r) => r.onDutyHours * 60)),
     permissionHours: decimalHours(sum(all, (r) => r.permissionHours * 60)),
     payableDays: sum(all, (r) => r.payableDays),
