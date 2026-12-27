@@ -1,13 +1,13 @@
 import { File, Paths } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { Camera, MapPin, Navigation, Phone, X } from 'lucide-react-native';
+import { Camera, MapPin, Navigation, Phone, Plus, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SignaturePad } from '@/components/SignaturePad';
 import { Body, Button, Card, Chip } from '@/components/ui';
 import { PICKER_JPEG } from '@/lib/photo-notes';
-import { CLOSED, JS, NEXT_STEP, QUEUEABLE, herePosition, jobsApi, jobsCache, queueStep, statusTone, windowText, type Job, type JobField, type JobStatus } from '@/lib/jobs';
+import { CLOSED, COLLECT_METHODS, JS, NEXT_STEP, QUEUEABLE, herePosition, inr, jobsApi, jobsCache, queuePhoto, queueStep, queuedPhotos, statusTone, windowText, type CollectMethod, type Job, type JobField, type JobStatus, type OrderItem } from '@/lib/jobs';
 import { NetworkError } from '@/lib/api';
 import { getToken } from '@/lib/state';
 import { serverText } from '@/lib/strings';
@@ -29,6 +29,8 @@ export default function JobScreen() {
   const [code, setCode] = useState('');
   const [codeSentTo, setCodeSentTo] = useState<string | null | undefined>(undefined);
   const [signing, setSigning] = useState(false);
+  const [waitingPhotos, setWaitingPhotos] = useState(0);
+  const [money, setMoney] = useState<{ open: boolean; collected: string; method: CollectMethod | null; ref: string; items: { name: string; qty: string; rate: string }[] }>(() => moneyOf(job));
 
   useEffect(() => {
     void (async () => {
@@ -43,7 +45,9 @@ export default function JobScreen() {
         setJob(j);
         setNote(j.note ?? '');
         setAnswers(j.answers ?? {});
+        setMoney(moneyOf(j));
       }
+      setWaitingPhotos(await queuedPhotos(id));
     })();
   }, [id]);
 
@@ -84,6 +88,8 @@ export default function JobScreen() {
 
   const move = (status: JobStatus, why?: string) =>
     run(`status:${status}`, async (t) => {
+      // Payment / order typed but not saved yet goes with the completion.
+      if (status === 'COMPLETED' && money.open) await jobsApi.save(t, job.id, moneyBody());
       const pos = await herePosition();
       const body = { status, note: why ?? (status === 'COMPLETED' ? note.trim() || null : undefined), lat: pos?.lat ?? null, lng: pos?.lng ?? null, answers: status === 'COMPLETED' ? answers : undefined };
       let j: Job;
@@ -110,7 +116,15 @@ export default function JobScreen() {
       const a = shot.canceled ? null : shot.assets[0];
       if (!a) return;
       const pos = await herePosition();
-      update(await jobsApi.photo(t, job.id, { uri: a.uri, type: a.mimeType || 'image/jpeg', name: 'job.jpg' }, 'PHOTO', pos));
+      try {
+        update(await jobsApi.photo(t, job.id, { uri: a.uri, type: a.mimeType || 'image/jpeg', name: 'job.jpg' }, 'PHOTO', pos));
+      } catch (e) {
+        // No signal: keep the photo on the phone and send it with the other saved steps.
+        if (!(e instanceof NetworkError)) throw e;
+        await queuePhoto(job.id, a.uri, pos);
+        setWaitingPhotos(await queuedPhotos(job.id));
+        Alert.alert(JS.title, JS.photoSavedOffline);
+      }
     });
 
   const removePhoto = (photoId: string) =>
@@ -128,9 +142,16 @@ export default function JobScreen() {
       setSigning(false);
     });
 
+  const moneyBody = () => {
+    if (!money.open) return {};
+    const collected = money.collected.trim() === '' ? null : Number(money.collected);
+    const orderItems: OrderItem[] = money.items.filter((x) => x.name.trim()).map((x) => ({ name: x.name.trim(), qty: Number(x.qty) || 1, rate: Number(x.rate) || 0 }));
+    return { collected: collected !== null && Number.isFinite(collected) ? collected : null, collectMethod: collected ? money.method : null, collectRef: money.ref.trim() || null, orderItems };
+  };
+
   const save = () =>
     run('save', async (t) => {
-      const body = { note: note.trim() || null, answers };
+      const body = { note: note.trim() || null, answers, ...moneyBody() };
       try {
         update(await jobsApi.save(t, job.id, body));
       } catch (e) {
@@ -209,6 +230,7 @@ export default function JobScreen() {
                     ) : null,
                   )}
                 </View>
+                {waitingPhotos ? <Chip label={JS.photosWaiting(waitingPhotos)} tone="idle" /> : null}
                 {!CLOSED.includes(job.status) ? <Button title={JS.addPhoto} variant="outline" icon={<Camera color={c.primary} size={18} />} onPress={() => void takePhoto()} busy={busy === 'photo'} disabled={!!busy} /> : null}
               </View>
             ) : null}
@@ -282,9 +304,13 @@ export default function JobScreen() {
           </Card>
         ) : null}
 
+        {showProof ? (
+          <MoneyCard value={money} onChange={setMoney} disabled={CLOSED.includes(job.status)} />
+        ) : null}
+
         {working ? (
           <View style={{ gap: 8 }}>
-            {job.type.fields.length || proof.note !== 'OFF' ? <Button title={JS.save} variant="outline" onPress={() => void save()} busy={busy === 'save'} disabled={!!busy} /> : null}
+            {job.type.fields.length || proof.note !== 'OFF' || money.open ? <Button title={JS.save} variant="outline" onPress={() => void save()} busy={busy === 'save'} disabled={!!busy} /> : null}
             <Button title={JS.step.COMPLETED ?? 'Complete job'} onPress={() => void move('COMPLETED')} busy={busy === 'status:COMPLETED'} disabled={!!busy} />
           </View>
         ) : null}
@@ -319,6 +345,71 @@ export default function JobScreen() {
         {CLOSED.includes(job.status) ? <Body muted>{JS.closed}</Body> : null}
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+type Money = { open: boolean; collected: string; method: CollectMethod | null; ref: string; items: { name: string; qty: string; rate: string }[] };
+
+function moneyOf(j: Job | null): Money {
+  const items = (j?.orderItems ?? []).map((x) => ({ name: x.name, qty: String(x.qty), rate: x.rate ? String(x.rate) : '' }));
+  const collected = j?.collected ?? null;
+  return { open: collected !== null || items.length > 0, collected: collected === null ? '' : String(collected), method: j?.collectMethod ?? 'CASH', ref: j?.collectRef ?? '', items };
+}
+
+/** Money taken and items ordered on the visit (optional; folded until used). */
+function MoneyCard({ value: m, onChange, disabled }: { value: Money; onChange: (m: Money) => void; disabled: boolean }) {
+  const c = useColors();
+  const input = [styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.card }];
+  if (!m.open) {
+    if (disabled) return null;
+    return (
+      <Card style={{ gap: 6 }}>
+        <Body muted>{JS.moneyHint}</Body>
+        <Button title={JS.addMoney} variant="outline" icon={<Plus color={c.primary} size={18} />} onPress={() => onChange({ ...m, open: true, items: m.items.length ? m.items : [] })} />
+      </Card>
+    );
+  }
+  const total = m.items.reduce((n, x) => n + (Number(x.qty) || 0) * (Number(x.rate) || 0), 0);
+  const setItem = (i: number, k: 'name' | 'qty' | 'rate', v: string) => onChange({ ...m, items: m.items.map((x, n) => (n === i ? { ...x, [k]: k === 'name' ? v : v.replace(/[^0-9.]/g, '') } : x)) });
+  return (
+    <Card style={{ gap: 10 }}>
+      <Text style={[styles.label, { color: c.text }]}>{JS.money}</Text>
+      <View style={{ gap: 6 }}>
+        <Text style={{ color: c.text }}>{JS.collected}</Text>
+        <TextInput value={m.collected} editable={!disabled} onChangeText={(v) => onChange({ ...m, collected: v.replace(/[^0-9.]/g, '') })} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={c.muted} style={input} />
+      </View>
+      {m.collected.trim() && Number(m.collected) > 0 ? (
+        <>
+          <Text style={{ color: c.text }}>{JS.method}</Text>
+          <View style={styles.chips}>
+            {COLLECT_METHODS.map((k) => {
+              const on = m.method === k;
+              return (
+                <Pressable key={k} disabled={disabled} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => onChange({ ...m, method: k })} style={[styles.option, { borderColor: on ? c.primary : c.border, backgroundColor: on ? c.primarySoft : c.card }]}>
+                  <Text style={{ color: on ? c.primary : c.text, fontWeight: on ? '700' : '400' }}>{JS.methods[k]}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          {m.method && m.method !== 'CASH' ? <TextInput value={m.ref} editable={!disabled} onChangeText={(v) => onChange({ ...m, ref: v })} maxLength={60} placeholder={JS.ref} placeholderTextColor={c.muted} style={input} /> : null}
+        </>
+      ) : null}
+      <Text style={{ color: c.text, marginTop: 4 }}>{JS.order}</Text>
+      {m.items.map((x, i) => (
+        <View key={i} style={styles.row2}>
+          <TextInput value={x.name} editable={!disabled} onChangeText={(v) => setItem(i, 'name', v)} maxLength={120} placeholder={JS.item} placeholderTextColor={c.muted} style={[input, { flex: 3 }]} />
+          <TextInput value={x.qty} editable={!disabled} onChangeText={(v) => setItem(i, 'qty', v)} keyboardType="decimal-pad" placeholder={JS.qty} placeholderTextColor={c.muted} style={[input, { flex: 1 }]} />
+          <TextInput value={x.rate} editable={!disabled} onChangeText={(v) => setItem(i, 'rate', v)} keyboardType="decimal-pad" placeholder={JS.rate} placeholderTextColor={c.muted} style={[input, { flex: 1.4 }]} />
+          {!disabled ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={JS.remove} onPress={() => onChange({ ...m, items: m.items.filter((_, n) => n !== i) })} style={{ justifyContent: 'center' }}>
+              <X color={c.muted} size={20} />
+            </Pressable>
+          ) : null}
+        </View>
+      ))}
+      {!disabled && m.items.length < 50 ? <Button title={JS.addItem} variant="ghost" icon={<Plus color={c.muted} size={18} />} onPress={() => onChange({ ...m, items: [...m.items, { name: '', qty: '1', rate: '' }] })} /> : null}
+      {total > 0 ? <Text style={{ color: c.text, fontWeight: '700' }}>{JS.orderTotal(inr(total))}</Text> : null}
+    </Card>
   );
 }
 

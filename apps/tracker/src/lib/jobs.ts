@@ -21,7 +21,7 @@ export interface JobType {
   name: string;
   color: string;
   durationMin: number;
-  proof: { photo: ProofMode; minPhotos: number; note: ProofMode; signature: ProofMode; customerOtp: ProofMode; mustBeOnSite: boolean };
+  proof: { photo: ProofMode; minPhotos: number; note: ProofMode; signature: ProofMode; customerOtp: ProofMode; mustBeOnSite: boolean; placeCheck?: 'BLOCK' | 'FLAG' | 'OFF' };
   fields: JobField[];
   isActive: boolean;
 }
@@ -58,8 +58,21 @@ export interface Job {
   hasSignature: boolean;
   otpVerified: boolean;
   late: boolean;
+  /** Rupees received on the visit. */
+  collected: number | null;
+  collectMethod: CollectMethod | null;
+  collectRef: string | null;
+  orderItems: OrderItem[];
   type: JobType;
   photos: JobPhoto[];
+}
+
+export type CollectMethod = 'CASH' | 'UPI' | 'CHEQUE' | 'CARD' | 'OTHER';
+export const COLLECT_METHODS: CollectMethod[] = ['CASH', 'UPI', 'CHEQUE', 'CARD', 'OTHER'];
+export interface OrderItem {
+  name: string;
+  qty: number;
+  rate: number;
 }
 
 export interface PhoneJobs {
@@ -70,6 +83,42 @@ export interface PhoneJobs {
   jobs: Job[];
   types: JobType[];
   customers: { id: string; name: string; address: string | null; lat: number | null; lng: number | null; mobile: string | null }[];
+  /** Today's open jobs with a pin, in the shortest driving order from where the phone is. */
+  route?: { ids: string[]; km: number } | null;
+}
+
+export type ExpenseCategory = 'FOOD' | 'FUEL' | 'TRAVEL' | 'PARKING_TOLL' | 'STAY' | 'PHONE' | 'MATERIAL' | 'OTHER';
+export const EXPENSE_CATEGORIES: ExpenseCategory[] = ['FOOD', 'FUEL', 'TRAVEL', 'PARKING_TOLL', 'STAY', 'PHONE', 'MATERIAL', 'OTHER'];
+export type ExpenseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+export interface Expense {
+  id: string;
+  day: string;
+  category: ExpenseCategory;
+  amount: number;
+  note: string | null;
+  jobId: string | null;
+  jobNumber: string | null;
+  hasPhoto: boolean;
+  status: ExpenseStatus;
+  decisionNote: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+export interface PhoneExpenses {
+  enabled: boolean;
+  month: string;
+  claims: Expense[];
+  totals: { pending: number; approved: number; paid: number; rejected: number };
+}
+export interface NewExpense {
+  day: string;
+  category: ExpenseCategory;
+  amount: number;
+  note: string | null;
+  jobId: string | null;
+  photo: { uri: string; type: string } | null;
+  lat: number | null;
+  lng: number | null;
 }
 
 export interface NewJob {
@@ -86,10 +135,10 @@ export interface NewJob {
 
 const P = '/jobs';
 export const jobsApi = {
-  list: (token: string) => request<PhoneJobs>('GET', P, undefined, token),
+  list: (token: string, at?: { lat: number; lng: number } | null) => request<PhoneJobs>('GET', at ? `${P}?lat=${at.lat}&lng=${at.lng}` : P, undefined, token),
   create: (token: string, b: NewJob) => request<PhoneJobs>('POST', P, b, token),
   status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
-  save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown> }) => request<Job>('POST', `${P}/${id}/save`, b, token),
+  save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown>; collected?: number | null; collectMethod?: CollectMethod | null; collectRef?: string | null; orderItems?: OrderItem[] }) => request<Job>('POST', `${P}/${id}/save`, b, token),
   photo: (token: string, id: string, file: { uri: string; type: string; name: string }, kind: 'PHOTO' | 'SIGNATURE', pos: { lat: number; lng: number } | null) => {
     const form = new FormData();
     form.append('file', file as unknown as Blob);
@@ -102,11 +151,32 @@ export const jobsApi = {
   verifyOtp: (token: string, id: string, code: string) => request<Job>('POST', `${P}/${id}/otp/verify`, { code }, token),
 };
 
+const X = '/expenses';
+export const expensesApi = {
+  list: (token: string, month: string) => request<PhoneExpenses>('GET', `${X}?month=${month}`, undefined, token),
+  create: (token: string, e: NewExpense) => {
+    const form = new FormData();
+    form.append('day', e.day);
+    form.append('category', e.category);
+    form.append('amount', String(e.amount));
+    if (e.note) form.append('note', e.note);
+    if (e.jobId) form.append('jobId', e.jobId);
+    if (e.lat !== null && e.lng !== null) {
+      form.append('lat', String(e.lat));
+      form.append('lng', String(e.lng));
+    }
+    if (e.photo) form.append('file', { uri: e.photo.uri, type: e.photo.type, name: 'bill.jpg' } as unknown as Blob);
+    return uploadForm<PhoneExpenses>(X, form, token);
+  },
+  remove: (token: string, id: string) => request<PhoneExpenses>('DELETE', `${X}/${id}`, undefined, token),
+  photoSource: (token: string, id: string) => ({ uri: `${apiBase()}${X}/${id}/photo`, headers: { Authorization: `Bearer ${token}` } }),
+};
+
 // ───────────── steps saved on the phone without signal ─────────────
 
 /** Steps that can wait for signal: everything but finishing a job (that needs its proof checked by the server). */
 export const QUEUEABLE: JobStatus[] = ['ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'];
-type QueuedStep = { jobId: string; kind: 'status' | 'save'; body: Record<string, unknown>; at: string };
+type QueuedStep = { jobId: string; kind: 'status' | 'save' | 'photo'; body: Record<string, unknown>; at: string };
 const queueFile = () => new File(Paths.document, 'job-steps-queue.json');
 
 async function readQueue(): Promise<QueuedStep[]> {
@@ -147,6 +217,7 @@ export async function flushSteps(token: string): Promise<{ sent: number; refused
     const s = q[0];
     try {
       if (s.kind === 'status') await jobsApi.status(token, s.jobId, { ...(s.body as { status: JobStatus }), at: s.at });
+      else if (s.kind === 'photo') await sendQueuedPhoto(token, s);
       else await jobsApi.save(token, s.jobId, s.body);
       sent++;
     } catch (e) {
@@ -158,6 +229,31 @@ export async function flushSteps(token: string): Promise<{ sent: number; refused
     writeQueue(q);
   }
   return { sent, refused, left: q.length };
+}
+
+/** Keeps a photo taken without signal: copies it next to the queue so the camera cache can't lose it. */
+export async function queuePhoto(jobId: string, uri: string, pos: { lat: number; lng: number } | null): Promise<void> {
+  const src = new File(uri);
+  const keep = new File(Paths.document, `job-photo-${jobId}-${Date.now()}.jpg`);
+  src.copy(keep);
+  await queueStep({ jobId, kind: 'photo', body: { uri: keep.uri, lat: pos?.lat ?? null, lng: pos?.lng ?? null } });
+}
+
+async function sendQueuedPhoto(token: string, s: QueuedStep): Promise<void> {
+  const b = s.body as { uri: string; lat: number | null; lng: number | null };
+  const f = new File(b.uri);
+  if (!f.exists) return;
+  await jobsApi.photo(token, s.jobId, { uri: b.uri, type: 'image/jpeg', name: 'job.jpg' }, 'PHOTO', b.lat !== null && b.lng !== null ? { lat: b.lat, lng: b.lng } : null);
+  try {
+    f.delete();
+  } catch {
+    /* left for the OS */
+  }
+}
+
+/** Photos of one job still waiting for signal. */
+export async function queuedPhotos(jobId: string): Promise<number> {
+  return (await readQueue()).filter((s) => s.kind === 'photo' && s.jobId === jobId).length;
 }
 
 /** Best-effort position for a status change or photo (last fix if fresh, else a quick new one). */
@@ -272,4 +368,46 @@ export const JS = {
   closed: 'This job is closed.',
   reason: (r: string) => `Reason: ${r}`,
   error: 'Something went wrong. Try again.',
+  photoSavedOffline: 'No signal. The photo is kept on the phone and sent when you are online.',
+  photosWaiting: (n: number) => `${n} photo${n === 1 ? '' : 's'} waiting for signal`,
+  bestOrder: (n: number, km: number) => `Best order for ${n} visit${n === 1 ? '' : 's'} · about ${km} km`,
+  navigateNext: (t: string) => `Navigate to next: ${t}`,
+  money: 'Payment and order',
+  moneyHint: 'Only if you took money or an order on this visit.',
+  addMoney: 'Add payment or order',
+  collected: 'Amount received (₹)',
+  method: 'Paid by',
+  methods: { CASH: 'Cash', UPI: 'UPI', CHEQUE: 'Cheque', CARD: 'Card', OTHER: 'Other' } as Record<CollectMethod, string>,
+  ref: 'Reference (UPI id, cheque no.)',
+  order: 'Order',
+  item: 'Item',
+  qty: 'Qty',
+  rate: 'Rate ₹',
+  addItem: 'Add item',
+  orderTotal: (v: string) => `Order total ${v}`,
+  expenses: 'My expenses',
+  expensesHint: 'Claim money you spent for work. Your office approves it.',
+  newClaim: 'New claim',
+  forWhat: 'What was it for?',
+  categories: { FOOD: 'Food', FUEL: 'Fuel', TRAVEL: 'Travel / fare', PARKING_TOLL: 'Parking / toll', STAY: 'Stay', PHONE: 'Phone / data', MATERIAL: 'Material / parts', OTHER: 'Other' } as Record<ExpenseCategory, string>,
+  amount: 'Amount (₹)',
+  when: 'Date',
+  todayLabel: 'Today',
+  yesterday: 'Yesterday',
+  billPhoto: 'Bill photo',
+  takeBill: 'Take bill photo',
+  retake: 'Retake',
+  forJob: 'For a job (optional)',
+  noJob: 'No job',
+  sendClaim: 'Send claim',
+  claimSent: 'Claim sent to your office.',
+  removeClaim: 'Remove this claim?',
+  remove: 'Remove',
+  noClaims: 'No claims this month.',
+  claimStatus: { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid' } as Record<ExpenseStatus, string>,
+  totals: (t: { pending: number; approved: number; paid: number }, inr: (n: number) => string) => `Waiting ${inr(t.pending)} · Approved ${inr(t.approved)} · Paid ${inr(t.paid)}`,
+  amountNeeded: 'Enter the amount.',
+  offlineClaim: 'No signal. Send the claim when you are online.',
 };
+
+export const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;

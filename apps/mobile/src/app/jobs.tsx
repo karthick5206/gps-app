@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { JOB_ACTIVE, JOB_CLOSED, JOB_STATUS_LABELS, type JobDto, type JobListDto, type JobStatus } from '@veetracer/shared';
+import { COLLECT_METHOD_LABELS, JOB_ACTIVE, JOB_CLOSED, JOB_STATUS_LABELS, STAFF_EXPENSE_CATEGORY_LABELS, STAFF_EXPENSE_STATUS_LABELS, type JobDto, type JobListDto, type JobStatus, type StaffExpenseDto, type StaffExpenseStatus } from '@veetracer/shared';
 import { BriefcaseIcon, ChevronLeftIcon, ChevronRightIcon, MapPinIcon, PhoneIcon } from 'lucide-react-native';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, FlatList, Linking, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 import { Button, Card, Chips, EmptyState, ErrorBanner, Field, Pill, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
 import { addDays, localToday } from '@/features/attendance/attendance-format';
 import { api, errorMessage } from '@/lib/api';
+import { apiUrl } from '@/lib/config';
+import { session } from '@/lib/session';
 import { SPACE, useColors } from '@/lib/theme';
 
 type Filter = 'OPEN' | 'PENDING_APPROVAL' | 'UNASSIGNED' | 'ACTIVE' | 'COMPLETED' | 'FAILED';
@@ -22,6 +24,8 @@ const FILTER_STATUSES: Record<Filter, string> = {
 const COLOR: Partial<Record<JobStatus, string>> = { PENDING_APPROVAL: '#d97706', UNASSIGNED: '#64748b', ASSIGNED: '#2563eb', ACCEPTED: '#2563eb', ON_THE_WAY: '#7c3aed', ARRIVED: '#0d9488', IN_PROGRESS: '#0d9488', COMPLETED: '#059669', FAILED: '#e11d48', CANCELLED: '#64748b', REJECTED: '#64748b' };
 const hm = (m: number | null) => (m == null ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
 const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const away = (m: number | null | undefined) => (m == null ? '' : m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
 const dayLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
 function JobCard({ j, canEdit }: { j: JobDto; canEdit: boolean }) {
@@ -72,6 +76,12 @@ function JobCard({ j, canEdit }: { j: JobDto; canEdit: boolean }) {
           {j.late ? ` · ${t('Late')}` : ''}
           {j.rating ? ` · ${'★'.repeat(j.rating)}` : ''}
         </Text>
+        {j.awayFromPlace || j.doneTooFast ? (
+          <View style={styles.row}>
+            {j.awayFromPlace ? <Pill label={t('Away from place')} color="#e11d48" /> : null}
+            {j.doneTooFast ? <Pill label={t('Too fast')} color="#d97706" /> : null}
+          </View>
+        ) : null}
         {open && (
           <View style={{ gap: SPACE.sm, paddingTop: 4 }}>
             {j.address ? <Text size="sm">{j.address}</Text> : null}
@@ -89,6 +99,17 @@ function JobCard({ j, canEdit }: { j: JobDto; canEdit: boolean }) {
               {(j.photoCount > 0 || j.hasSignature || j.otpVerified) && (
                 <Text size="xs" tone="muted">{[j.photoCount ? t('{{n}} photos', { n: j.photoCount }) : null, j.hasSignature ? t('Signed') : null, j.otpVerified ? t('Customer code verified') : null].filter(Boolean).join(' · ')}</Text>
               )}
+              {j.completedDistM != null || j.arrivedDistM != null ? (
+                <Text size="xs" style={{ color: j.awayFromPlace ? '#e11d48' : c.mutedForeground }}>
+                  {[j.arrivedDistM != null ? t('Arrived {{d}} from the job place', { d: away(j.arrivedDistM) }) : null, j.completedDistM != null ? t('Completed {{d}} from the job place', { d: away(j.completedDistM) }) : null].filter(Boolean).join(' · ')}
+                </Text>
+              ) : null}
+              {j.collected != null ? <Text size="sm">{t('Received {{amount}}', { amount: inr(j.collected) })}{j.collectMethod ? ` · ${t(COLLECT_METHOD_LABELS[j.collectMethod])}` : ''}{j.collectRef ? ` · ${j.collectRef}` : ''}</Text> : null}
+              {j.orderItems.length ? (
+                <Text size="sm">
+                  {t('Order')}: {j.orderItems.map((x) => `${x.name} × ${x.qty}`).join(', ')} · {inr(j.orderItems.reduce((n, x) => n + x.qty * x.rate, 0))}
+                </Text>
+              ) : null}
               {j.closeReason ? <Text size="sm" style={{ color: '#b45309' }}>{t('Reason')}: {j.closeReason}</Text> : null}
               {j.byStaff ? <Text size="xs" tone="muted">{t('Added by staff on the phone')}</Text> : null}
             </View>
@@ -122,6 +143,13 @@ function JobCard({ j, canEdit }: { j: JobDto; canEdit: boolean }) {
 /** Field jobs for the admin on the phone: one day at a time, filter by status, approve staff jobs, cancel. */
 export default function JobsScreen() {
   const { t } = useTranslation();
+  const [mode, setMode] = useState<'jobs' | 'expenses'>('jobs');
+  const modes = <Chips options={[{ value: 'jobs' as const, label: t('Jobs') }, { value: 'expenses' as const, label: t('Expense claims') }]} value={mode} onChange={setMode} />;
+  return mode === 'jobs' ? <JobsList header={modes} /> : <ExpensesList header={modes} />;
+}
+
+function JobsList({ header }: { header: ReactNode }) {
+  const { t } = useTranslation();
   const c = useColors();
   const { can } = useAuth();
   const [day, setDay] = useState(localToday());
@@ -149,6 +177,7 @@ export default function JobsScreen() {
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} colors={[c.primary]} />}
       ListHeaderComponent={
         <View style={{ gap: SPACE.md }}>
+          {header}
           <View style={[styles.row, { justifyContent: 'space-between' }]}>
             <Button title="" icon={ChevronLeftIcon} variant="ghost" accessibilityLabel={t('Previous day')} onPress={() => setDay(addDays(day, -1))} />
             <Pressable onPress={() => setDay(localToday())} accessibilityRole="button">
@@ -167,7 +196,108 @@ export default function JobsScreen() {
   );
 }
 
+const EXPENSE_COLOR: Record<StaffExpenseStatus, string> = { PENDING: '#d97706', APPROVED: '#059669', PAID: '#2563eb', REJECTED: '#e11d48' };
+
+/** Staff expense claims of the last 60 days: approve, reject with a reason, mark paid. */
+function ExpensesList({ header }: { header: ReactNode }) {
+  const { t } = useTranslation();
+  const c = useColors();
+  const { can } = useAuth();
+  const [status, setStatus] = useState<StaffExpenseStatus>('PENDING');
+  const to = localToday();
+  const from = addDays(to, -60);
+  const q = useQuery({
+    queryKey: ['jobs', 'expenses', from, to],
+    queryFn: ({ signal }) => api.get<StaffExpenseDto[]>('/jobs/expenses', { from, to }, signal),
+    refetchInterval: 60_000,
+  });
+  const all = q.data ?? [];
+  const list = all.filter((x) => x.status === status);
+  const total = (s: StaffExpenseStatus) => all.filter((x) => x.status === s).reduce((n, x) => n + x.amount, 0);
+  const options = (['PENDING', 'APPROVED', 'PAID', 'REJECTED'] as const).map((s) => ({ value: s, label: `${t(STAFF_EXPENSE_STATUS_LABELS[s])} ${inr(total(s))}`, count: all.filter((x) => x.status === s).length }));
+  return (
+    <FlatList
+      data={list}
+      keyExtractor={(x) => x.id}
+      contentContainerStyle={{ padding: SPACE.lg, gap: SPACE.md, paddingBottom: 48 }}
+      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} colors={[c.primary]} />}
+      ListHeaderComponent={
+        <View style={{ gap: SPACE.md }}>
+          {header}
+          <Text size="sm" tone="muted">{t('Last 60 days')}</Text>
+          <Chips options={options} value={status} onChange={setStatus} />
+          {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
+          {q.isPending && <ActivityIndicator />}
+        </View>
+      }
+      ListEmptyComponent={q.isPending || q.isError ? undefined : <EmptyState icon={BriefcaseIcon} title={t('No claims')} description={t('Staff add expense claims in the Tracker app: Jobs → My expenses.')} />}
+      renderItem={({ item }) => <ExpenseCard x={item} canApprove={can('jobs', 'approve')} />}
+    />
+  );
+}
+
+function ExpenseCard({ x, canApprove }: { x: StaffExpenseDto; canApprove: boolean }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [rejecting, setRejecting] = useState(false);
+  const [why, setWhy] = useState('');
+  const [photo, setPhoto] = useState(false);
+  const decide = useMutation({
+    mutationFn: (v: { status: StaffExpenseStatus; note?: string }) => api.put(`/jobs/expenses/${x.id}/decision`, v),
+    onSuccess: () => {
+      setRejecting(false);
+      setWhy('');
+      void qc.invalidateQueries({ queryKey: ['jobs', 'expenses'] });
+    },
+    onError: (e) => Alert.alert(t('Could not save'), errorMessage(e)),
+  });
+  const token = session.getAccessToken();
+  const company = session.getCompanyId();
+  const headers: Record<string, string> = { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(company ? { 'X-Company-Id': company } : {}) };
+  return (
+    <Card style={{ gap: 6 }}>
+      <View style={styles.row}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text weight="700">
+            {x.name ?? '—'} · {inr(x.amount)}
+          </Text>
+          <Text size="sm" tone="muted">
+            {[t(STAFF_EXPENSE_CATEGORY_LABELS[x.category]), dayLabel(x.day), x.jobNumber].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+        <Pill label={t(STAFF_EXPENSE_STATUS_LABELS[x.status])} color={EXPENSE_COLOR[x.status]} />
+      </View>
+      {x.note ? <Text size="sm">{x.note}</Text> : null}
+      {x.decisionNote ? <Text size="sm" tone="muted">{t('Reason')}: {x.decisionNote}</Text> : null}
+      {x.hasPhoto ? (
+        photo ? (
+          <Image source={{ uri: `${apiUrl()}/jobs/expenses/${x.id}/photo`, headers }} style={styles.bill} resizeMode="contain" />
+        ) : (
+          <Button title={t('Show bill photo')} variant="ghost" onPress={() => setPhoto(true)} />
+        )
+      ) : null}
+      {canApprove && x.status === 'PENDING' && !rejecting ? (
+        <View style={styles.row}>
+          <Button title={t('Approve')} onPress={() => decide.mutate({ status: 'APPROVED' })} loading={decide.isPending} />
+          <Button title={t('Reject')} variant="outline" onPress={() => setRejecting(true)} />
+        </View>
+      ) : null}
+      {canApprove && x.status === 'APPROVED' ? <Button title={t('Mark paid')} variant="outline" onPress={() => decide.mutate({ status: 'PAID' })} loading={decide.isPending} /> : null}
+      {rejecting ? (
+        <View style={{ gap: SPACE.sm }}>
+          <Field label={t('Reason')} value={why} onChangeText={setWhy} maxLength={300} />
+          <View style={styles.row}>
+            <Button title={t('Reject')} variant="destructive" disabled={!why.trim()} loading={decide.isPending} onPress={() => decide.mutate({ status: 'REJECTED', note: why.trim() })} />
+            <Button title={t('Back')} variant="ghost" onPress={() => setRejecting(false)} />
+          </View>
+        </View>
+      ) : null}
+    </Card>
+  );
+}
+
 const styles = StyleSheet.create({
+  bill: { width: '100%', height: 260, borderRadius: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm },
   bar: { width: 4, alignSelf: 'stretch', borderRadius: 2 },
 });

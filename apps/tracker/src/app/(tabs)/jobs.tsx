@@ -1,9 +1,9 @@
 import { router, useFocusEffect } from 'expo-router';
-import { Briefcase, ChevronRight, Plus } from 'lucide-react-native';
+import { Briefcase, ChevronRight, Navigation, Plus, Wallet } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Body, Button, Card, Chip } from '@/components/ui';
-import { CLOSED, JS, NEXT_STEP, flushSteps, jobsApi, jobsCache, queuedSteps, statusTone, windowText, type Job, type PhoneJobs } from '@/lib/jobs';
+import { CLOSED, JS, NEXT_STEP, flushSteps, herePosition, jobsApi, jobsCache, queuedSteps, statusTone, windowText, type Job, type PhoneJobs } from '@/lib/jobs';
 import { getToken } from '@/lib/state';
 import { serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
@@ -24,7 +24,7 @@ export default function JobsScreen() {
       // Steps saved without signal go first, so the list shows them done.
       await flushSteps(token).catch(() => undefined);
       setWaiting(await queuedSteps());
-      const next = await jobsApi.list(token);
+      const next = await jobsApi.list(token, await herePosition());
       jobsCache.set(next);
       setData(next);
       setError(null);
@@ -59,14 +59,37 @@ export default function JobsScreen() {
     );
   }
 
-  const open = data.jobs.filter((j) => !CLOSED.includes(j.status));
+  // Today's pinned jobs in the best driving order first, then the rest as the server sent them.
+  const order = data.route?.ids ?? [];
+  const rank = (j: Job) => (order.includes(j.id) ? order.indexOf(j.id) : order.length);
+  const open = data.jobs.filter((j) => !CLOSED.includes(j.status)).sort((a, b) => rank(a) - rank(b));
+  const nextStop = order.length ? data.jobs.find((j) => j.id === order[0] && j.lat !== null && j.lng !== null) : undefined;
+  const navigate = (j: Job) => {
+    const url = Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${j.lat},${j.lng}` : `google.navigation:q=${j.lat},${j.lng}`;
+    Linking.openURL(url).catch(() => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${j.lat},${j.lng}`));
+  };
   const closed = data.jobs.filter((j) => CLOSED.includes(j.status));
 
   return (
     <ScrollView style={{ backgroundColor: c.background }} contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[c.primary]} />}>
       {error ? <Body muted>{error}</Body> : null}
       {waiting ? <Chip label={JS.waitingToSend(waiting)} tone="idle" /> : null}
-      {data.staffCanCreate ? <Button title={JS.newJob} variant="outline" icon={<Plus color={c.primary} size={18} />} onPress={() => router.push('/job-new')} /> : null}
+      {nextStop && data.route ? (
+        <Card style={{ gap: 8 }}>
+          <Body muted>{JS.bestOrder(order.length, data.route.km)}</Body>
+          <Button title={JS.navigateNext(nextStop.customerName || nextStop.title)} icon={<Navigation color={c.primaryText} size={18} />} onPress={() => navigate(nextStop)} />
+        </Card>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {data.staffCanCreate ? (
+          <View style={{ flex: 1 }}>
+            <Button title={JS.newJob} variant="outline" icon={<Plus color={c.primary} size={18} />} onPress={() => router.push('/job-new')} />
+          </View>
+        ) : null}
+        <View style={{ flex: 1 }}>
+          <Button title={JS.expenses} variant="outline" icon={<Wallet color={c.primary} size={18} />} onPress={() => router.push('/expenses')} />
+        </View>
+      </View>
       {open.length === 0 && closed.length === 0 ? (
         <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 28 }}>
           <Briefcase color={c.muted} size={32} />
