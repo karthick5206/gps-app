@@ -357,6 +357,7 @@ function DayDialog({ row, canEdit, onClose }: { row: AttendanceRowDto; canEdit: 
                     {o.kind === 'UNEXPLAINED' ? t('Not explained yet') : t('Counted as: {{kind}}', { kind: t(OUTING_WORDS[o.kind]) })}
                   </span>
                   {o.auto === 'TRAVEL' && <span className="w-full text-xs text-muted-foreground">{t('Travel between work sites, counted automatically')}</span>}
+                  {o.auto === 'CHECKED_OUT' && <span className="w-full text-xs text-muted-foreground">{t('Checked out with the button, not questioned')}</span>}
                 </div>
                 {o.fix && (
                   <div className="space-y-0.5">

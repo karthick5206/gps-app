@@ -237,7 +237,8 @@ export interface AttendanceOutingDto {
   /** An admin decided: it no longer follows the employee's answer. */
   decidedByAdmin?: boolean;
   /** Decided by the rules, not asked: TRAVEL = straight from one work site to another, PERMISSION = approved permission. */
-  auto?: 'TRAVEL' | 'PERMISSION' | null;
+  /** TRAVEL between sites, PERMISSION within an approved permission, CHECKED_OUT = ended by a Check Out tap (Office / Field force). */
+  auto?: 'TRAVEL' | 'PERMISSION' | 'CHECKED_OUT' | null;
 }
 
 export interface AttendanceRowDto {
@@ -441,6 +442,8 @@ export interface Visit {
   site: string;
   enterFix?: AttendanceFix | null;
   exitFix?: AttendanceFix | null;
+  /** The exit was a Check Out tap: the person ended work on purpose, so nobody is asked why they left. */
+  checkedOut?: boolean;
 }
 
 export interface TimeSpan {
@@ -566,7 +569,7 @@ export interface AttendanceDayResult {
   earlyStart: { from: number; to: number; minutes: number } | null;
   /** Overtime not counted until approved (overtimeApproval). */
   overtimeHeld: { from: number; to: number; minutes: number } | null;
-  outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | 'PERMISSION' | null })[];
+  outings: ({ leftAt: number; returnedAt: number | null; minutes: number; kind: OutingKind; note: string | null; site: string | null; fix: AttendanceFix | null } & Pick<OutingDecision, 'employeeKind' | 'employeeNote' | 'decidedByAdmin'> & { auto?: 'TRAVEL' | 'PERMISSION' | 'CHECKED_OUT' | null })[];
 }
 
 /**
@@ -596,7 +599,7 @@ export function attendanceOf(
   for (const v of inDay) {
     const prev = stays[stays.length - 1];
     if (prev && v.from <= prev.to) {
-      if (v.to > prev.to || v.exit === null) stays[stays.length - 1] = { ...prev, to: Math.max(prev.to, v.to), exit: v.exit, exitFix: v.exitFix };
+      if (v.to > prev.to || v.exit === null) stays[stays.length - 1] = { ...prev, to: Math.max(prev.to, v.to), exit: v.exit, exitFix: v.exitFix, checkedOut: v.checkedOut };
     } else stays.push(v);
   }
 
@@ -632,10 +635,12 @@ export function attendanceOf(
       return;
     }
     // Within an approved permission (15 minutes either side): personal time the employee was allowed; nobody is asked.
-    const permitted = !decision && !travel && (w.excused ?? []).some((x) => span.from >= x.from - PERMISSION_SLACK_MS && span.to <= x.to + PERMISSION_SLACK_MS);
-    const kind = travel ? 'OFFICIAL' : permitted ? 'PERSONAL' : (decision?.kind ?? 'UNEXPLAINED');
+    // Ended with a Check Out tap: their own time off (a break, or going home early), never questioned as an outing.
+    const checkedOut = !decision && !travel && !!stay.checkedOut;
+    const permitted = !decision && !travel && !checkedOut && (w.excused ?? []).some((x) => span.from >= x.from - PERMISSION_SLACK_MS && span.to <= x.to + PERMISSION_SLACK_MS);
+    const kind = travel ? 'OFFICIAL' : permitted || checkedOut ? 'PERSONAL' : (decision?.kind ?? 'UNEXPLAINED');
     counted.push({ span, kind });
-    outings.push({ leftAt, returnedAt, minutes: toMin(span.to - span.from), kind, note: permitted ? 'Permission' : (decision?.note ?? null), site: stay.site || null, fix: stay.exitFix ?? null, employeeKind: decision?.employeeKind ?? null, employeeNote: decision?.employeeNote ?? null, decidedByAdmin: decision?.decidedByAdmin ?? false, auto: travel ? 'TRAVEL' : permitted ? 'PERMISSION' : null });
+    outings.push({ leftAt, returnedAt, minutes: toMin(span.to - span.from), kind, note: permitted ? 'Permission' : checkedOut ? 'Checked out' : (decision?.note ?? null), site: stay.site || null, fix: stay.exitFix ?? null, employeeKind: decision?.employeeKind ?? null, employeeNote: decision?.employeeNote ?? null, decidedByAdmin: decision?.decidedByAdmin ?? false, auto: travel ? 'TRAVEL' : permitted ? 'PERMISSION' : checkedOut ? 'CHECKED_OUT' : null });
   };
   stays.forEach((v, i) => {
     const next = stays[i + 1];

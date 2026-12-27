@@ -52,3 +52,26 @@ describe('overtime needs approval', () => {
     expect(r).toMatchObject({ overtimeMin: 120, overtimeHeld: null });
   });
 });
+
+describe('Check Out tap', () => {
+  const D = Date.parse('2026-12-27T00:00:00+05:30');
+  const t = (h: number, m = 0) => D + (h * 60 + m) * 60_000;
+  const W = { workingDay: true, dayStart: D, dayEnd: D + 86_400_000, start: t(9), grace: t(9, 15), end: t(18), shortExitMin: 5, halfDayMin: 240, fullDayMin: 480 };
+  it('a break and going home by Check Out are not questioned; going home early is still "left early"', () => {
+    const day = [
+      { enter: t(9, 23), exit: t(10, 59), site: 'My house', checkedOut: true },
+      { enter: t(12, 30), exit: t(17, 17), site: 'My house', checkedOut: true },
+    ];
+    const r = attendanceOf(day, W, t(19));
+    expect(r.outings.map((o) => [o.kind, o.auto])).toEqual([
+      ['PERSONAL', 'CHECKED_OUT'],
+      ['PERSONAL', 'CHECKED_OUT'],
+    ]);
+    expect(r.unexplainedMin).toBe(0);
+    expect(r.earlyMin).toBe(43);
+  });
+  it('a site exit without a Check Out is still questioned', () => {
+    const r = attendanceOf([{ enter: t(9), exit: t(17), site: 'Office' }], W, t(19));
+    expect(r.outings[0]).toMatchObject({ kind: 'UNEXPLAINED', auto: null });
+  });
+});

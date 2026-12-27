@@ -266,6 +266,7 @@ export default function AttendanceDayScreen() {
               {o.returnedAt ? t('Back at {{time}}', { time: time(o.returnedAt) }) : t('Not back yet')} · {t('Away for {{time}}', { time: hours(o.minutes) })}
             </Text>
             {o.auto === 'TRAVEL' && <Text size="xs" tone="muted">{t('Travel between work sites, counted automatically')}</Text>}
+            {o.auto === 'CHECKED_OUT' && <Text size="xs" tone="muted">{t('Checked out with the button, not questioned')}</Text>}
             {o.fix && (
               <View style={{ gap: 2 }}>
                 <Text size="xs" tone="muted">{t('Where they left the site:')}</Text>

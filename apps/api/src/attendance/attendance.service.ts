@@ -11,6 +11,7 @@ import {
   AUTO_CHECKOUT_MIN,
   modeOf,
   PUNCH_MODES,
+  type Visit,
   trackingWindowFor,
   daysBetween,
   ATTENDANCE_SELFIE_KEEP_DAYS,
@@ -472,7 +473,7 @@ export class AttendanceService {
       const mode = rules.mode ?? 'AUTO';
       // Office / Field force: attendance comes from the Check In / Check Out buttons, not from the work site visits.
       const own = PUNCH_MODES.includes(mode) ? [] : visits.filter((v) => v.objectId === p.id && siteCountsFor(s, p.id, p.branchId, siteOf.get(v.geofenceId)?.branchId ?? null));
-      const mine = own
+      const mine: Visit[] = own
         .map((v) => ({
           enter: v.enterTime.getTime(),
           exit: v.exitTime?.getTime() ?? staleOpenEnd(v, own),
@@ -510,7 +511,7 @@ export class AttendanceService {
         const autoOut = Math.max(w.end, x.at.getTime()) + AUTO_CHECKOUT_MIN * 60_000;
         if (!outAt && now >= autoOut) noCheckOut = true;
         const exit = outAt ? outAt.at.getTime() : now < autoOut ? null : Math.max(w.end, x.at.getTime());
-        mine.push({ enter: x.at.getTime(), exit, site: x.site ?? 'Check In', enterFix: fix(x.lat, x.lng, x.accM), exitFix: outAt ? fix(outAt.lat, outAt.lng, outAt.accM) : null });
+        mine.push({ enter: x.at.getTime(), exit, site: x.site ?? 'Check In', enterFix: fix(x.lat, x.lng, x.accM), exitFix: outAt ? fix(outAt.lat, outAt.lng, outAt.accM) : null, checkedOut: !!outAt });
       }
       const taken = new Map(decisions.filter((d) => d.objectId === p.id).map((d) => [d.leftAt.getTime(), { kind: d.kind as OutingKind, note: d.note, employeeKind: d.employeeKind as OutingKind | null, employeeNote: d.employeeNote, decidedByAdmin: !!d.decidedById }]));
       const mineSignal = signal?.get(p.id);
@@ -1263,7 +1264,7 @@ export class AttendanceService {
         }
         // Time outside only matters on a working day while the shift runs, and not once it is approved.
         const out = r.outings[r.outings.length - 1];
-        if (r.status === 'DAY_OFF' || r.state !== 'OUT' || !out || out.returnedAt !== null || out.kind === 'OFFICIAL' || out.auto === 'PERMISSION') continue;
+        if (r.status === 'DAY_OFF' || r.state !== 'OUT' || !out || out.returnedAt !== null || out.kind === 'OFFICIAL' || out.auto === 'PERMISSION' || out.auto === 'CHECKED_OUT') continue;
         const left = clock.format(new Date(out.leftAt));
         const where = out.site ?? 'the work site';
         if (await claim(`vt:attendance:ATTENDANCE_LEFT_SITE:${r.objectId}:${out.leftAt}`)) {
