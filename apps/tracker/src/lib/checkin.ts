@@ -59,6 +59,9 @@ export const CS = {
   cancel: 'Cancel',
   offsiteWaiting: 'Your Check In away from the work site waits for your admin',
   faceTitle: 'Face check',
+  faceMatched: 'Face matched',
+  faceNotMatched: 'Face not matched',
+  faceMatchedSub: 'Checking you in…',
   consentTitle: 'Before you register your face',
   consentPoints: [
     'Your company uses face check to confirm it is really you at Check In.',

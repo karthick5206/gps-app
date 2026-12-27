@@ -26,6 +26,7 @@ export default function FaceCheckScreen() {
   const [ready, setReady] = useState(false);
   const [shots, setShots] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
+  const [matched, setMatched] = useState(false);
   // Registration starts with a clear notice; nothing is taken until the person agrees.
   const [agreed, setAgreed] = useState(!enrol);
   const gave = useRef(false);
@@ -60,14 +61,16 @@ export default function FaceCheckScreen() {
       const r = await faceApi.check(token, uris);
       // The server decides whether a failed match still checks in (the company's rule); the ticket says so.
       if (!r.ok && r.message) {
-        Alert.alert(CS.faceTitle, serverText(r.message), [
+        Alert.alert(CS.faceNotMatched, serverText(r.message), [
           { text: CS.cancel, style: 'cancel', onPress: () => finish(null) },
           { text: 'Try again', onPress: () => (setShots([]), setSending(false)) },
           ...(r.ticket ? [{ text: 'Continue', onPress: () => finish(r.ticket) }] : []),
         ]);
         return;
       }
-      finish(r.ticket);
+      // Say it clearly before going back: the person should know the face check passed.
+      setMatched(true);
+      setTimeout(() => finish(r.ticket), 1200);
     } catch (e) {
       Alert.alert(enrol ? CS.faceEnrolTitle : CS.faceTitle, message(e));
       setShots([]);
@@ -97,6 +100,15 @@ export default function FaceCheckScreen() {
           <Button title={CS.consentAgree} onPress={() => setAgreed(true)} />
           <Button title={CS.consentLater} variant="outline" onPress={() => finish(null)} />
         </View>
+      </SafeAreaView>
+    );
+  }
+  if (matched) {
+    return (
+      <SafeAreaView style={[styles.dark, styles.center, { backgroundColor: '#15803d' }]} accessibilityLiveRegion="assertive">
+        <Text style={styles.tick} accessibilityElementsHidden>✓</Text>
+        <Text style={styles.title}>{CS.faceMatched}</Text>
+        <Text style={styles.white}>{CS.faceMatchedSub}</Text>
       </SafeAreaView>
     );
   }
@@ -149,6 +161,7 @@ const styles = StyleSheet.create({
   bottom: { alignSelf: 'stretch', gap: 12, padding: 24 },
   white: { color: '#ffffff', fontSize: 16, textAlign: 'center' },
   consent: { justifyContent: 'center', padding: 24, gap: 20 },
+  tick: { color: '#ffffff', fontSize: 72, fontWeight: '800' },
   points: { gap: 12 },
   point: { color: '#ffffff', fontSize: 15, lineHeight: 22 },
 });
