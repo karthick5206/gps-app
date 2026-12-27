@@ -12,8 +12,10 @@ import {
   JOB_RADIUS_MAX_M,
   JOB_RADIUS_MIN_M,
   JOB_STATUSES,
+  JOB_TOO_FAST_SEC,
   jobDistanceM,
   jobNumber,
+  jobPlaceRadiusM,
   missingProof,
   type JobCustomerDto,
   type JobDetailDto,
@@ -474,6 +476,10 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       onSiteMin: onSite,
       late: isLate(r, dayEnd, windowEnd, now),
       rating: r.rating,
+      arrivedDistM: r.arrivedDistM,
+      completedDistM: r.completedDistM,
+      awayFromPlace: isAway(r),
+      doneTooFast: !!(r.arrivedAt && r.completedAt && r.completedAt.getTime() - r.arrivedAt.getTime() < JOB_TOO_FAST_SEC * 1000),
     };
   }
 
@@ -504,7 +510,12 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.trackedObject.findMany({ where: { id: { in: byIds } }, select: { id: true, name: true } }),
     ]);
     const who = new Map([...users, ...objs].map((x) => [x.id, x.name]));
-    const events: JobEventDto[] = r.events.map((e) => ({ at: e.at.toISOString(), status: e.status as JobStatus, by: who.get(e.byUserId ?? e.byObjectId ?? '') ?? null, note: e.note, lat: e.lat, lng: e.lng, auto: e.auto }));
+    const placeOn = proofOf(r.type.proof).placeCheck !== 'OFF';
+    const events: JobEventDto[] = r.events.map((e) => {
+      const distM = r.lat !== null && r.lng !== null && e.lat !== null && e.lng !== null ? Math.round(jobDistanceM({ lat: r.lat, lng: r.lng }, { lat: e.lat, lng: e.lng })) : null;
+      const away = placeOn && distM !== null && AT_PLACE_STEPS.includes(e.status as JobStatus) && distM > jobPlaceRadiusM(r.radiusM);
+      return { at: e.at.toISOString(), status: e.status as JobStatus, by: who.get(e.byUserId ?? e.byObjectId ?? '') ?? null, note: e.note, lat: e.lat, lng: e.lng, auto: e.auto, distM, away };
+    });
     const photos: JobPhotoDto[] = r.photos.map((p) => ({ id: p.id, kind: p.kind as JobPhotoDto['kind'], width: p.width, height: p.height, takenAt: p.takenAt.toISOString(), lat: p.lat, lng: p.lng }));
     return { ...dto, type: this.typeDto(r.type), events, photos };
   }
@@ -843,7 +854,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       if (!Number.isFinite(fix) || now - fix > ARRIVE_FIX_MAX_AGE_MS) continue;
       if (jobDistanceM({ lat: j.lat!, lng: j.lng! }, { lat: l.lat, lng: l.lng }) > j.radiusM) continue;
       try {
-        await this.move(j, 'ARRIVED', { auto: true, note: 'Reached the job place (GPS)', lat: l.lat, lng: l.lng });
+        await this.move(j, 'ARRIVED', { auto: true, note: 'Reached the job place (GPS)', lat: l.lat, lng: l.lng }, { arrivedDistM: Math.round(jobDistanceM({ lat: j.lat!, lng: j.lng! }, { lat: l.lat, lng: l.lng })) });
         n++;
       } catch {
         // changed meanwhile
@@ -926,17 +937,25 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const note = text(b.note, JOB_NOTE_MAX);
     if ((to === 'FAILED' || to === 'REJECTED') && !note) throw new BadRequestException('Tell your office why');
     const extra: Prisma.FieldJobUpdateInput = {};
+    const rules = proofOf(job.type.proof);
+    // Place check: how far the phone is from the job pin when it says Arrived / Working / Completed.
+    const distM = job.lat !== null && job.lng !== null && b.lat != null && b.lng != null ? Math.round(jobDistanceM({ lat: job.lat, lng: job.lng }, { lat: b.lat, lng: b.lng })) : null;
+    const away = rules.placeCheck !== 'OFF' && distM !== null && distM > jobPlaceRadiusM(job.radiusM);
+    if (away && rules.placeCheck === 'BLOCK' && AT_PLACE_STEPS.includes(to)) throw new BadRequestException(`You are ${distanceText(distM)} from the job place. Go to the job place first`);
+    if (to === 'ARRIVED') extra.arrivedDistM = distM;
     if (to === 'COMPLETED') {
-      const rules = proofOf(job.type.proof);
       const { answers, error } = cleanJobAnswers(fieldsOf(job.type.fields), { ...((job.answers as Record<string, unknown>) ?? {}), ...(b.answers ?? {}) }, true);
       if (error) throw new BadRequestException(error);
       const counts = (await this.photoCounts([job.id])).get(job.id) ?? { photos: 0, signature: false };
-      const onSite = job.lat !== null && job.lng !== null && b.lat != null && b.lng != null ? jobDistanceM({ lat: job.lat, lng: job.lng }, { lat: b.lat, lng: b.lng }) <= Math.max(job.radiusM, 100) : null;
-      const missing = missingProof(rules, { photos: counts.photos, note: !!(note ?? job.note), signature: counts.signature, otp: !!job.otpVerifiedAt, onSite });
+      const missing = missingProof(rules, { photos: counts.photos, note: !!(note ?? job.note), signature: counts.signature, otp: !!job.otpVerifiedAt, onSite: distM === null ? null : !away });
       if (missing.length) throw new BadRequestException(`Before completing, add ${missing.join(', ')}`);
       extra.answers = answers as Prisma.InputJsonValue;
       if (note) extra.note = note;
-      if (!job.arrivedAt) extra.arrivedAt = new Date();
+      if (!job.arrivedAt) {
+        extra.arrivedAt = new Date();
+        extra.arrivedDistM = distM;
+      }
+      extra.completedDistM = distM;
     } else if (b.answers) {
       const { answers } = cleanJobAnswers(fieldsOf(job.type.fields), { ...((job.answers as Record<string, unknown>) ?? {}), ...b.answers }, false);
       extra.answers = answers as Prisma.InputJsonValue;
@@ -944,6 +963,10 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     // A step saved on the phone without signal keeps its own time (up to 2 days back, never in the future).
     const at = b.at && Number.isFinite(Date.parse(b.at)) ? new Date(Math.min(Date.now(), Math.max(Date.parse(b.at), Date.now() - 2 * 86_400_000, job.updatedAt.getTime()))) : null;
     await this.move(job, to, { byObjectId: p.objectId, note: to === 'COMPLETED' ? null : note, lat: b.lat ?? null, lng: b.lng ?? null, at }, extra);
+    if (away && (to === 'COMPLETED' || to === 'ARRIVED')) {
+      const person = await this.person(p.companyId, p.objectId).catch(() => null);
+      if (person) await this.attendance.raiseFor(p.companyId, person, 'FIELD_JOB', `${to === 'COMPLETED' ? 'Completed' : 'Marked arrived at'} ${job.title} ${distanceText(distM!)} away from the job place`).catch(() => undefined);
+    }
     return this.detail(p.companyId, id);
   }
 
@@ -1099,4 +1122,18 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     if (j.windowFrom === null && j.windowTo === null) return 'Any time';
     return `${j.windowFrom !== null ? hhmm(j.windowFrom) : '—'}–${j.windowTo !== null ? hhmm(j.windowTo) : '—'}`;
   }
+}
+
+/** Steps that say "I am at the job place": checked against the job circle. */
+const AT_PLACE_STEPS: JobStatus[] = ['ARRIVED', 'IN_PROGRESS', 'COMPLETED'];
+
+function distanceText(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
+}
+
+/** Completed (or, while open, arrived) outside the job circle, unless the job type does not check the place. */
+function isAway(r: JobRow): boolean {
+  if (proofOf(r.type.proof).placeCheck === 'OFF') return false;
+  const d = r.completedDistM ?? (r.completedAt ? null : r.arrivedDistM);
+  return d !== null && d > jobPlaceRadiusM(r.radiusM);
 }

@@ -66,11 +66,23 @@ export interface JobProofRules {
   signature: ProofMode;
   /** A 6-digit code sent to the customer's mobile; staff type it to close the job. */
   customerOtp: ProofMode;
-  /** Completing is refused unless the phone is within the job's radius. */
+  /** Completing is refused unless the phone is within the job's radius (= placeCheck BLOCK). */
   mustBeOnSite: boolean;
+  /** Arrived / Completed away from the job place: BLOCK = refused, FLAG = allowed and marked for the admin, OFF = not checked. */
+  placeCheck: JobPlaceCheck;
 }
 
-export const DEFAULT_PROOF: JobProofRules = { photo: 'OPTIONAL', minPhotos: 1, note: 'OPTIONAL', signature: 'OFF', customerOtp: 'OFF', mustBeOnSite: false };
+export type JobPlaceCheck = 'BLOCK' | 'FLAG' | 'OFF';
+
+/** Arrived and Completed less than this apart → "Done too fast". */
+export const JOB_TOO_FAST_SEC = 60;
+
+/** The circle used for the place check: the job's radius, never under 100 m (GPS error). */
+export function jobPlaceRadiusM(radiusM: number): number {
+  return Math.max(radiusM, 100);
+}
+
+export const DEFAULT_PROOF: JobProofRules = { photo: 'OPTIONAL', minPhotos: 1, note: 'OPTIONAL', signature: 'OFF', customerOtp: 'OFF', mustBeOnSite: false, placeCheck: 'FLAG' };
 
 /** Custom form fields of a job type (filled on the phone when completing). */
 export const JOB_FIELD_TYPES = ['TEXT', 'NUMBER', 'YES_NO', 'CHOICE', 'MULTI_CHOICE', 'DATE', 'AMOUNT'] as const;
@@ -169,6 +181,10 @@ export interface JobEventDto {
   lng: number | null;
   /** Set by the system (arrival by GPS, approval). */
   auto: boolean;
+  /** Metres from the job place (null = no job pin or no GPS on that step). */
+  distM: number | null;
+  /** Outside the job circle. */
+  away: boolean;
 }
 
 export interface JobDto {
@@ -224,6 +240,13 @@ export interface JobDto {
   late: boolean;
   /** Customer rating 1–5 from the completion message link, if given. */
   rating: number | null;
+  /** Metres from the job place when Arrived / Completed was tapped (null = no job pin or no phone GPS). */
+  arrivedDistM: number | null;
+  completedDistM: number | null;
+  /** Completed (or arrived) outside the job circle. */
+  awayFromPlace: boolean;
+  /** Arrived → Completed in under a minute. */
+  doneTooFast: boolean;
 }
 
 export interface JobDetailDto extends JobDto {

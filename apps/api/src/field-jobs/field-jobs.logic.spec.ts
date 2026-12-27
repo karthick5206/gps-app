@@ -21,7 +21,11 @@ describe('field jobs rules', () => {
   });
 
   it('fills proof and message defaults', () => {
-    expect(proofOf({})).toEqual({ photo: 'OPTIONAL', minPhotos: 1, note: 'OPTIONAL', signature: 'OFF', customerOtp: 'OFF', mustBeOnSite: false });
+    expect(proofOf({})).toEqual({ photo: 'OPTIONAL', minPhotos: 1, note: 'OPTIONAL', signature: 'OFF', customerOtp: 'OFF', mustBeOnSite: false, placeCheck: 'FLAG' });
+    // Old types: mustBeOnSite true → BLOCK; new setting wins.
+    expect(proofOf({ mustBeOnSite: true }).placeCheck).toBe('BLOCK');
+    expect(proofOf({ placeCheck: 'OFF', mustBeOnSite: true }).placeCheck).toBe('OFF');
+    expect(proofOf({ placeCheck: 'BLOCK' }).mustBeOnSite).toBe(true);
     expect(proofOf({ photo: 'REQUIRED', minPhotos: 3, signature: 'bad' }).signature).toBe('OFF');
     expect(notifyOf({ channels: ['SMS', 'FAX'] }).channels).toEqual(['SMS']);
   });

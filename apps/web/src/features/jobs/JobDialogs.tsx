@@ -437,6 +437,17 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
                 {j.travelKm !== null && <Row label={t('Travel')}>{t('{{km}} km', { km: j.travelKm })}</Row>}
                 {j.onSiteMin !== null && <Row label={t('On site')}>{t('{{n}} min', { n: j.onSiteMin })}</Row>}
                 {j.late && <Row label={t('Late')}>{t('Finished after the time window')}</Row>}
+                {(j.completedDistM !== null || j.arrivedDistM !== null) && (
+                  <Row label={t('Place check')}>
+                    <span className={cn(j.awayFromPlace && 'font-medium text-destructive')}>
+                      {j.awayFromPlace
+                        ? t('{{step}} {{d}} away from the job place', { step: j.completedDistM !== null ? t('Completed') : t('Arrived'), d: distText(j.completedDistM ?? j.arrivedDistM!) })
+                        : t('At the job place ({{d}})', { d: distText(j.completedDistM ?? j.arrivedDistM!) })}
+                    </span>
+                  </Row>
+                )}
+                {j.lat !== null && j.status === 'COMPLETED' && j.completedDistM === null && <Row label={t('Place check')}>{t('No phone location when completed')}</Row>}
+                {j.doneTooFast && <Row label={t('Done too fast')}><span className="font-medium text-warning">{t('Arrived and completed within a minute')}</span></Row>}
                 {j.closeReason && <Row label={t('Reason')}>{j.closeReason}</Row>}
                 {j.note && <Row label={t('Staff note')}>{j.note}</Row>}
                 {j.otpVerified && <Row label={t('Customer code')}>{t('Verified')}</Row>}
@@ -488,6 +499,7 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
                       <span className="font-medium">{t(JOB_STATUS_LABELS[e.status])}</span>
                       <span className="text-muted-foreground"> · {time(e.at)}</span>
                       {e.by && <span className="text-muted-foreground"> · {e.by}</span>}
+                      {e.distM !== null && <span className={cn(e.away ? 'font-medium text-destructive' : 'text-muted-foreground')}> · {e.away ? t('{{d}} away', { d: distText(e.distM) }) : distText(e.distM)}</span>}
                       {e.auto && <Badge variant="muted" className="ml-1">{t('Automatic')}</Badge>}
                       {e.note && <p className="text-muted-foreground">{e.note}</p>}
                     </li>
@@ -639,10 +651,18 @@ export function JobTypeDialog({ open, onOpenChange, type }: { open: boolean; onO
                   {t('photos')}
                 </label>
               )}
-              <label className="flex items-center gap-2 text-sm">
-                <Switch checked={proof.mustBeOnSite} onCheckedChange={(v) => setProof({ ...proof, mustBeOnSite: v })} />
-                {t('Complete only at the job place (GPS)')}
-              </label>
+              <Field label={t('If staff are away from the job place')}>
+                <Select value={proof.placeCheck} onValueChange={(v) => setProof({ ...proof, placeCheck: v as JobProofRules['placeCheck'], mustBeOnSite: v === 'BLOCK' })}>
+                  <SelectTrigger className="w-80">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="FLAG">{t('Allow, and mark it for me (recommended)')}</SelectItem>
+                    <SelectItem value="BLOCK">{t("Don't allow Arrived / Complete")}</SelectItem>
+                    <SelectItem value="OFF">{t("Don't check the place")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
             </div>
           </section>
 
@@ -821,3 +841,7 @@ export function CustomerDialog({ open, onOpenChange, customer }: { open: boolean
 
 export const isOpenJob = (s: JobStatus) => JOB_ACTIVE.includes(s) || s === 'UNASSIGNED' || s === 'PENDING_APPROVAL';
 export const useOpenCount = (jobs: JobDto[]) => useMemo(() => jobs.filter((j) => isOpenJob(j.status)).length, [jobs]);
+
+function distText(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
+}

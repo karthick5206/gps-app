@@ -9,6 +9,7 @@ import {
   JOB_STATUS_LABELS,
   PROOF_MODES,
   type JobFieldDef,
+  type JobPlaceCheck,
   type JobNotifyRules,
   type JobProofRules,
   type JobStatus,
@@ -20,13 +21,16 @@ const mode = (v: unknown, d: (typeof PROOF_MODES)[number]) => ((PROOF_MODES as r
 /** Stored proof rules (JSON) → complete rules with defaults. */
 export function proofOf(raw: unknown): JobProofRules {
   const o = obj(raw);
+  // Old types only had mustBeOnSite: true → BLOCK, otherwise the new default (FLAG).
+  const place: JobPlaceCheck = o.placeCheck === 'BLOCK' || o.placeCheck === 'FLAG' || o.placeCheck === 'OFF' ? o.placeCheck : o.mustBeOnSite === true ? 'BLOCK' : DEFAULT_PROOF.placeCheck;
   return {
     photo: mode(o.photo, DEFAULT_PROOF.photo),
     minPhotos: Math.min(10, Math.max(1, Number.isInteger(o.minPhotos) ? (o.minPhotos as number) : DEFAULT_PROOF.minPhotos)),
     note: mode(o.note, DEFAULT_PROOF.note),
     signature: mode(o.signature, DEFAULT_PROOF.signature),
     customerOtp: mode(o.customerOtp, DEFAULT_PROOF.customerOtp),
-    mustBeOnSite: o.mustBeOnSite === true,
+    mustBeOnSite: place === 'BLOCK',
+    placeCheck: place,
   };
 }
 

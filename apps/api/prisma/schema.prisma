@@ -5339,6 +5339,9 @@ model FieldJob {
   otpTries          Int       @default(0)
   otpVerifiedAt     DateTime? @db.Timestamptz(3)
   travelKm          Float?
+  /// Metres from the job place when Arrived / Completed was recorded (null = no job pin or no phone GPS).
+  arrivedDistM      Int?
+  completedDistM    Int?
   /// Customer tracking / feedback link token (random, url-safe) and the rating they gave.
   shareToken        String?   @unique
   rating            Int?

@@ -236,6 +236,10 @@ function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: 
                     <div className="flex flex-wrap items-center gap-1">
                       <JobStatusBadge status={j.status} />
                       {j.late && <Badge variant="warning">{t('Late')}</Badge>}
+        {j.awayFromPlace && <Badge variant="destructive">{t('Away from place')}</Badge>}
+        {j.doneTooFast && <Badge variant="warning">{t('Too fast')}</Badge>}
+                      {j.awayFromPlace && <Badge variant="destructive">{t('Away from place')}</Badge>}
+                      {j.doneTooFast && <Badge variant="warning">{t('Too fast')}</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="text-right text-xs text-muted-foreground">
@@ -267,6 +271,8 @@ function JobCard({ job: j, showDay, onOpen }: { job: JobDto; showDay: boolean; o
       <div className="flex flex-wrap items-center gap-1">
         <JobStatusBadge status={j.status} />
         {j.late && <Badge variant="warning">{t('Late')}</Badge>}
+        {j.awayFromPlace && <Badge variant="destructive">{t('Away from place')}</Badge>}
+        {j.doneTooFast && <Badge variant="warning">{t('Too fast')}</Badge>}
         <span className="ml-auto text-xs text-muted-foreground">{j.assigneeName ?? t('Not assigned')}</span>
       </div>
     </button>
@@ -513,7 +519,7 @@ function TypesTab() {
       x.proof.note === 'REQUIRED' ? t('note') : null,
       x.proof.signature === 'REQUIRED' ? t('signature') : null,
       x.proof.customerOtp === 'REQUIRED' ? t('customer code') : null,
-      x.proof.mustBeOnSite ? t('at the place') : null,
+      x.proof.placeCheck === 'BLOCK' ? t('at the place') : x.proof.placeCheck === 'FLAG' ? t('place checked') : null,
     ]
       .filter(Boolean)
       .join(' · ') || t('Nothing required');
