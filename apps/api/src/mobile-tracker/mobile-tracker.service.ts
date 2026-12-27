@@ -552,7 +552,7 @@ export class MobileTrackerService {
       select: {
         uniqueId: true,
         activationEmail: true,
-        company: { select: { id: true, name: true, accountType: true, settings: true } },
+        company: { select: { id: true, name: true, accountType: true, settings: true, isPlatform: true } },
         licenceSeat: { select: { source: true, expiresAt: true } },
         assignments: { where: { toTime: null }, select: { object: { select: { name: true } } } },
       },
