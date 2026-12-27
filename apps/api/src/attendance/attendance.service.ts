@@ -50,7 +50,7 @@ import {
   type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, wifiNameKey, effectiveIdentityCheck } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { allCompaniesOr, objectScopeWhere } from '../access/access-rules';
 import { AuthContext } from '../access/auth-context';
@@ -1150,7 +1150,7 @@ export class AttendanceService {
 
   /**
    * Face data follows the privacy policy: Check In face photos go after the same days as selfies, and a person's
-   * face registrations go 30 days after the person is deleted (a hard delete removes them at once by cascade).
+   * face registrations go 30 days after the person is switched off, or at once when the person is deleted.
    */
   async removeOldFaceData(now: number): Promise<number> {
     const old = new Date(now - ATTENDANCE_SELFIE_KEEP_DAYS * 86_400_000);
@@ -1159,12 +1159,25 @@ export class AttendanceService {
       await unlink(join(FACES_DIR, p.photoKey!)).catch(() => undefined);
       await this.prisma.attendancePunch.update({ where: { id: p.id }, data: { photoKey: null } });
     }
-    const gone = await this.prisma.faceProfile.findMany({ where: { object: { deletedAt: { lt: new Date(now - 30 * 86_400_000) } } }, select: { id: true, photoKey: true }, take: 500 });
+    // Staff switched off (left the company) for 30 days: their face registrations go.
+    const gone = await this.prisma.faceProfile.findMany({ where: { object: { isActive: false, updatedAt: { lt: new Date(now - 30 * 86_400_000) } } }, select: { id: true, photoKey: true }, take: 500 });
     for (const g of gone) {
       await unlink(join(FACES_DIR, g.photoKey)).catch(() => undefined);
       await this.prisma.faceProfile.delete({ where: { id: g.id } });
     }
-    return punches.length + gone.length;
+    // A deleted person loses the rows by cascade; their photo files are swept here.
+    const files = await readdir(join(FACES_DIR, 'profiles')).catch(() => [] as string[]);
+    const kept = new Set((await this.prisma.faceProfile.findMany({ select: { photoKey: true } })).map((p) => p.photoKey));
+    let swept = 0;
+    for (const name of files) {
+      if (kept.has(`profiles/${name}`)) continue;
+      // A file written moments ago may not have its row yet.
+      const info = await stat(join(FACES_DIR, 'profiles', name)).catch(() => null);
+      if (!info || now - info.mtimeMs < 3_600_000) continue;
+      await unlink(join(FACES_DIR, 'profiles', name)).catch(() => undefined);
+      swept++;
+    }
+    return punches.length + gone.length + swept;
   }
 
   // ───────────── job ─────────────

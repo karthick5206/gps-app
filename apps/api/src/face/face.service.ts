@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, StreamableFile } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, StreamableFile, Logger } from '@nestjs/common';
 import type { FaceStatus } from '@veetracer/shared';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -49,6 +49,7 @@ const MIN_FACE_SIZE = 0.18;
  */
 @Injectable()
 export class FaceService {
+  private readonly logger = new Logger('Face');
   constructor(
     private readonly prisma: PrismaService,
     private readonly engine: FaceEngine,
@@ -67,13 +68,15 @@ export class FaceService {
     if (photos.length < 2 || photos.length > 5) throw new BadRequestException('Take 3 photos of your face');
     const read: FaceReading[] = [];
     for (const [i, p] of photos.entries()) {
-      const r = await this.engine.read(p).catch(() => null);
+      const r = await this.engine.read(p).catch((e: Error) => (this.logger.warn(`Face read failed (${p.length} bytes): ${e.message}`), null));
       const n = `Photo ${i + 1}`;
+      this.logger.log(`Registration photo ${i + 1}: ${p.length} bytes, faces ${r?.faces ?? 'error'}, size ${r?.size.toFixed(2) ?? '-'}, turn ${r?.turn.toFixed(2) ?? '-'}`);
       if (!r?.code) throw new BadRequestException(`${n}: no face found. Face the camera in good light.`);
       if (r.faces > 1) throw new BadRequestException(`${n}: more than one face. Only you should be in the photo.`);
       if (r.size < MIN_FACE_SIZE) throw new BadRequestException(`${n}: your face is too small. Hold the phone closer.`);
       read.push(r);
     }
+    this.logger.log(`Registration same-person scores: ${read.slice(1).map((r) => faceSimilarity(read[0].code!, r.code!).toFixed(2)).join(', ')}`);
     for (let i = 1; i < read.length; i++) if (faceSimilarity(read[0].code!, read[i].code!) < FACE_MATCH_MIN) throw new BadRequestException('The photos do not look like the same person. Take them again.');
     const turns = read.map((r) => r.turn);
     if (Math.max(...turns) - Math.min(...turns) < FACE_TURN_MIN) throw new BadRequestException('Turn your head a little left and right for the 2nd and 3rd photo.');
@@ -118,13 +121,14 @@ export class FaceService {
     if (photos.length !== 2) throw new BadRequestException('Take the 2 face photos');
     const profile = await this.prisma.faceProfile.findFirst({ where: { objectId: c.p.id, status: 'APPROVED' }, orderBy: { decidedAt: 'desc' }, select: { embeddings: true } });
     const registered = (profile?.embeddings as number[][] | undefined) ?? [];
-    const [a, b] = await Promise.all(photos.map((p) => this.engine.read(p).catch(() => null)));
+    const [a, b] = await Promise.all(photos.map((p) => this.engine.read(p).catch((e: Error) => (this.logger.warn(`Face read failed (${p.length} bytes): ${e.message}`), null))));
     let message: string | null = null;
     if (!a?.code || !b?.code) message = 'No face found. Face the camera in good light.';
     const score = a?.code && b?.code ? Math.min(bestMatch(a.code, registered), bestMatch(b.code, registered)) : 0;
     const live = !!a?.code && !!b?.code && Math.abs(a.turn - b.turn) >= FACE_TURN_MIN;
     if (!message && !live) message = 'Turn your head a little for the second photo.';
     const ok = !message && score >= FACE_MATCH_MIN;
+    this.logger.log(`Face check: faces ${a?.faces ?? 'error'}/${b?.faces ?? 'error'}, score ${score.toFixed(2)}, turn change ${a && b ? Math.abs(a.turn - b.turn).toFixed(2) : '-'}, ok ${ok}`);
     if (!message && !ok) message = 'Your face did not match your registered face.';
     // Keep the check-in face for the admin (the straight photo, small).
     let photoKey: string | null = null;
