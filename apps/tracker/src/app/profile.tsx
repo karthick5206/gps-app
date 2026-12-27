@@ -1,16 +1,41 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { WEB_URL } from '@/components/HomeMenu';
-import { Row, Section } from '@/components/ui';
+import { Button, Row, Section } from '@/components/ui';
 import { ProfilePhoto } from '@/components/ProfilePhoto';
-import { ApiError } from '@/lib/api';
+import { api, ApiError, type PhoneAttendance } from '@/lib/api';
+import { CS, faceEnrol } from '@/lib/checkin';
 import { deleteAccount } from '@/lib/control';
 import { APP_VERSION } from '@/lib/device';
-import { photoFeatures, store, useStoreVersion } from '@/lib/state';
+import { getToken, photoFeatures, store, useStoreVersion } from '@/lib/state';
 import { S } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 
 const dateOnly = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+/** Face check status and (re-)registration, shown only when the company uses face check. */
+function FaceSection() {
+  const [a, setA] = useState<PhoneAttendance | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      let live = true;
+      void getToken().then((token) => (token ? api.attendance(token) : null)).then((r) => live && r && setA(r)).catch(() => undefined);
+      return () => {
+        live = false;
+      };
+    }, []),
+  );
+  if (!a || (a.identityCheck !== 'FACE' && a.identityCheck !== 'BOTH')) return null;
+  const status = a.faceStatus ?? 'NONE';
+  return (
+    <Section title={CS.myFace}>
+      <Row label={CS.myFaceStatus} value={CS.faceStatusText[status] ?? status} chip={status === 'APPROVED' ? 'success' : status === 'NONE' ? 'idle' : 'warn'} />
+      <Text style={{ fontSize: 13, opacity: 0.75, paddingVertical: 6 }}>{CS.faceProfileHint}</Text>
+      {status !== 'PENDING' ? <Button title={status === 'NONE' ? CS.faceRegister : CS.faceRegisterAgain} variant={status === 'NONE' ? 'primary' : 'outline'} onPress={() => faceEnrol()} /> : null}
+    </Section>
+  );
+}
 
 /** Whose phone this is, the licence, the privacy policy and deleting the account. Sign out / deactivate and language are on the Me tab. */
 export default function ProfileScreen() {
@@ -63,6 +88,8 @@ export default function ProfileScreen() {
           ) : null}
         </Section>
       ) : null}
+
+      {session ? <FaceSection /> : null}
 
       {/* Rare and permanent, so here rather than in the quick menu. Deleted in the app; the web page stays as another way. */}
       {session ? (
