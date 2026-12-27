@@ -515,7 +515,8 @@ export class AttendanceService {
       }
       const taken = new Map(decisions.filter((d) => d.objectId === p.id).map((d) => [d.leftAt.getTime(), { kind: d.kind as OutingKind, note: d.note, employeeKind: d.employeeKind as OutingKind | null, employeeNote: d.employeeNote, decidedByAdmin: !!d.decidedById }]));
       const mineSignal = signal?.get(p.id);
-      const gaps = signal ? signalGaps(mineSignal?.pauses ?? [], mineSignal?.first ?? null, mineSignal?.last ?? null, dayStart, Math.min(now, dayEnd), rules.noSignalMin * 60_000) : [];
+      // Office / Field force: the phone sends nothing outside Check In – Check Out on purpose, so missing data is not "no signal".
+      const gaps = signal && !PUNCH_MODES.includes(mode) ? signalGaps(mineSignal?.pauses ?? [], mineSignal?.first ?? null, mineSignal?.last ?? null, dayStart, Math.min(now, dayEnd), rules.noSignalMin * 60_000) : [];
       const computed = attendanceOf(mine, w, now, gaps, taken);
       // A whole day of leave with nobody at work shows as a day off (the leave field says which); coming in anyway counts.
       const wholeLeave = !!leaveReq && !leaveReq.half && w.workingDay && computed.firstIn === null;
