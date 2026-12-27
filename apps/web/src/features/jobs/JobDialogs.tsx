@@ -21,6 +21,7 @@ import {
   type JobStatus,
   type JobTypeDto,
   type ProofMode,
+  COLLECT_METHOD_LABELS,
   JOB_PLAN_EVERY,
   JOB_PLAN_EVERY_LABELS,
   planOccurrence,
@@ -476,6 +477,14 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
                 {j.lat !== null && j.status === 'COMPLETED' && j.completedDistM === null && <Row label={t('Place check')}>{t('No phone location when completed')}</Row>}
                 {j.doneTooFast && <Row label={t('Done too fast')}><span className="font-medium text-warning">{t('Arrived and completed within a minute')}</span></Row>}
                 {j.closeReason && <Row label={t('Reason')}>{j.closeReason}</Row>}
+                {j.collected !== null && (
+                  <Row label={t('Collected')}>
+                    ₹{j.collected.toLocaleString('en-IN')}
+                    {j.collectMethod ? ` · ${t(COLLECT_METHOD_LABELS[j.collectMethod])}` : ''}
+                    {j.collectRef ? ` · ${j.collectRef}` : ''}
+                  </Row>
+                )}
+                {j.planId && <Row label={t('Recurring')}>{t('Made by a recurring job')}</Row>}
                 {j.note && <Row label={t('Staff note')}>{j.note}</Row>}
                 {j.otpVerified && <Row label={t('Customer code')}>{t('Verified')}</Row>}
                 {j.rating !== null && (
@@ -488,6 +497,23 @@ export function JobDetailSheet({ jobId, onOpenChange, onEdit }: { jobId: string 
                   </Row>
                 )}
               </dl>
+              {j.orderItems.length > 0 && (
+                <section className="space-y-2">
+                  <h3 className="text-sm font-semibold">{t('Order taken')}</h3>
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {j.orderItems.map((x, i) => (
+                        <tr key={i} className="border-b last:border-0">
+                          <td className="py-1">{x.name}</td>
+                          <td className="py-1 text-right tabular-nums">{x.qty}</td>
+                          <td className="py-1 text-right tabular-nums">{x.rate ? `₹${(x.qty * x.rate).toLocaleString('en-IN')}` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {j.orderItems.some((x) => x.rate) && <p className="text-right text-sm font-medium">{t('Total')} ₹{j.orderItems.reduce((n, x) => n + x.qty * x.rate, 0).toLocaleString('en-IN')}</p>}
+                </section>
+              )}
               {j.type.fields.length > 0 && (
                 <section className="space-y-2">
                   <h3 className="text-sm font-semibold">{t('Form')}</h3>

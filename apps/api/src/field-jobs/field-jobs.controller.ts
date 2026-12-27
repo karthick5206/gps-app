@@ -118,6 +118,10 @@ class PhoneStatusBody extends StatusBody {
 class PhoneSaveBody {
   @IsOptional() @IsString() @MaxLength(1000) note?: string | null;
   @IsOptional() @IsObject() answers?: Record<string, unknown>;
+  @IsOptional() @IsNumber() collected?: number | null;
+  @IsOptional() @IsString() @MaxLength(10) collectMethod?: string | null;
+  @IsOptional() @IsString() @MaxLength(60) collectRef?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(50) orderItems?: unknown[];
 }
 
 class OtpBody {
@@ -301,8 +305,11 @@ export class FieldJobsTrackerController {
   ) {}
 
   @Public() @Get() @Throttle({ default: { ttl: 60_000, limit: 30 } })
-  async list(@Headers('authorization') authorization?: string) {
-    return this.jobs.phoneJobs(await this.tracker.deviceOf(authorization));
+  async list(@Headers('authorization') authorization?: string, @Query('lat') lat?: string, @Query('lng') lng?: string) {
+    const la = Number(lat);
+    const ln = Number(lng);
+    const at = lat && lng && Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180 ? { lat: la, lng: ln } : null;
+    return this.jobs.phoneJobs(await this.tracker.deviceOf(authorization), at);
   }
 
   @Public() @Post() @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })

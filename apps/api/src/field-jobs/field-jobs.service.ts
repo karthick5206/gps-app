@@ -16,6 +16,11 @@ import {
   JOB_PLAN_EVERY,
   JOB_TOO_FAST_SEC,
   planOccurrence,
+  orderStops,
+  COLLECT_METHODS,
+  JOB_ORDER_MAX_ITEMS,
+  type CollectMethod,
+  type JobOrderItem,
   type JobPlanDto,
   type JobPlanEvery,
   jobDistanceM,
@@ -438,6 +443,11 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     return rows;
   }
 
+  /** A staff member of the company (for alerts from other field-work services). */
+  async staffOf(companyId: string, objectId: string) {
+    return this.person(companyId, objectId);
+  }
+
   private async person(companyId: string, objectId: string) {
     const p = await this.prisma.trackedObject.findFirst({ where: { id: objectId, companyId, isActive: true }, select: { id: true, name: true, branchId: true, plateNumber: true, assignments: { where: { toTime: null }, select: { deviceId: true }, take: 1 } } });
     if (!p) throw new BadRequestException('Staff member not found');
@@ -508,6 +518,11 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       completedDistM: r.completedDistM,
       awayFromPlace: isAway(r),
       doneTooFast: !!(r.arrivedAt && r.completedAt && r.completedAt.getTime() - r.arrivedAt.getTime() < JOB_TOO_FAST_SEC * 1000),
+      collected: r.collectedPaise === null ? null : r.collectedPaise / 100,
+      collectMethod: (r.collectMethod as CollectMethod | null) ?? null,
+      collectRef: r.collectRef,
+      orderItems: Array.isArray(r.orderItems) ? (r.orderItems as unknown as JobOrderItem[]) : [],
+      planId: r.planId,
     };
   }
 
@@ -894,6 +909,11 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
 
   // ───────────── phone (Tracker app) ─────────────
 
+  /** The staff phone's company and person when the company has field jobs (null otherwise). */
+  async phoneContext(deviceId: string): Promise<Phone | null> {
+    return this.phone(deviceId);
+  }
+
   private async phone(deviceId: string): Promise<Phone | null> {
     const d = await this.prisma.device.findUnique({
       where: { id: deviceId },
@@ -913,7 +933,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     return p;
   }
 
-  async phoneJobs(deviceId: string): Promise<PhoneJobsDto> {
+  async phoneJobs(deviceId: string, at?: { lat: number; lng: number } | null): Promise<PhoneJobsDto> {
     const p = await this.phone(deviceId);
     if (!p) return { enabled: false, staffCanCreate: false, staffCanReject: false, day: new Date().toISOString().slice(0, 10), jobs: [], types: [], customers: [] };
     const rows = await this.prisma.fieldJob.findMany({
@@ -932,7 +952,9 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       this.types(p.companyId, true),
       p.settings.staffCanCreate ? this.prisma.fieldCustomer.findMany({ where: { companyId: p.companyId, isActive: true }, select: { id: true, name: true, address: true, lat: true, lng: true, mobile: true }, orderBy: { name: 'asc' }, take: 1000 }) : [],
     ]);
-    return { enabled: true, staffCanCreate: p.settings.staffCanCreate, staffCanReject: p.settings.staffCanReject, day: p.day, jobs, types, customers };
+    const open = jobs.filter((j) => JOB_ACTIVE.includes(j.status) && j.day <= p.day && j.lat !== null && j.lng !== null).map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng! }));
+    const route = at && open.length > 1 ? orderStops(at, open) : null;
+    return { enabled: true, staffCanCreate: p.settings.staffCanCreate, staffCanReject: p.settings.staffCanReject, day: p.day, jobs, types, customers, route };
   }
 
   private async phoneJob(p: Phone, id: string): Promise<FieldJob & { type: FieldJobType }> {
@@ -1000,12 +1022,12 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Saves form answers / note without changing the status (drafts while working). */
-  async phoneSave(deviceId: string, id: string, b: { note?: string | null; answers?: Record<string, unknown> }): Promise<JobDetailDto> {
+  async phoneSave(deviceId: string, id: string, b: { note?: string | null; answers?: Record<string, unknown>; collected?: number | null; collectMethod?: string | null; collectRef?: string | null; orderItems?: unknown }): Promise<JobDetailDto> {
     const p = await this.requirePhone(deviceId);
     const job = await this.phoneJob(p, id);
     if (JOB_CLOSED.includes(job.status as JobStatus)) throw new ConflictException('This job is closed');
     const { answers } = cleanJobAnswers(fieldsOf(job.type.fields), { ...((job.answers as Record<string, unknown>) ?? {}), ...(b.answers ?? {}) }, false);
-    await this.prisma.fieldJob.update({ where: { id }, data: { answers: answers as Prisma.InputJsonValue, ...(b.note !== undefined ? { note: text(b.note, JOB_NOTE_MAX) } : {}) } });
+    await this.prisma.fieldJob.update({ where: { id }, data: { answers: answers as Prisma.InputJsonValue, ...(b.note !== undefined ? { note: text(b.note, JOB_NOTE_MAX) } : {}), ...moneyData(b) } });
     return this.detail(p.companyId, id);
   }
 
@@ -1278,7 +1300,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   // ───────────── reports ─────────────
 
   /** Per staff member over a period: assigned, completed, could not, late, avg on site, km, rating. */
-  async summary(ctx: AuthContext, from: string, to: string): Promise<{ rows: { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number }[] }> {
+  async summary(ctx: AuthContext, from: string, to: string): Promise<{ rows: { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number; collected: number; orders: number }[] }> {
     if (!isDayKey(from) || !isDayKey(to) || to < from) throw new BadRequestException('Choose a valid period');
     const rows = await this.prisma.fieldJob.findMany({ where: { AND: [this.scopeWhere(ctx), { day: { gte: from, lte: to } }, { status: { notIn: ['CANCELLED', 'REJECTED', 'PENDING_APPROVAL'] } }] }, include: { type: true, customer: { select: { name: true } } }, take: 50_000 });
     const dtos = await this.dtos(ctx.companyId, rows);
@@ -1301,6 +1323,8 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
             travelKm: Math.round(list.reduce((a, j) => a + (j.travelKm ?? 0), 0) * 10) / 10,
             avgRating: rated.length ? Math.round((rated.reduce((a, b) => a + b, 0) / rated.length) * 10) / 10 : null,
             ...scorecard(list),
+            collected: Math.round(list.reduce((a, j) => a + (j.collected ?? 0), 0) * 100) / 100,
+            orders: Math.round(list.reduce((a, j) => a + j.orderItems.reduce((n, x) => n + x.qty * x.rate, 0), 0) * 100) / 100,
           };
         })
         .sort((a, b) => b.total - a.total),
@@ -1341,4 +1365,30 @@ function isAway(r: JobRow): boolean {
   if (proofOf(r.type.proof).placeCheck === 'OFF') return false;
   const d = r.completedDistM ?? (r.completedAt ? null : r.arrivedDistM);
   return d !== null && d > jobPlaceRadiusM(r.radiusM);
+}
+
+/** Money collected and order lines from the phone → FieldJob columns (only the keys that were sent). */
+function moneyData(b: { collected?: number | null; collectMethod?: string | null; collectRef?: string | null; orderItems?: unknown }): Prisma.FieldJobUpdateInput {
+  const out: Prisma.FieldJobUpdateInput = {};
+  if (b.collected !== undefined) {
+    if (b.collected !== null && (!Number.isFinite(b.collected) || b.collected < 0 || b.collected > 10_000_000)) throw new BadRequestException('Enter a valid amount');
+    out.collectedPaise = b.collected === null || b.collected === 0 ? null : Math.round(b.collected * 100);
+  }
+  if (b.collectMethod !== undefined) out.collectMethod = b.collectMethod && (COLLECT_METHODS as readonly string[]).includes(b.collectMethod) ? b.collectMethod : null;
+  if (b.collectRef !== undefined) out.collectRef = text(b.collectRef, 60);
+  if (b.orderItems !== undefined) {
+    const list = Array.isArray(b.orderItems) ? b.orderItems : [];
+    if (list.length > JOB_ORDER_MAX_ITEMS) throw new BadRequestException(`${JOB_ORDER_MAX_ITEMS} order lines at most`);
+    const items: JobOrderItem[] = [];
+    for (const x of list as Record<string, unknown>[]) {
+      const name = text(typeof x?.name === 'string' ? x.name : null, 120);
+      const qty = Number(x?.qty);
+      const rate = Number(x?.rate ?? 0);
+      if (!name) continue;
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 1_000_000 || !Number.isFinite(rate) || rate < 0 || rate > 10_000_000) throw new BadRequestException(`Check the quantity and rate of ${name}`);
+      items.push({ name, qty: Math.round(qty * 1000) / 1000, rate: Math.round(rate * 100) / 100 });
+    }
+    out.orderItems = items.length ? (items as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
+  }
+  return out;
 }

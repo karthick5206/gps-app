@@ -5298,6 +5298,33 @@ model FieldJobType {
 }
 
 /// A job (work order) for one staff member (TrackedObject PERSON with a Tracker phone).
+/// Staff expense claims (food, fuel, parking / toll, stay, travel, other) with a bill photo; the admin approves.
+model StaffExpense {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  objectId     String    @db.Uuid
+  day          String
+  category     String
+  amountPaise  Int
+  note         String?
+  jobId        String?   @db.Uuid
+  /// Bill photo under var/field-jobs/<company>/expenses/.
+  photoPath    String?
+  lat          Float?
+  lng          Float?
+  /// PENDING / APPROVED / REJECTED / PAID
+  status       String    @default("PENDING")
+  decidedById  String?   @db.Uuid
+  decidedAt    DateTime? @db.Timestamptz(3)
+  decisionNote String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([companyId, day])
+  @@index([objectId, day])
+  @@index([companyId, status])
+}
+
 /// Recurring jobs (AMC contracts, regular visits): a job copied every week / month / quarter / half year / year.
 model FieldJobPlan {
   id          String   @id @default(uuid()) @db.Uuid
@@ -5367,6 +5394,12 @@ model FieldJob {
   completedDistM    Int?
   /// Made by a recurring plan (AMC / regular visit).
   planId            String?   @db.Uuid
+  /// Money collected at the job (paise), how (CASH / UPI / CHEQUE / CARD / OTHER) and the receipt / UTR no.
+  collectedPaise    Int?
+  collectMethod     String?
+  collectRef        String?
+  /// Order taken at the visit: [{ name, qty, ratePaise }].
+  orderItems        Json?
   /// Customer tracking / feedback link token (random, url-safe) and the rating they gave.
   shareToken        String?   @unique
   rating            Int?

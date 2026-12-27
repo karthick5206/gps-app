@@ -247,6 +247,63 @@ export interface JobDto {
   awayFromPlace: boolean;
   /** Arrived → Completed in under a minute. */
   doneTooFast: boolean;
+  /** Money collected at the job (rupees), how, and the receipt / UTR number. */
+  collected: number | null;
+  collectMethod: CollectMethod | null;
+  collectRef: string | null;
+  /** Order taken at the visit. */
+  orderItems: JobOrderItem[];
+  /** Made by a recurring plan. */
+  planId: string | null;
+}
+
+export const COLLECT_METHODS = ['CASH', 'UPI', 'CHEQUE', 'CARD', 'OTHER'] as const;
+export type CollectMethod = (typeof COLLECT_METHODS)[number];
+export const COLLECT_METHOD_LABELS: Record<CollectMethod, string> = { CASH: 'Cash', UPI: 'UPI', CHEQUE: 'Cheque', CARD: 'Card', OTHER: 'Other' };
+
+export interface JobOrderItem {
+  name: string;
+  qty: number;
+  /** Rupees per unit (0 = not priced). */
+  rate: number;
+}
+
+export const JOB_ORDER_MAX_ITEMS = 50;
+
+/** Staff expense claims. */
+export const STAFF_EXPENSE_CATEGORIES = ['FOOD', 'FUEL', 'TRAVEL', 'PARKING_TOLL', 'STAY', 'PHONE', 'MATERIAL', 'OTHER'] as const;
+export type StaffExpenseCategory = (typeof STAFF_EXPENSE_CATEGORIES)[number];
+export const STAFF_EXPENSE_CATEGORY_LABELS: Record<StaffExpenseCategory, string> = { FOOD: 'Food', FUEL: 'Fuel', TRAVEL: 'Bus / auto / train', PARKING_TOLL: 'Parking / toll', STAY: 'Stay', PHONE: 'Phone / data', MATERIAL: 'Material / parts', OTHER: 'Other' };
+export type StaffExpenseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
+export const STAFF_EXPENSE_STATUS_LABELS: Record<StaffExpenseStatus, string> = { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid' };
+/** One claim at most (rupees). */
+export const STAFF_EXPENSE_MAX_RUPEES = 100_000;
+
+export interface StaffExpenseDto {
+  id: string;
+  objectId: string;
+  name: string | null;
+  day: string;
+  category: StaffExpenseCategory;
+  /** Rupees. */
+  amount: number;
+  note: string | null;
+  jobId: string | null;
+  jobNumber: string | null;
+  hasPhoto: boolean;
+  status: StaffExpenseStatus;
+  decisionNote: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+/** Phone: the employee's claims for a month (GET /tracker/v1/expenses?month=YYYY-MM). */
+export interface PhoneStaffExpensesDto {
+  enabled: boolean;
+  month: string;
+  claims: StaffExpenseDto[];
+  totals: { pending: number; approved: number; paid: number; rejected: number };
 }
 
 export interface JobDetailDto extends JobDto {
@@ -349,6 +406,39 @@ export interface PhoneJobsDto {
   jobs: JobDetailDto[];
   types: JobTypeDto[];
   customers: Pick<JobCustomerDto, 'id' | 'name' | 'address' | 'lat' | 'lng' | 'mobile'>[];
+  /** Today's open jobs in the shortest order from where the phone is (when it sent lat / lng). */
+  route?: { ids: string[]; km: number } | null;
+}
+
+/**
+ * Shortest visiting order (straight lines): nearest next stop, then 2-opt swaps. Stops without a place are left out.
+ * Good for up to a few dozen stops a day.
+ */
+export function orderStops<T extends { id: string; lat: number; lng: number }>(start: { lat: number; lng: number }, stops: T[]): { ids: string[]; km: number } {
+  const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => jobDistanceM(a, b) / 1000;
+  const left = [...stops];
+  const path: T[] = [];
+  let at = start;
+  while (left.length) {
+    let best = 0;
+    for (let i = 1; i < left.length; i++) if (km(at, left[i]) < km(at, left[best])) best = i;
+    at = left[best];
+    path.push(left.splice(best, 1)[0]);
+  }
+  const pts = [start, ...path];
+  const len = (p: { lat: number; lng: number }[]) => p.slice(1).reduce((n, x, i) => n + km(p[i], x), 0);
+  for (let improved = true, rounds = 0; improved && rounds < 50; rounds++) {
+    improved = false;
+    for (let i = 1; i < pts.length - 1; i++)
+      for (let j = i + 1; j < pts.length; j++) {
+        const next = [...pts.slice(0, i), ...pts.slice(i, j + 1).reverse(), ...pts.slice(j + 1)];
+        if (len(next) + 1e-9 < len(pts)) {
+          pts.splice(0, pts.length, ...next);
+          improved = true;
+        }
+      }
+  }
+  return { ids: (pts.slice(1) as T[]).map((p) => p.id), km: Math.round(len(pts) * 10) / 10 };
 }
 
 export const JOB_TITLE_MAX = 120;

@@ -812,6 +812,7 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   countCol('noCheckOutDays', 'No check-out days'),
   countCol('fakeGpsDays', 'Fake GPS days'),
   countCol('faceMismatchDays', 'Face mismatch days'),
+  { id: 'expenses', header: 'Expenses approved (₹)', value: num('expenses'), numeric: true, total: 'sum', format: (v) => v.toLocaleString('en-IN') },
 ];
 
 const ATTENDANCE_SUMMARY: ReportColumn[] = [

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { JobCustomerDto, JobDetailDto, JobListDto, JobPlanDto, JobPlanEvery, JobSettingsDto, JobStaffDto, JobStatus, JobTypeDto } from '@veetracer/shared';
+import type { JobCustomerDto, JobDetailDto, JobListDto, JobPlanDto, JobPlanEvery, StaffExpenseDto, JobSettingsDto, JobStaffDto, JobStatus, JobTypeDto } from '@veetracer/shared';
 import { api, type QueryParams } from '@/lib/api';
 
 /** Every field-jobs query starts with this key, so one invalidation refreshes the page. */
@@ -54,7 +54,7 @@ export function useJobSettings() {
   return useQuery({ queryKey: [JOBS_KEY, 'settings'], queryFn: ({ signal }) => api.get<JobSettingsDto>('/jobs/settings', undefined, signal) });
 }
 
-export type JobSummaryRow = { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number };
+export type JobSummaryRow = { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number; collected: number; orders: number };
 
 export function useJobSummary(from: string, to: string) {
   return useQuery({ queryKey: [JOBS_KEY, 'summary', from, to], queryFn: ({ signal }) => api.get<{ rows: JobSummaryRow[] }>('/jobs/summary', { from, to }, signal) });
@@ -83,7 +83,16 @@ export const jobsApi = {
   createPlan: (jobId: string, b: { every: JobPlanEvery; startDay: string; endDay?: string | null; name?: string | null }) => api.post<JobPlanDto[]>(`/jobs/${jobId}/plan`, b),
   updatePlan: (id: string, b: { isActive?: boolean; endDay?: string | null; assigneeId?: string | null; name?: string | null }) => api.put<JobPlanDto[]>(`/jobs/plans/${id}`, b),
   deletePlan: (id: string) => api.delete<JobPlanDto[]>(`/jobs/plans/${id}`),
+  decideExpense: (id: string, b: { status: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING'; note?: string | null; amount?: number | null }) => api.put<StaffExpenseDto>(`/jobs/expenses/${id}/decision`, b),
 };
+
+export function useStaffExpenses(from: string, to: string, status: string) {
+  return useQuery({
+    queryKey: [JOBS_KEY, 'expenses', from, to, status],
+    queryFn: ({ signal }) => api.get<StaffExpenseDto[]>('/jobs/expenses', { from, to, status: status === 'all' ? undefined : status }, signal),
+    placeholderData: (prev) => prev,
+  });
+}
 
 export function useJobPlans() {
   return useQuery({ queryKey: [JOBS_KEY, 'plans'], queryFn: ({ signal }) => api.get<JobPlanDto[]>('/jobs/plans', undefined, signal) });

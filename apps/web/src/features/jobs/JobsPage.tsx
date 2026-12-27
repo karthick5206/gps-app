@@ -1,6 +1,6 @@
-import { JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
+import { STAFF_EXPENSE_CATEGORY_LABELS, STAFF_EXPENSE_STATUS_LABELS, type StaffExpenseDto, JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
 import maplibregl from 'maplibre-gl';
-import { BriefcaseIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
+import { BriefcaseIcon, ImageIcon, ReceiptIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -20,12 +20,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/features/auth/auth-context';
 import { useBasemap } from '@/features/geofences/map/use-basemap';
 import { getReportTimeZone, todayInZone } from '@/features/reports/report-time';
-import { errorMessage } from '@/lib/api';
+import { errorMessage, fetchBlob } from '@/lib/api';
 import { cn } from '@/lib/utils';
-import { jobsApi, useJobPlans, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
+import { jobsApi, useStaffExpenses, useJobPlans, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
 import { CustomerDialog, JobDetailSheet, JobFormDialog, JobStatusBadge, JobTypeDialog, windowText } from './JobDialogs';
 
-type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'recurring' | 'summary' | 'settings';
+type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'recurring' | 'expenses' | 'summary' | 'settings';
 const addDays = (day: string, n: number) => {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -69,16 +69,18 @@ export function JobsPage() {
           <TabsTrigger value="customers">{t('Customers')}</TabsTrigger>
           <TabsTrigger value="types">{t('Job types')}</TabsTrigger>
           <TabsTrigger value="recurring">{t('Recurring')}</TabsTrigger>
+          <TabsTrigger value="expenses">{t('Expenses')}</TabsTrigger>
           <TabsTrigger value="summary">{t('Summary')}</TabsTrigger>
           {can('jobs', 'edit') && <TabsTrigger value="settings">{t('Settings')}</TabsTrigger>}
         </TabsList>
       </Tabs>
-      {(tab === 'jobs' || tab === 'map' || tab === 'summary') && <RangeBar from={from} to={to} today={today} onChange={(f, tt) => (setFrom(f), setTo(tt))} />}
+      {(tab === 'jobs' || tab === 'map' || tab === 'summary' || tab === 'expenses') && <RangeBar from={from} to={to} today={today} onChange={(f, tt) => (setFrom(f), setTo(tt))} />}
       {tab === 'jobs' && <JobsTab from={from} to={to} onOpen={setOpenJob} />}
       {tab === 'map' && <JobsMap from={from} to={to} onOpen={setOpenJob} />}
       {tab === 'customers' && <CustomersTab />}
       {tab === 'types' && <TypesTab />}
       {tab === 'recurring' && <RecurringTab />}
+      {tab === 'expenses' && <ExpensesTab from={from} to={to} />}
       {tab === 'summary' && <SummaryTab from={from} to={to} />}
       {tab === 'settings' && <SettingsTab />}
       <JobDetailSheet jobId={openJob} onOpenChange={(o) => !o && setOpenJob(null)} onEdit={(j) => setEditJob(j)} />
@@ -508,6 +510,132 @@ function CustomersTab() {
   );
 }
 
+function ExpensesTab({ from, to }: { from: string; to: string }) {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const [status, setStatus] = useState('all');
+  const list = useStaffExpenses(from, to, status);
+  const [reject, setReject] = useState<StaffExpenseDto | null>(null);
+  const [reason, setReason] = useState('');
+  const decide = useJobsMutation((v: { id: string; status: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING'; note?: string }) => jobsApi.decideExpense(v.id, { status: v.status, note: v.note }));
+  const rows = list.data ?? [];
+  const sum = (s: string) => rows.filter((r) => r.status === s).reduce((n, r) => n + r.amount, 0);
+  const act = (id: string, s: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING', note?: string) =>
+    decide.mutate({ id, status: s, note }, { onSuccess: () => (setReject(null), setReason('')), onError: (e) => toast.error(errorMessage(e)) });
+  const openBill = (id: string) =>
+    fetchBlob(`/jobs/expenses/${id}/photo`)
+      .then((b) => window.open(URL.createObjectURL(b), '_blank', 'noopener'))
+      .catch((e) => toast.error(errorMessage(e)));
+  const canDecide = can('jobs', 'approve');
+  if (list.isLoading) return <Skeleton className="h-40" />;
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-4">
+        {(['PENDING', 'APPROVED', 'PAID', 'REJECTED'] as const).map((s) => (
+          <Card key={s} className="p-3">
+            <div className="text-xs text-muted-foreground">{t(STAFF_EXPENSE_STATUS_LABELS[s])}</div>
+            <div className="text-2xl font-semibold tabular-nums">₹{sum(s).toLocaleString('en-IN')}</div>
+          </Card>
+        ))}
+      </div>
+      <Select value={status} onValueChange={setStatus}>
+        <SelectTrigger className="w-48">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">{t('All claims')}</SelectItem>
+          {(['PENDING', 'APPROVED', 'PAID', 'REJECTED'] as const).map((s) => (
+            <SelectItem key={s} value={s}>
+              {t(STAFF_EXPENSE_STATUS_LABELS[s])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {rows.length === 0 ? (
+        <EmptyState icon={ReceiptIcon} title={t('No expense claims in these dates')} description={t('Staff send claims with a bill photo from the Tracker app (Jobs → My expenses).')} />
+      ) : (
+        <Card className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t('Date')}</TableHead>
+                <TableHead>{t('Staff')}</TableHead>
+                <TableHead>{t('For')}</TableHead>
+                <TableHead className="text-right">{t('Amount')}</TableHead>
+                <TableHead>{t('Note')}</TableHead>
+                <TableHead>{t('Bill')}</TableHead>
+                <TableHead>{t('Status')}</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell className="whitespace-nowrap">{r.day}</TableCell>
+                  <TableCell>{r.name ?? '—'}</TableCell>
+                  <TableCell>
+                    {t(STAFF_EXPENSE_CATEGORY_LABELS[r.category])}
+                    {r.jobNumber && <div className="text-xs text-muted-foreground">{t('Job {{n}}', { n: r.jobNumber })}</div>}
+                  </TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">₹{r.amount.toLocaleString('en-IN')}</TableCell>
+                  <TableCell className="max-w-56 text-sm">
+                    {r.note ?? '—'}
+                    {r.decisionNote && <div className="text-xs text-muted-foreground">{t('Reply: {{n}}', { n: r.decisionNote })}</div>}
+                  </TableCell>
+                  <TableCell>
+                    {r.hasPhoto ? (
+                      <Button size="icon" variant="ghost" aria-label={t('See bill')} onClick={() => openBill(r.id)}>
+                        <ImageIcon />
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">{t('No bill')}</span>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={r.status === 'PENDING' ? 'warning' : r.status === 'REJECTED' ? 'destructive' : r.status === 'PAID' ? 'muted' : 'success'}>{t(STAFF_EXPENSE_STATUS_LABELS[r.status])}</Badge>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right">
+                    {canDecide && r.status === 'PENDING' && (
+                      <>
+                        <Button size="sm" onClick={() => act(r.id, 'APPROVED')} disabled={decide.isPending}>
+                          {t('Approve')}
+                        </Button>{' '}
+                        <Button size="sm" variant="outline" onClick={() => setReject(r)}>
+                          {t('Reject')}
+                        </Button>
+                      </>
+                    )}
+                    {canDecide && r.status === 'APPROVED' && (
+                      <Button size="sm" variant="outline" onClick={() => act(r.id, 'PAID')} disabled={decide.isPending}>
+                        {t('Mark paid')}
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+      <ConfirmDialog
+        open={!!reject}
+        onOpenChange={(o) => !o && (setReject(null), setReason(''))}
+        title={t('Reject this claim?')}
+        description={
+          <div className="space-y-2">
+            <p>{t('Tell the staff member why. They see it in the Tracker app.')}</p>
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder={t('Reason')} autoFocus />
+          </div>
+        }
+        confirmLabel={t('Reject')}
+        destructive
+        pending={decide.isPending}
+        onConfirm={() => reject && reason.trim() && act(reject.id, 'REJECTED', reason.trim())}
+      />
+    </div>
+  );
+}
+
 function RecurringTab() {
   const { t } = useTranslation();
   const { can } = useAuth();
@@ -738,6 +866,8 @@ function SummaryTab({ from, to }: { from: string; to: string }) {
                 <TableHead className="text-right" title={t('Completed jobs per working day')}>{t('Per day')}</TableHead>
                 <TableHead className="text-right" title={t('Arrived or completed away from the job place')}>{t('Away')}</TableHead>
                 <TableHead className="text-right" title={t('Arrived and completed within a minute')}>{t('Too fast')}</TableHead>
+                <TableHead className="text-right">{t('Collected ₹')}</TableHead>
+                <TableHead className="text-right">{t('Orders ₹')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -765,6 +895,8 @@ function SummaryTab({ from, to }: { from: string; to: string }) {
                   <TableCell className="text-right tabular-nums">{r.perDay ?? '—'}</TableCell>
                   <TableCell className={cn('text-right tabular-nums', r.away > 0 && 'font-medium text-destructive')}>{r.away}</TableCell>
                   <TableCell className={cn('text-right tabular-nums', r.tooFast > 0 && 'font-medium text-warning')}>{r.tooFast}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.collected ? r.collected.toLocaleString('en-IN') : '—'}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.orders ? r.orders.toLocaleString('en-IN') : '—'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

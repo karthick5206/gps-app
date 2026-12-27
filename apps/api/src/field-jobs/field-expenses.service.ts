@@ -1,0 +1,182 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException, StreamableFile } from '@nestjs/common';
+import type { Prisma, StaffExpense } from '@prisma/client';
+import {
+  STAFF_EXPENSE_CATEGORIES,
+  STAFF_EXPENSE_CATEGORY_LABELS,
+  STAFF_EXPENSE_MAX_RUPEES,
+  type PhoneStaffExpensesDto,
+  type StaffExpenseCategory,
+  type StaffExpenseDto,
+  type StaffExpenseStatus,
+} from '@veetracer/shared';
+import { createReadStream } from 'node:fs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { AuthContext } from '../access/auth-context';
+import { AttendanceService } from '../attendance/attendance.service';
+import { AuditService } from '../audit/audit.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { addDays, isDayKey } from '../summarizer/tz';
+import { FIELD_JOBS_DIR, FieldJobsService } from './field-jobs.service';
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const rupees = (paise: number) => Math.round(paise) / 100;
+
+/**
+ * Staff expense claims (field jobs add-on): staff send food / fuel / parking / stay … bills from the Tracker with a
+ * photo; the admin approves, rejects or marks them paid. Approved and paid amounts go into the payroll export.
+ */
+@Injectable()
+export class FieldExpensesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jobs: FieldJobsService,
+    private readonly attendance: AttendanceService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ───────────── phone ─────────────
+
+  async phoneList(deviceId: string, month?: string): Promise<PhoneStaffExpensesDto> {
+    const p = await this.jobs.phoneContext(deviceId);
+    const m = month && MONTH.test(month) ? month : (p?.day ?? new Date().toISOString()).slice(0, 7);
+    if (!p) return { enabled: false, month: m, claims: [], totals: { pending: 0, approved: 0, paid: 0, rejected: 0 } };
+    const rows = await this.prisma.staffExpense.findMany({ where: { companyId: p.companyId, objectId: p.objectId, day: { gte: `${m}-01`, lte: `${m}-31` } }, orderBy: [{ day: 'desc' }, { createdAt: 'desc' }], take: 500 });
+    const claims = await this.dtos(rows);
+    const sum = (s: StaffExpenseStatus) => Math.round(claims.filter((c) => c.status === s).reduce((n, c) => n + c.amount, 0) * 100) / 100;
+    return { enabled: true, month: m, claims, totals: { pending: sum('PENDING'), approved: sum('APPROVED'), paid: sum('PAID'), rejected: sum('REJECTED') } };
+  }
+
+  async phoneCreate(deviceId: string, b: { day?: string | null; category: string; amount: number; note?: string | null; jobId?: string | null; lat?: number | null; lng?: number | null }, file?: { buffer: Buffer }): Promise<PhoneStaffExpensesDto> {
+    const p = await this.jobs.phoneContext(deviceId);
+    if (!p) throw new BadRequestException('Field jobs are not switched on for your company');
+    if (!(STAFF_EXPENSE_CATEGORIES as readonly string[]).includes(b.category)) throw new BadRequestException('Choose what the money was for');
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > STAFF_EXPENSE_MAX_RUPEES) throw new BadRequestException(`Enter an amount up to ₹${STAFF_EXPENSE_MAX_RUPEES.toLocaleString('en-IN')}`);
+    const day = b.day && isDayKey(b.day) ? b.day : p.day;
+    if (day > p.day || day < addDays(p.day, -45)) throw new BadRequestException('Claims can be for the last 45 days only');
+    let jobId: string | null = null;
+    if (b.jobId) {
+      const job = await this.prisma.fieldJob.findFirst({ where: { id: b.jobId, companyId: p.companyId, assigneeId: p.objectId }, select: { id: true } });
+      jobId = job?.id ?? null;
+    }
+    const id = randomUUID();
+    let photoPath: string | null = null;
+    if (file?.buffer?.length) {
+      if (file.buffer.length > 12 * 1024 * 1024) throw new BadRequestException('The photo is too large');
+      let jpeg: Buffer;
+      try {
+        jpeg = await sharp(file.buffer, { failOn: 'error', limitInputPixels: 50_000_000 }).rotate().flatten({ background: '#ffffff' }).resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+      } catch {
+        throw new BadRequestException('Not a valid image');
+      }
+      const rel = join(p.companyId, 'expenses', `${id}.jpg`);
+      await mkdir(join(FIELD_JOBS_DIR, p.companyId, 'expenses'), { recursive: true });
+      await writeFile(join(FIELD_JOBS_DIR, rel), jpeg);
+      photoPath = rel;
+    }
+    const note = (b.note ?? '').trim().slice(0, 500) || null;
+    await this.prisma.staffExpense.create({ data: { id, companyId: p.companyId, objectId: p.objectId, day, category: b.category, amountPaise: Math.round(amount * 100), note, jobId, photoPath, lat: b.lat ?? null, lng: b.lng ?? null } });
+    const person = await this.jobs.staffOf(p.companyId, p.objectId).catch(() => null);
+    if (person) await this.attendance.raiseFor(p.companyId, person, 'FIELD_JOB', `Expense claim ₹${amount.toLocaleString('en-IN')} for ${STAFF_EXPENSE_CATEGORY_LABELS[b.category as StaffExpenseCategory].toLowerCase()}${note ? `: ${note}` : ''}`).catch(() => undefined);
+    return this.phoneList(deviceId, day.slice(0, 7));
+  }
+
+  /** Staff take back a claim the admin has not decided yet. */
+  async phoneRemove(deviceId: string, id: string): Promise<PhoneStaffExpensesDto> {
+    const p = await this.jobs.phoneContext(deviceId);
+    if (!p) throw new BadRequestException('Field jobs are not switched on for your company');
+    const row = await this.prisma.staffExpense.findFirst({ where: { id, companyId: p.companyId, objectId: p.objectId } });
+    if (!row) throw new NotFoundException('Claim not found');
+    if (row.status !== 'PENDING') throw new ConflictException('This claim is already decided');
+    await this.prisma.staffExpense.delete({ where: { id } });
+    if (row.photoPath) await rm(join(FIELD_JOBS_DIR, row.photoPath), { force: true }).catch(() => undefined);
+    return this.phoneList(deviceId, row.day.slice(0, 7));
+  }
+
+  async phonePhoto(deviceId: string, id: string): Promise<StreamableFile> {
+    const p = await this.jobs.phoneContext(deviceId);
+    const row = p ? await this.prisma.staffExpense.findFirst({ where: { id, companyId: p.companyId, objectId: p.objectId } }) : null;
+    return this.photo(row);
+  }
+
+  // ───────────── admin ─────────────
+
+  async list(ctx: AuthContext, q: { from: string; to: string; status?: string; objectId?: string }): Promise<StaffExpenseDto[]> {
+    if (!isDayKey(q.from) || !isDayKey(q.to) || q.to < q.from) throw new BadRequestException('Choose a valid period');
+    const where: Prisma.StaffExpenseWhereInput = { companyId: ctx.companyId, day: { gte: q.from, lte: q.to } };
+    if (q.status && ['PENDING', 'APPROVED', 'REJECTED', 'PAID'].includes(q.status)) where.status = q.status;
+    if (q.objectId) where.objectId = q.objectId;
+    if (ctx.dataScope !== 'COMPANY') where.objectId = q.objectId && ctx.objectIds.includes(q.objectId) ? q.objectId : { in: ctx.objectIds };
+    const rows = await this.prisma.staffExpense.findMany({ where, orderBy: [{ status: 'asc' }, { day: 'desc' }, { createdAt: 'desc' }], take: 5000 });
+    return this.dtos(rows);
+  }
+
+  async decide(ctx: AuthContext, id: string, b: { status: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING'; note?: string | null; amount?: number | null }): Promise<StaffExpenseDto> {
+    const row = await this.own(ctx, id);
+    if (b.status === 'REJECTED' && !(b.note ?? '').trim()) throw new BadRequestException('Tell the staff member why');
+    const data: Prisma.StaffExpenseUpdateInput = { status: b.status, decisionNote: (b.note ?? '').trim().slice(0, 300) || null, decidedById: b.status === 'PENDING' ? null : ctx.userId, decidedAt: b.status === 'PENDING' ? null : new Date() };
+    // The admin may approve a smaller amount (e.g. above the company limit).
+    if (b.amount != null) {
+      if (!Number.isFinite(b.amount) || b.amount <= 0 || b.amount > STAFF_EXPENSE_MAX_RUPEES) throw new BadRequestException('Enter a valid amount');
+      data.amountPaise = Math.round(b.amount * 100);
+    }
+    const updated = await this.prisma.staffExpense.update({ where: { id }, data });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'StaffExpense', entityId: id, before: { status: row.status, amount: rupees(row.amountPaise) }, after: { status: updated.status, amount: rupees(updated.amountPaise), note: updated.decisionNote } });
+    return (await this.dtos([updated]))[0];
+  }
+
+  async photoFor(ctx: AuthContext, id: string): Promise<StreamableFile> {
+    return this.photo(await this.own(ctx, id));
+  }
+
+  /** Approved + paid claims per person for a period (payroll export). Rupees. */
+  async approvedTotals(companyId: string, objectIds: string[], from: string, to: string): Promise<Map<string, number>> {
+    if (!objectIds.length) return new Map();
+    const rows = await this.prisma.staffExpense.groupBy({ by: ['objectId'], where: { companyId, objectId: { in: objectIds }, day: { gte: from, lte: to }, status: { in: ['APPROVED', 'PAID'] } }, _sum: { amountPaise: true } });
+    return new Map(rows.map((r) => [r.objectId, rupees(r._sum.amountPaise ?? 0)]));
+  }
+
+  private async own(ctx: AuthContext, id: string): Promise<StaffExpense> {
+    const row = await this.prisma.staffExpense.findFirst({ where: { id, companyId: ctx.companyId, ...(ctx.dataScope !== 'COMPANY' ? { objectId: { in: ctx.objectIds } } : {}) } });
+    if (!row) throw new NotFoundException('Claim not found');
+    return row;
+  }
+
+  private photo(row: StaffExpense | null): StreamableFile {
+    if (!row?.photoPath) throw new NotFoundException('No bill photo');
+    return new StreamableFile(createReadStream(join(FIELD_JOBS_DIR, row.photoPath)), { type: 'image/jpeg' });
+  }
+
+  private async dtos(rows: StaffExpense[]): Promise<StaffExpenseDto[]> {
+    const objIds = [...new Set(rows.map((r) => r.objectId))];
+    const userIds = [...new Set(rows.map((r) => r.decidedById).filter((x): x is string => !!x))];
+    const jobIds = [...new Set(rows.map((r) => r.jobId).filter((x): x is string => !!x))];
+    const [objs, users, jobs] = await Promise.all([
+      this.prisma.trackedObject.findMany({ where: { id: { in: objIds } }, select: { id: true, name: true } }),
+      this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }),
+      this.prisma.fieldJob.findMany({ where: { id: { in: jobIds } }, select: { id: true, number: true } }),
+    ]);
+    const nm = new Map([...objs, ...users].map((x) => [x.id, x.name]));
+    const jn = new Map(jobs.map((j) => [j.id, `#${j.number}`]));
+    return rows.map((r) => ({
+      id: r.id,
+      objectId: r.objectId,
+      name: nm.get(r.objectId) ?? null,
+      day: r.day,
+      category: r.category as StaffExpenseCategory,
+      amount: rupees(r.amountPaise),
+      note: r.note,
+      jobId: r.jobId,
+      jobNumber: r.jobId ? (jn.get(r.jobId) ?? null) : null,
+      hasPhoto: !!r.photoPath,
+      status: r.status as StaffExpenseStatus,
+      decisionNote: r.decisionNote,
+      decidedBy: r.decidedById ? (nm.get(r.decidedById) ?? null) : null,
+      decidedAt: r.decidedAt?.toISOString() ?? null,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+}

@@ -115,6 +115,13 @@ export class ReportDataService {
   }
 
   /** Object ids covered by `scope` within the caller's data scope. */
+  /** Approved / paid staff expense claims per person (rupees) for the payroll export. */
+  private async approvedExpenses(companyId: string, objectIds: string[], from: string, to: string): Promise<Map<string, number>> {
+    if (!objectIds.length) return new Map();
+    const rows = await this.prisma.staffExpense.groupBy({ by: ['objectId'], where: { companyId, objectId: { in: objectIds }, day: { gte: from, lte: to }, status: { in: ['APPROVED', 'PAID'] } }, _sum: { amountPaise: true } });
+    return new Map(rows.map((r) => [r.objectId, (r._sum.amountPaise ?? 0) / 100]));
+  }
+
   async scopeObjects(ctx: ScopeCtx, scope: ReportScope): Promise<Map<string, ObjInfo>> {
     // Vehicles locked by an expired licence are left out of reports.
     const viewable = this.licences ? await this.licences.viewableWhere({ companyId: ctx.companyId, isSuperAdmin: (ctx as Partial<AuthContext>).isSuperAdmin ?? false }) : {};
@@ -383,7 +390,7 @@ export class ReportDataService {
             : req.type === 'ATTENDANCE_OUTINGS'
               ? await attendanceOutingsReport(this.prisma, await this.attendance.reportRows(full, req.from, req.to, new Set(ids)), objects, maxRows)
               : req.type === 'ATTENDANCE_PAYROLL'
-                ? attendancePayrollReport(await this.attendance.reportRows(full, req.from, req.to, new Set(ids)), objects, req.from, req.to, maxRows)
+                ? attendancePayrollReport(await this.attendance.reportRows(full, req.from, req.to, new Set(ids)), objects, req.from, req.to, maxRows, await this.approvedExpenses(ctx.companyId, ids, req.from, req.to))
                 : req.type === 'ATTENDANCE_SUMMARY'
                 ? attendanceSummaryReport(await this.attendance.reportRows(full, req.from, req.to, new Set(ids)), objects, maxRows)
                 : attendanceDailyReport(await this.attendance.reportRows(full, req.from, req.to, new Set(ids)), objects, maxRows);

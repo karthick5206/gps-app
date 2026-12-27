@@ -113,6 +113,8 @@ export interface AttendancePayrollRow {
   fakeGpsDays: number;
   faceMismatchDays: number;
   offsiteWaitingDays: number;
+  /** Approved / paid expense claims in the period (rupees; field jobs add-on). */
+  expenses: number;
 }
 
 export interface AttendanceOutingRow {
@@ -247,12 +249,6 @@ export function attendanceSummaryReport(rows: AttendanceRowDto[], objects: Map<s
       selfiesTaken: days.filter((d) => d.selfieAt).length,
       selfiesMissing: days.filter((d) => d.selfieMissing).length,
       correctedDays: days.filter((d) => d.corrected).length,
-      overtimeWaitingHours: decimalHours(sum(days, (d) => d.overtimeHeld?.minutes ?? 0)),
-      earlyWorkWaitingHours: decimalHours(sum(days, (d) => d.earlyStart?.minutes ?? 0)),
-      noCheckOutDays: days.filter((d) => d.noCheckOut).length,
-      fakeGpsDays: days.filter((d) => d.mockGps).length,
-      faceMismatchDays: days.filter((d) => (d.faceMismatch ?? 0) > 0).length,
-      offsiteWaitingDays: days.filter((d) => (d.offsiteWaiting ?? 0) > 0).length,
     };
   });
   all.sort((a, b) => a.name.localeCompare(b.name));
@@ -285,7 +281,7 @@ const decimalHours = (min: number) => Math.round((min / 60) * 100) / 100;
  * Payroll figures per person for the period. Payable days = present (on time or late) + half of the half days +
  * weekly offs; loss of pay = absent + half of the half days. Today's unfinished day (upcoming, not arrived) is left out.
  */
-export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<string, ObjInfo>, from: string, to: string, maxRows: number): Report<AttendancePayrollRow> {
+export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<string, ObjInfo>, from: string, to: string, maxRows: number, expenses: Map<string, number> = new Map()): Report<AttendancePayrollRow> {
   const people = new Map<string, AttendanceRowDto[]>();
   for (const r of rows) people.set(r.objectId, [...(people.get(r.objectId) ?? []), r]);
   const all: AttendancePayrollRow[] = [...people.entries()].map(([objectId, days]) => {
@@ -338,6 +334,7 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
       fakeGpsDays: days.filter((d) => d.mockGps).length,
       faceMismatchDays: days.filter((d) => (d.faceMismatch ?? 0) > 0).length,
       offsiteWaitingDays: days.filter((d) => (d.offsiteWaiting ?? 0) > 0).length,
+      expenses: expenses.get(objectId) ?? 0,
     };
   });
   all.sort((a, b) => a.name.localeCompare(b.name));
@@ -359,6 +356,7 @@ export function attendancePayrollReport(rows: AttendanceRowDto[], objects: Map<s
     fakeGpsDays: sum(all, (r) => r.fakeGpsDays),
     faceMismatchDays: sum(all, (r) => r.faceMismatchDays),
     offsiteWaitingDays: sum(all, (r) => r.offsiteWaitingDays),
+    expenses: Math.round(sum(all, (r) => r.expenses) * 100) / 100,
     onDutyHours: decimalHours(sum(all, (r) => r.onDutyHours * 60)),
     permissionHours: decimalHours(sum(all, (r) => r.permissionHours * 60)),
     payableDays: sum(all, (r) => r.payableDays),

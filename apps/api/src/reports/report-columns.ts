@@ -174,6 +174,7 @@ const ATTENDANCE_PAYROLL: ReportColumn[] = [
   col<AttendancePayrollRow>({ header: 'Fake GPS days', width: 7, numeric: true, value: (r) => r.fakeGpsDays, total: (t) => t.fakeGpsDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Face mismatch days', width: 8, numeric: true, value: (r) => r.faceMismatchDays, total: (t) => t.faceMismatchDays ?? 0 }),
   col<AttendancePayrollRow>({ header: 'Off-site waiting days', width: 8, numeric: true, value: (r) => r.offsiteWaitingDays, total: (t) => t.offsiteWaitingDays ?? 0 }),
+  col<AttendancePayrollRow>({ header: 'Expenses approved (₹)', width: 11, numeric: true, value: (r) => r.expenses, total: (t) => t.expenses ?? 0 }),
 ];
 
 const ATTENDANCE_SUMMARY: ReportColumn[] = [

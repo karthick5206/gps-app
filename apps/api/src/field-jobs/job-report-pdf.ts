@@ -1,6 +1,8 @@
 import pdfmake from 'pdfmake';
 import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces';
-import type { JobDetailDto } from '@veetracer/shared';
+import { COLLECT_METHOD_LABELS, type JobDetailDto } from '@veetracer/shared';
+
+const inr = (n: number) => `Rs ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 import { setupPdf } from '../reports/report-files';
 
 /** A photo or the signature, already read and resized (JPEG). */
@@ -48,6 +50,26 @@ export function jobReportDocument(j: JobDetailDto, company: string, tz: string, 
     content.push({ text: 'Details', style: 'h2' }, { table: { widths: [150, '*'], body: j.type.fields.map((f) => row([f.label, answerText(j.answers[f.id])])) }, layout: 'lightHorizontalLines', margin: [0, 0, 0, 8] });
   }
   if (j.note) content.push({ text: 'Notes from our staff', style: 'h2' }, { text: j.note, margin: [0, 0, 0, 8] });
+  if (j.orderItems?.length) {
+    const total = j.orderItems.reduce((n, x) => n + x.qty * x.rate, 0);
+    content.push(
+      { text: 'Order', style: 'h2' },
+      {
+        table: {
+          headerRows: 1,
+          widths: ['*', 50, 70, 80],
+          body: [
+            [{ text: 'Item', style: 'th' }, { text: 'Qty', style: 'th', alignment: 'right' }, { text: 'Rate', style: 'th', alignment: 'right' }, { text: 'Amount', style: 'th', alignment: 'right' }],
+            ...j.orderItems.map((x) => [x.name, { text: String(x.qty), alignment: 'right' as const }, { text: x.rate ? inr(x.rate) : '—', alignment: 'right' as const }, { text: x.rate ? inr(x.qty * x.rate) : '—', alignment: 'right' as const }]),
+            ...(total ? [[{ text: 'Total', bold: true, colSpan: 3 }, '', '', { text: inr(total), bold: true, alignment: 'right' as const }]] : []),
+          ],
+        },
+        layout: 'lightHorizontalLines',
+        margin: [0, 0, 0, 8],
+      },
+    );
+  }
+  if (j.collected != null) content.push({ text: `Amount received: ${inr(j.collected)}${j.collectMethod ? ` by ${COLLECT_METHOD_LABELS[j.collectMethod]}` : ''}${j.collectRef ? ` (ref ${j.collectRef})` : ''}`, bold: true, margin: [0, 0, 0, 8] });
   const photos = images.filter((i) => i.kind === 'PHOTO').slice(0, 9);
   if (photos.length) {
     content.push({ text: 'Photos', style: 'h2' });
