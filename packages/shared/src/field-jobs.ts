@@ -288,6 +288,16 @@ export interface JobStaffDto {
   doneToday: number;
   /** Distance to the job (dispatch suggestions), km. */
   distanceKm?: number | null;
+  /** Rough drive time to the job, minutes (straight line × 1.4 at 25 km/h). */
+  etaMin?: number | null;
+  /** On approved leave (or tour / WFH) today: not offered first. */
+  onLeave?: boolean;
+  /** At a job place right now (Arrived / Working). */
+  busyNow?: boolean;
+  /** Phone location older than 30 minutes or none. */
+  stale?: boolean;
+  /** The best pick for this job: free, nearest, fewest open jobs. */
+  suggested?: boolean;
 }
 
 /** Phone: the employee's jobs (GET /tracker/v1/jobs). */

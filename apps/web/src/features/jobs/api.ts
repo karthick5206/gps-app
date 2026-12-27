@@ -54,7 +54,7 @@ export function useJobSettings() {
   return useQuery({ queryKey: [JOBS_KEY, 'settings'], queryFn: ({ signal }) => api.get<JobSettingsDto>('/jobs/settings', undefined, signal) });
 }
 
-export type JobSummaryRow = { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null };
+export type JobSummaryRow = { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number };
 
 export function useJobSummary(from: string, to: string) {
   return useQuery({ queryKey: [JOBS_KEY, 'summary', from, to], queryFn: ({ signal }) => api.get<{ rows: JobSummaryRow[] }>('/jobs/summary', { from, to }, signal) });

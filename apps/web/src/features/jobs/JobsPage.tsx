@@ -634,6 +634,11 @@ function SummaryTab({ from, to }: { from: string; to: string }) {
                 <TableHead className="text-right">{t('Avg. on site')}</TableHead>
                 <TableHead className="text-right">{t('Travel km')}</TableHead>
                 <TableHead className="text-right">{t('Rating')}</TableHead>
+                <TableHead className="text-right" title={t('Completed jobs finished within their time')}>{t('On time')}</TableHead>
+                <TableHead className="text-right" title={t('Completed out of completed + not done')}>{t('Success')}</TableHead>
+                <TableHead className="text-right" title={t('Completed jobs per working day')}>{t('Per day')}</TableHead>
+                <TableHead className="text-right" title={t('Arrived or completed away from the job place')}>{t('Away')}</TableHead>
+                <TableHead className="text-right" title={t('Arrived and completed within a minute')}>{t('Too fast')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -656,6 +661,11 @@ function SummaryTab({ from, to }: { from: string; to: string }) {
                       </span>
                     )}
                   </TableCell>
+                  <TableCell className="text-right tabular-nums">{r.onTimePct === null ? '—' : `${r.onTimePct}%`}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.donePct === null ? '—' : `${r.donePct}%`}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.perDay ?? '—'}</TableCell>
+                  <TableCell className={cn('text-right tabular-nums', r.away > 0 && 'font-medium text-destructive')}>{r.away}</TableCell>
+                  <TableCell className={cn('text-right tabular-nums', r.tooFast > 0 && 'font-medium text-warning')}>{r.tooFast}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

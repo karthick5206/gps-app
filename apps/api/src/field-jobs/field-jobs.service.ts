@@ -388,7 +388,13 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       ? await this.prisma.fieldJob.groupBy({ by: ['assigneeId', 'status'], where: { companyId: ctx.companyId, day, assigneeId: { in: people.map((p) => p.id) } }, _count: { _all: true } })
       : [];
     const live = (await this.live?.read(people.map((p) => p.id))) ?? new Map();
-    return people
+    const away = new Set(
+      people.length
+        ? (await this.prisma.attendanceRequest.findMany({ where: { companyId: ctx.companyId, objectId: { in: people.map((p) => p.id) }, status: 'APPROVED', kind: { in: ['LEAVE', 'WFH', 'TOUR'] }, half: null, fromDay: { lte: day }, toDay: { gte: day } }, select: { objectId: true } })).map((r) => r.objectId)
+        : [],
+    );
+    const now = Date.now();
+    const rows = people
       .map((p) => {
         const l = live.get(p.id);
         const mine = load.filter((x) => x.assigneeId === p.id);
@@ -406,9 +412,18 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
           openToday,
           doneToday,
           ...(near ? { distanceKm: lat !== null && lng !== null ? Math.round(jobDistanceM(near, { lat, lng }) / 100) / 10 : null } : {}),
+          onLeave: away.has(p.id),
+          busyNow: mine.some((x) => (x.status === 'ARRIVED' || x.status === 'IN_PROGRESS') && x._count._all > 0),
+          stale: !(Date.parse(l?.fixTime ?? l?.serverTime ?? '') > now - 30 * 60_000),
         } as JobStaffDto;
       })
-      .sort((a, b) => (near ? (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9) : a.name.localeCompare(b.name)));
+      .map((s) => (s.distanceKm != null ? { ...s, etaMin: Math.max(1, Math.round(((s.distanceKm * 1.4) / 25) * 60)) } : s));
+    if (!near) return rows.sort((a, b) => a.name.localeCompare(b.name));
+    // Free people with a fresh location first, then by distance plus 3 km for each open job today.
+    const score = (s: JobStaffDto) => (s.onLeave ? 1e7 : 0) + (s.distanceKm == null || s.stale ? 1e6 : 0) + (s.busyNow ? 5 : 0) + (s.distanceKm ?? 0) + 3 * s.openToday;
+    rows.sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
+    if (rows[0] && !rows[0].onLeave && rows[0].distanceKm != null && !rows[0].stale) rows[0].suggested = true;
+    return rows;
   }
 
   private async person(companyId: string, objectId: string) {
@@ -1126,7 +1141,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   // ───────────── reports ─────────────
 
   /** Per staff member over a period: assigned, completed, could not, late, avg on site, km, rating. */
-  async summary(ctx: AuthContext, from: string, to: string): Promise<{ rows: { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null }[] }> {
+  async summary(ctx: AuthContext, from: string, to: string): Promise<{ rows: { objectId: string | null; name: string; total: number; completed: number; failed: number; open: number; late: number; avgOnSiteMin: number | null; travelKm: number; avgRating: number | null; onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number }[] }> {
     if (!isDayKey(from) || !isDayKey(to) || to < from) throw new BadRequestException('Choose a valid period');
     const rows = await this.prisma.fieldJob.findMany({ where: { AND: [this.scopeWhere(ctx), { day: { gte: from, lte: to } }, { status: { notIn: ['CANCELLED', 'REJECTED', 'PENDING_APPROVAL'] } }] }, include: { type: true, customer: { select: { name: true } } }, take: 50_000 });
     const dtos = await this.dtos(ctx.companyId, rows);
@@ -1148,6 +1163,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
             avgOnSiteMin: onSite.length ? Math.round(onSite.reduce((a, b) => a + b, 0) / onSite.length) : null,
             travelKm: Math.round(list.reduce((a, j) => a + (j.travelKm ?? 0), 0) * 10) / 10,
             avgRating: rated.length ? Math.round((rated.reduce((a, b) => a + b, 0) / rated.length) * 10) / 10 : null,
+            ...scorecard(list),
           };
         })
         .sort((a, b) => b.total - a.total),
@@ -1159,6 +1175,21 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     if (j.windowFrom === null && j.windowTo === null) return 'Any time';
     return `${j.windowFrom !== null ? hhmm(j.windowFrom) : '—'}–${j.windowTo !== null ? hhmm(j.windowTo) : '—'}`;
   }
+}
+
+/** Staff scorecard figures for a list of one person's jobs. */
+function scorecard(list: JobDto[]): { onTimePct: number | null; donePct: number | null; perDay: number | null; away: number; tooFast: number } {
+  const done = list.filter((j) => j.status === 'COMPLETED');
+  const closed = list.filter((j) => j.status === 'COMPLETED' || j.status === 'FAILED');
+  const days = new Set(done.map((j) => j.day)).size;
+  const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : null);
+  return {
+    onTimePct: pct(done.filter((j) => !j.late).length, done.length),
+    donePct: pct(done.length, closed.length),
+    perDay: days ? Math.round((done.length / days) * 10) / 10 : null,
+    away: list.filter((j) => j.awayFromPlace).length,
+    tooFast: list.filter((j) => j.doneTooFast).length,
+  };
 }
 
 /** Steps that say "I am at the job place": checked against the job circle. */

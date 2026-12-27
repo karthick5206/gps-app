@@ -175,8 +175,17 @@ export function JobFormDialog({ open, onOpenChange, job, defaultDay, onSaved }: 
 
   const staffOptions = (staff.data ?? []).map((s) => ({
     value: s.objectId,
-    label: s.name,
-    description: [s.distanceKm != null ? t('{{km}} km away', { km: s.distanceKm }) : null, t('{{n}} open today', { n: s.openToday })].filter(Boolean).join(' · '),
+    label: s.suggested ? `★ ${s.name}` : s.name,
+    description: [
+      s.suggested ? t('Suggested') : null,
+      s.onLeave ? t('On leave today') : null,
+      s.distanceKm != null ? (s.etaMin != null ? t('{{km}} km · about {{min}} min', { km: s.distanceKm, min: s.etaMin }) : t('{{km}} km away', { km: s.distanceKm })) : null,
+      s.stale && !s.onLeave ? t('location not recent') : null,
+      s.busyNow ? t('at a job now') : null,
+      t('{{n}} open today', { n: s.openToday }),
+    ]
+      .filter(Boolean)
+      .join(' · '),
   }));
 
   return (
