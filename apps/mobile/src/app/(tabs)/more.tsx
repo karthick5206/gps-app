@@ -9,6 +9,7 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, View, Switch } from 
 import { BrandLockup } from '@/components/BrandMark';
 import { EmergencyAlertsCard } from '@/components/EmergencyAlertsCard';
 import { PushTestButton } from '@/components/PushTestButton';
+import { SecurityCard } from '@/components/SecurityCard';
 import { ThemePicker } from '@/components/ThemePicker';
 import { Button, Card, InfoRow, SectionTitle, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
@@ -162,6 +163,8 @@ export default function MoreScreen() {
         <InfoRow label={t('Time zone')} value={me?.company.timezone ?? '—'} />
         <InfoRow label={t('Data access')} value={me?.dataScope === 'ASSIGNED' ? t('Assigned branches / vehicles') : t('Whole company')} />
       </Card>
+
+      <SecurityCard />
 
       <SectionTitle>{t('Language')}</SectionTitle>
       <Card>

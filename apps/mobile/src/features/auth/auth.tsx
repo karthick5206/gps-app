@@ -10,6 +10,7 @@ import { session } from '@/lib/session';
 import { liveStore } from '@/features/live/live-store';
 import { clearPhotoCache } from '@/features/objects/object-photo';
 import { unregisterPush } from '@/features/notifications/push';
+import { biometric, biometricName } from '@/features/auth/biometric';
 import { applyThemePreference, restoreThemePreference } from '@/features/theme/theme';
 import { i18n, restoreLanguage, setLanguage } from '@/lib/i18n';
 import { display } from '@/features/display/display';
@@ -42,6 +43,18 @@ export const meQueryKey = (companyId: string | null) => ['me', companyId] as con
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** Right after a password / code sign-in: "Sign in faster next time?" once (then not again for 30 days). */
+async function offerBiometric() {
+  if (!(await biometric.shouldOffer())) return;
+  const name = biometricName(biometric.get().kind);
+  setTimeout(() => {
+    Alert.alert(i18n.t('Sign in faster next time'), i18n.t('Use {{method}} instead of typing your password.', { method: name }), [
+      { text: i18n.t('Not now'), style: 'cancel', onPress: () => void biometric.snoozeOffer() },
+      { text: i18n.t('Turn on'), onPress: () => void biometric.setEnabled(true, i18n.t('Confirm it is you'), i18n.t('Cancel')).then((ok) => !ok && void biometric.snoozeOffer()) },
+    ]);
+  }, 1200);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<AuthStatus>('loading');
@@ -53,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       await Promise.all([session.load(), serverChoice.restore(), restoreThemePreference(), restoreLanguage(), display.restore(), basemap.restore(), voiceAlerts.restore()]);
+      await biometric.restore(!!session.getRefreshToken());
       const outcome = session.getRefreshToken() ? await refreshAccessTokenOutcome() : 'rejected';
       const identity = outcome === 'offline' ? await loadOfflineIdentity() : null;
       if (cancelled) return;
@@ -97,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     forgetOfflineIdentity();
     setOfflineIdentity(null);
     void unregisterPush();
+    void biometric.reset();
     const refreshToken = session.getRefreshToken();
     if (refreshToken) api.post('/auth/logout', { refreshToken }, { anonymous: true }).catch(() => undefined);
     session.clear();
@@ -145,6 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session.setTokens(res);
       queryClient.setQueryData(meQueryKey(null), res.me);
       setStatus('authenticated');
+      void offerBiometric();
     },
     [queryClient],
   );

@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-nat
 import { Text } from '@/components/ui';
 import { api } from '@/lib/api';
 import { RADIUS, SPACE, useColors } from '@/lib/theme';
-import { channelName, sessionSource, videoErrorText } from './video';
+import { channelName, PHONE_VIDEO_FORMAT, sessionSource, videoErrorText } from './video';
 
 /**
  * One live camera: asks the API to start (or join) the stream, plays it (HLS for Jimi RTMP cameras, HTTP-FLV for
@@ -37,7 +37,7 @@ export function LivePlayer({ objectId, channel }: { objectId: string; channel: n
     setError(null);
     setSession(null);
     api
-      .post<VideoSessionDto>(`/video/${objectId}/live`, { channel, stream: 'sub' })
+      .post<VideoSessionDto>(`/video/${objectId}/live`, { channel, stream: 'sub', format: PHONE_VIDEO_FORMAT })
       .then(async (s) => {
         if (cancelled) return;
         id = s.sessionId;

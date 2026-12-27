@@ -28,7 +28,7 @@ import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { RADIUS, SPACE, useColors } from '@/lib/theme';
 import { IconButton } from './LivePlayer';
-import { channelName, hhmm, hhmmss, recordingAt, sessionSource, timelineSpans, videoErrorText } from './video';
+import { channelName, hhmm, hhmmss, PHONE_VIDEO_FORMAT, recordingAt, sessionSource, timelineSpans, videoErrorText } from './video';
 
 type Search = { channel: number; from: number; to: number; recs: VideoRecordingDto[] };
 type Playing = { channel: number; start: string; end: string; fileName?: string };
@@ -247,7 +247,7 @@ function RecordingPlayer({
     setError(null);
     base.current = null;
     api
-      .post<VideoSessionDto>(`/video/${objectId}/playback`, { channel: playing.channel, start: playing.start, end: playing.end })
+      .post<VideoSessionDto>(`/video/${objectId}/playback`, { channel: playing.channel, start: playing.start, end: playing.end, format: PHONE_VIDEO_FORMAT })
       .then(async (s) => {
         if (cancelled) return;
         id = s.sessionId;

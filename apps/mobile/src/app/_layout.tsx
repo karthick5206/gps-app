@@ -12,6 +12,8 @@ import { appHome, transportRoles, type TransportRoles } from '@/features/transpo
 import { useTransportQueueLifecycle } from '@/features/transport/queue-store';
 import { usePhotoNoteQueueLifecycle } from '@/features/photo-notes/photo-note-store';
 import { sosHeaderRight } from '@/features/transport/SosScreen';
+import { LockScreen } from '@/components/LockScreen';
+import { useBiometric } from '@/features/auth/biometric';
 import { rememberOfflineIdentity, useDriverSosLifecycle, useSosQueueLifecycle } from '@/features/transport/sos-store';
 import { useBrandBarStyle, useColors, useScheme } from '@/lib/theme';
 
@@ -23,6 +25,7 @@ const DRIVER_SOS = { headerRight: sosHeaderRight('driver') };
 
 function RootStack() {
   const { status, me, offlineIdentity, can } = useAuth();
+  const lock = useBiometric();
   const { t } = useTranslation();
   const scheme = useScheme();
   const c = useColors();
@@ -68,6 +71,7 @@ function RootStack() {
   // reaching `/` (sign-in, cold start, `veetrax:///`, `router.replace('/')`) lands on My commute / My duty instead of
   // expo-router's default fallback `/(passenger)` / `/(driver)`, which has no index ("Unmatched Route").
   const home = appHome(status, shell);
+  const locked = signedIn && lock.locked;
   return (
     <ThemeProvider value={theme}>
       {/* Every screen starts with the brand header band (the sign-in screen too), so the bar follows the band. */}
@@ -170,6 +174,7 @@ function RootStack() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
         </Stack.Protected>
       </Stack>
+      {locked && <LockScreen />}
     </ThemeProvider>
   );
 }

@@ -1,6 +1,7 @@
 import { AvcAccessUnit, AvcParser, flvHeader, flvTag, FlvTagType, avcNaluBody } from './flv';
 import { Jt1078Frame, Jt1078PayloadType } from './packet';
 import { AudioDecoder, AudioEncoder } from './audio-codec';
+import { HlsSegmenter } from './hls';
 
 export type VideoCodec = 'unknown' | 'h264' | 'h265';
 /** `talk`: cab listen-in or two-way talk (audio only, PCM16 8 kHz to the browser, see audio-codec.ts). */
@@ -63,6 +64,8 @@ export class MediaStream {
   talkPacketsSent = 0;
   /** Talk streams: loudest voice sample received from the browser (0 = the microphone sent silence). */
   talkPeak = 0;
+  /** iPhone viewers: HLS cut from the same access units, made on the first HLS request. */
+  hls: HlsSegmenter | null = null;
   /** Called when the codec is unsupported (the hub closes the stream). */
   onUnsupported: (() => void) | null = null;
 
@@ -119,6 +122,16 @@ export class MediaStream {
     }
   }
 
+  /** Starts HLS (seeded with the cached GOP, so the first segment comes quickly). */
+  enableHls(): HlsSegmenter {
+    if (!this.hls) {
+      this.hls = new HlsSegmenter();
+      if (this.seqHeader && this.gop.length && this.gop[0].keyframe) for (const au of this.gop) this.hls.push(au, this.avc.sps, this.avc.pps);
+    }
+    this.hls.lastRequestAt = Date.now();
+    return this.hls;
+  }
+
   removeViewer(sink: FlvSink): void {
     for (const v of this.viewers) if (v.sink === sink) this.viewers.delete(v);
   }
@@ -168,6 +181,7 @@ export class MediaStream {
         this.gopBytes = 0;
       }
     }
+    this.hls?.push(au, this.avc.sps, this.avc.pps);
     for (const v of this.viewers) {
       if (!v.started) {
         if (!au.keyframe || !this.seqHeader) continue;
@@ -193,6 +207,7 @@ export class MediaStream {
       }
     }
     this.viewers.clear();
+    this.hls = null;
     for (const sink of this.audioSinks) {
       try {
         sink.end();

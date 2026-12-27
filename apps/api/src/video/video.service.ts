@@ -329,7 +329,7 @@ export class VideoService implements OnModuleInit {
     const t = await this.target(ctx, objectId);
     if (t.transport === 'rtmp') return this.rtmpLive(ctx, t, req.channel);
     const r = await this.ask(t.uniqueId, { op: 'live', channel: req.channel, stream: req.stream ?? 'sub' });
-    return this.session(ctx, t, 'live', req.channel, r);
+    return this.session(ctx, t, 'live', req.channel, r, req.format);
   }
 
   /** Cab audio (JT/T 1078 dashcams): listen-in, or two-way talk with the driver. */
@@ -355,7 +355,7 @@ export class VideoService implements OnModuleInit {
     const t = await this.target(ctx, objectId);
     if (t.transport === 'rtmp') return this.rtmpPlayback(ctx, t, req.channel, from, to);
     const r = await this.ask(t.uniqueId, { op: 'playback', channel: req.channel, start: from.toISOString(), end: to.toISOString() });
-    return this.session(ctx, t, 'playback', req.channel, r);
+    return this.session(ctx, t, 'playback', req.channel, r, req.format);
   }
 
   async recordings(ctx: AuthContext, objectId: string, channel: number, fromIso: string, toIso: string): Promise<VideoRecordingDto[]> {
@@ -472,7 +472,7 @@ export class VideoService implements OnModuleInit {
     return { from, to };
   }
 
-  private async session(ctx: AuthContext, t: VideoTarget, kind: VideoSessionKind, channel: number, r: VideoGatewayReply): Promise<VideoSessionDto> {
+  private async session(ctx: AuthContext, t: VideoTarget, kind: VideoSessionKind, channel: number, r: VideoGatewayReply, format: 'flv' | 'hls' = 'flv'): Promise<VideoSessionDto> {
     const s = r.session!;
     const record: VideoSessionRecord = { objectId: t.objectId, companyId: t.companyId, vehicle: t.name, uniqueId: t.uniqueId, channel, kind };
     await this.redis.client.set(RedisKeys.videoSession(s.sessionId), JSON.stringify(record), 'EX', SESSION_TTL_SEC);
@@ -483,7 +483,7 @@ export class VideoService implements OnModuleInit {
       sessionId: s.sessionId,
       kind,
       channel,
-      url: `/api/video/streams/${s.sessionId}.flv?token=${encodeURIComponent(token)}`,
+      url: format === 'hls' ? `/api/video/jthls/${s.sessionId}/${encodeURIComponent(token)}/index.m3u8` : `/api/video/streams/${s.sessionId}.flv?token=${encodeURIComponent(token)}`,
       codec: s.codec,
       expiresAt: expiresAt.toISOString(),
       joined: s.joined,

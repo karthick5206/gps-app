@@ -106,6 +106,14 @@ export class MediaHub {
     if (!stream.viewerCount) this.emptySince.set(id, now);
   }
 
+  /** An iPhone polled the HLS playlist / a segment: it counts as watching for the next `idleMs`. */
+  touchHls(id: string, now = Date.now()): MediaStream | null {
+    const stream = this.streams.get(id);
+    if (!stream || stream.state === 'closed') return null;
+    if (!stream.viewerCount) this.emptySince.set(id, now);
+    return stream;
+  }
+
   /** A viewer said it left: close at once when nobody else is watching. */
   leave(id: string): boolean {
     const stream = this.streams.get(id);

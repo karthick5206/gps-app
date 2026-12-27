@@ -2,7 +2,7 @@
   "expo": {
     "name": "VeeTrax",
     "slug": "veetracer",
-    "version": "0.9.7",
+    "version": "0.9.8",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "veetrax",
@@ -15,7 +15,8 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "Save the place where a photo note was taken and show your position.",
         "NSCameraUsageDescription": "Take a profile photo or a photo of a bill or place to save with its location.",
-        "NSPhotoLibraryUsageDescription": "Choose a photo for your profile or a photo note."
+        "NSPhotoLibraryUsageDescription": "Choose a photo for your profile or a photo note.",
+        "NSFaceIDUsageDescription": "Use Face ID to sign in to VeeTrax quickly and keep your fleet data private."
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -61,7 +62,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.sasvata.veetrax",
-      "versionCode": 97,
+      "versionCode": 98,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -88,6 +89,12 @@
       ],
       "@maplibre/maplibre-react-native",
       "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Use Face ID to sign in to VeeTrax quickly and keep your fleet data private."
+        }
+      ],
       "@react-native-community/datetimepicker",
       "expo-sharing",
       [

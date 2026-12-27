@@ -129,6 +129,8 @@ export class MediaServer {
     if (talkIn && req.method === 'POST') return this.onTalkUpload(talkIn[1], req, res);
     const audio = /^\/audio\/([A-Za-z0-9_-]+)\.pcm$/.exec(url.pathname);
     if (audio && req.method === 'GET') return this.onListen(audio[1], req, res);
+    const hls = /^\/hls\/([A-Za-z0-9_-]+)\/(index\.m3u8|(\d{1,9})\.ts)$/.exec(url.pathname);
+    if (hls && req.method === 'GET') return void this.onHls(hls[1], hls[3] === undefined ? null : Number(hls[3]), res);
     const live = /^\/live\/([A-Za-z0-9_-]+)\.flv$/.exec(url.pathname);
     const status = /^\/status\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
     if (req.method !== 'GET' || (!live && !status)) return json(res, 404, { message: 'Not found' });
@@ -146,6 +148,30 @@ export class MediaServer {
     const leave = () => this.hub.detachViewer(id, res);
     res.on('close', leave);
     req.on('close', leave);
+  }
+
+  /**
+   * HLS for iPhones: `GET /hls/<sessionId>/index.m3u8` and `/hls/<sessionId>/<n>.ts`. The first playlist request
+   * waits up to 12 s for two segments, so the player does not give up while the dashcam starts.
+   */
+  private async onHls(id: string, seq: number | null, res: ServerResponse): Promise<void> {
+    const stream = this.hub.touchHls(id);
+    if (!stream || stream.kind === 'talk') return json(res, 404, { code: 'STREAM_ENDED', message: 'This video stream has ended' });
+    if (stream.codec === 'h265') return json(res, 415, { code: 'CODEC_UNSUPPORTED', message: 'This camera sends H.265 video, which cannot be played here. Set the dashcam to H.264.' });
+    const hls = stream.enableHls();
+    if (seq !== null) {
+      const data = hls.segment(seq);
+      if (!data) return json(res, 404, { message: 'Segment not available' });
+      res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
+      res.end(data);
+      return;
+    }
+    for (let waited = 0; !hls.ready && waited < 12_000 && stream.state !== 'closed'; waited += 250) await new Promise((r) => setTimeout(r, 250));
+    const current = stream.hls;
+    if (!current?.ready) return json(res, 404, { code: 'STREAM_STARTING', message: 'The dashcam has not sent video yet' });
+    const body = current.playlist();
+    res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-cache, no-store' });
+    res.end(body);
   }
 
   /** Cab listen-in: raw PCM16 LE 8 kHz mono, as long as the talk stream runs. */

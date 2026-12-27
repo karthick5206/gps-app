@@ -35,12 +35,14 @@ import { VideoService } from './video.service';
 class LiveDto implements StartLiveVideoRequest {
   @Type(() => Number) @IsInt() @Min(1) @Max(16) channel!: number;
   @IsOptional() @IsIn(['main', 'sub']) stream?: VideoStreamType;
+  @IsOptional() @IsIn(['flv', 'hls']) format?: 'flv' | 'hls';
 }
 
 class PlaybackDto implements StartPlaybackRequest {
   @Type(() => Number) @IsInt() @Min(1) @Max(16) channel!: number;
   @IsISO8601() start!: string;
   @IsISO8601() end!: string;
+  @IsOptional() @IsIn(['flv', 'hls']) format?: 'flv' | 'hls';
 }
 
 class ExtendDto {
@@ -191,6 +193,49 @@ export class VideoController {
         .recordSystem(
           { companyId: rec.companyId, userId: claims.u, ip: req.ip ?? null },
           { action: 'CREATE', entity: 'VideoView', entityId: rec.objectId, details: { vehicle: rec.vehicle, channel: rec.channel, kind: rec.kind, sessionId, startedAt: new Date().toISOString(), transport: 'rtmp' } },
+        )
+        .catch((error: Error) => this.logger.error(`Video audit failed: ${error.message}`));
+    }
+  }
+
+  /**
+   * HLS of a JT/T 1078 dashcam for iPhones: `GET /api/video/jthls/<sessionId>/<token>/index.m3u8` and `<n>.ts`, from
+   * the gateway's localhost media server. Token in the path so the playlist's relative segment URLs carry it.
+   */
+  @Get('jthls/:sessionId/:token/:file') @Public()
+  async jtHls(@Param('sessionId') sessionId: string, @Param('token') token: string, @Param('file') file: string, @Req() req: Request, @Res() res: Response): Promise<void> {
+    const claims = /^[A-Za-z0-9_-]{4,40}$/.test(sessionId) ? verifyVideoToken(decodeURIComponent(token), sessionId, this.env.jwtSecret) : null;
+    if (!claims || !/^(index\.m3u8|\d{1,9}\.ts)$/.test(file)) {
+      res.status(401).json({ statusCode: 401, message: 'This video link has expired. Start the video again.' });
+      return;
+    }
+    let rec;
+    try {
+      rec = await this.video.record({ companyId: claims.c, isSuperAdmin: true }, sessionId);
+    } catch {
+      res.status(404).json({ statusCode: 404, message: 'This video stream has ended' });
+      return;
+    }
+    const upstream = httpGet(`${this.video.mediaHttpBase}/hls/${sessionId}/${file}`, (up) => {
+      res.status(up.statusCode ?? 502);
+      const type = up.headers['content-type'];
+      if (type) res.setHeader('Content-Type', type);
+      res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+      up.pipe(res);
+    });
+    upstream.on('error', (error) => {
+      this.logger.warn(`Media server unreachable for ${sessionId}: ${error.message}`);
+      if (!res.headersSent) res.status(503).json({ statusCode: 503, message: 'The video server is not available' });
+      else res.end();
+    });
+    res.on('close', () => upstream.destroy());
+    if (file === 'index.m3u8' && !this.auditedHls.has(sessionId)) {
+      this.auditedHls.add(sessionId);
+      if (this.auditedHls.size > 5_000) this.auditedHls.clear();
+      void this.audit
+        .recordSystem(
+          { companyId: rec.companyId, userId: claims.u, ip: req.ip ?? null },
+          { action: 'CREATE', entity: 'VideoView', entityId: rec.objectId, details: { vehicle: rec.vehicle, channel: rec.channel, kind: rec.kind, sessionId, startedAt: new Date().toISOString(), transport: 'jt1078-hls' } },
         )
         .catch((error: Error) => this.logger.error(`Video audit failed: ${error.message}`));
     }

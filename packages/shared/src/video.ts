@@ -14,9 +14,13 @@ export const VIDEO_DEFAULT_CHANNELS = 4;
 /** Recordings around an ADAS / DMS alert: ± this many minutes. */
 export const VIDEO_ALERT_WINDOW_MIN = 2;
 
+/** `hls` for iPhones (AVPlayer cannot play HTTP-FLV); JT/T 1078 dashcams only, RTMP cameras are HLS already. */
+export type VideoFormat = 'flv' | 'hls';
+
 export interface StartLiveVideoRequest {
   channel: number;
   stream?: VideoStreamType;
+  format?: VideoFormat;
 }
 
 /** Cab audio: listen = hear the cab (JT/T 1078 data type 3); talk = two-way intercom (data type 2). */
@@ -47,6 +51,7 @@ export interface StartPlaybackRequest {
   /** ISO instants. */
   start: string;
   end: string;
+  format?: VideoFormat;
 }
 
 export interface VideoSessionDto {

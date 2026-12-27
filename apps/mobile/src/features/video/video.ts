@@ -2,7 +2,11 @@ import type { VideoRecordingDto, VideoSessionDto } from '@veetracer/shared';
 import type { VideoSource } from 'expo-video';
 import type { TFunction } from 'i18next';
 import { ApiError, errorMessage } from '@/lib/api';
+import { Platform } from 'react-native';
 import { serverUrl } from '@/lib/config';
+
+/** iPhone players cannot play HTTP-FLV: JT/T 1078 dashcam video comes as HLS there (a few seconds more delay, no audio). */
+export const PHONE_VIDEO_FORMAT: 'flv' | 'hls' = Platform.OS === 'ios' ? 'hls' : 'flv';
 
 /**
  * Dashcam video helpers for the native screens (same rules as the web's features/video/video-utils.ts; kept here
