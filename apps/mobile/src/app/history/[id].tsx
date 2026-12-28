@@ -46,13 +46,14 @@ function SummaryStat({ label, value }: { label: string; value: string }) {
 
 export default function HistoryScreen() {
   // playFrom / playTo (ISO): open with that trip playing (Today's trips on the map card).
-  const { id, playFrom, playTo } = useLocalSearchParams<{ id: string; playFrom?: string; playTo?: string }>();
+  // day (YYYY-MM-DD, from Field jobs → By staff → History): open on that whole day.
+  const { id, playFrom, playTo, day } = useLocalSearchParams<{ id: string; playFrom?: string; playTo?: string; day?: string }>();
   const c = useColors();
   const scheme = useScheme();
   const mapStyle = useMapStyle();
   const { t } = useTranslation();
   const vehicle = liveStore.get(id);
-  const [preset, setPreset] = useState<Preset>('today');
+  const [preset, setPreset] = useState<Preset>(() => (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== toYmd(new Date()) ? 'custom' : 'today'));
   const [tab, setTab] = useState<Tab>('trips');
   const [colorMode, setColorMode] = useState<ColorMode>('status');
   // Trip whose route timeline (streets with times) is open.
@@ -61,7 +62,8 @@ export default function HistoryScreen() {
   // Times of day (minutes after midnight); 00:00 → 23:59 is the whole of the chosen days.
   const [custom, setCustom] = useState(() => {
     const today = toYmd(new Date());
-    return { from: today, to: today, fromMin: 0, toMin: 1439 };
+    const d = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : today;
+    return { from: d, to: d, fromMin: 0, toMin: 1439 };
   });
   const customRange = useMemo(() => dayTimeRange(custom.from, custom.fromMin, custom.to, custom.toMin), [custom]);
   const badCustom = preset === 'custom' && !customRange;

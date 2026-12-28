@@ -7,6 +7,7 @@ import { ActivityIndicator, Alert, FlatList, Image, Linking, Platform, Pressable
 import { Button, Card, Chips, EmptyState, ErrorBanner, Field, Pill, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
 import { addDays, localToday } from '@/features/attendance/attendance-format';
+import { StaffDay } from '@/features/jobs/StaffDay';
 import { api, errorMessage } from '@/lib/api';
 import { apiUrl } from '@/lib/config';
 import { session } from '@/lib/session';
@@ -206,10 +207,12 @@ function JobsList({ header }: { header: ReactNode }) {
   const { can } = useAuth();
   const [day, setDay] = useState(localToday());
   const [filter, setFilter] = useState<Filter>('OPEN');
+  // By staff (with the map) is the admin's default; List is the old one-card-per-job view.
+  const [view, setView] = useState<'staff' | 'list'>('staff');
   const q = useQuery({
-    queryKey: ['jobs', 'phone', day, filter],
-    queryFn: ({ signal }) => api.get<JobListDto>('/jobs', { from: day, to: day, status: FILTER_STATUSES[filter], pageSize: 200 }, signal),
-    refetchInterval: 60_000,
+    queryKey: ['jobs', 'phone', day, view === 'staff' ? 'ALL' : filter],
+    queryFn: ({ signal }) => api.get<JobListDto>('/jobs', { from: day, to: day, ...(view === 'staff' ? {} : { status: FILTER_STATUSES[filter] }), pageSize: view === 'staff' ? 500 : 200 }, signal),
+    refetchInterval: view === 'staff' ? 30_000 : 60_000,
   });
   const counts = q.data?.counts ?? {};
   const sum = (s: string) => s.split(',').reduce((n, x) => n + (counts[x as JobStatus] ?? 0), 0);
@@ -223,7 +226,7 @@ function JobsList({ header }: { header: ReactNode }) {
   ];
   return (
     <FlatList
-      data={q.data?.jobs ?? []}
+      data={view === 'staff' ? [] : (q.data?.jobs ?? [])}
       keyExtractor={(j) => j.id}
       contentContainerStyle={{ padding: SPACE.lg, gap: SPACE.md, paddingBottom: 48 }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} colors={[c.primary]} />}
@@ -231,12 +234,14 @@ function JobsList({ header }: { header: ReactNode }) {
         <View style={{ gap: SPACE.md }}>
           {header}
           <WeekStrip day={day} onDay={setDay} />
-          <Chips options={filters} value={filter} onChange={setFilter} />
+          <Chips options={[{ value: 'staff' as const, label: t('By staff') }, { value: 'list' as const, label: t('List') }]} value={view} onChange={setView} />
+          {view === 'list' ? <Chips options={filters} value={filter} onChange={setFilter} /> : null}
+          {view === 'staff' && q.data ? <StaffDay day={day} jobs={q.data.jobs} renderJob={(j) => <JobCard j={j} canEdit={can('jobs', 'edit')} />} /> : null}
           {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
           {q.isPending && <ActivityIndicator />}
         </View>
       }
-      ListEmptyComponent={q.isPending || q.isError ? undefined : <EmptyState icon={BriefcaseIcon} title={t('No jobs')} description={t('Create and assign jobs on the website: Field jobs.')} />}
+      ListEmptyComponent={view === 'staff' || q.isPending || q.isError ? undefined : <EmptyState icon={BriefcaseIcon} title={t('No jobs')} description={t('Create and assign jobs on the website: Field jobs.')} />}
       renderItem={({ item }) => <JobCard j={item} canEdit={can('jobs', 'edit')} />}
     />
   );
