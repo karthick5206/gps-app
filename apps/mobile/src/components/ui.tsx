@@ -1,5 +1,5 @@
-import type { LucideIcon } from 'lucide-react-native';
-import type { ReactNode } from 'react';
+import { EyeIcon, EyeOffIcon, type LucideIcon } from 'lucide-react-native';
+import { useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -79,16 +79,34 @@ export function Button({
 export function Field({ label, error, hint, ...props }: TextInputProps & { label: string; error?: string; hint?: string }) {
   const { textScale } = useDisplay();
   const c = useColors();
+  const { t } = useTranslation();
+  // Password boxes get an eye button: see what was typed (while typing too), tap again to hide.
+  const secret = !!props.secureTextEntry;
+  const [show, setShow] = useState(false);
   return (
     <View style={{ gap: 6 }}>
       <Text size="sm" weight="500">
         {label}
       </Text>
-      <TextInput
-        placeholderTextColor={c.mutedForeground}
-        {...props}
-        style={[styles.input, { fontSize: 15 * textScale, borderColor: error ? c.destructive : c.border, backgroundColor: c.card, color: c.foreground }, props.style]}
-      />
+      <View style={{ justifyContent: 'center' }}>
+        <TextInput
+          placeholderTextColor={c.mutedForeground}
+          {...props}
+          secureTextEntry={secret && !show}
+          style={[styles.input, { fontSize: 15 * textScale, borderColor: error ? c.destructive : c.border, backgroundColor: c.card, color: c.foreground }, secret && { paddingRight: 48 }, props.style]}
+        />
+        {secret ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={show ? t('Hide password') : t('Show password')}
+            onPress={() => setShow((s) => !s)}
+            hitSlop={8}
+            style={styles.eye}
+          >
+            {show ? <EyeOffIcon color={c.mutedForeground} size={20} /> : <EyeIcon color={c.mutedForeground} size={20} />}
+          </Pressable>
+        ) : null}
+      </View>
       {error ? (
         <Text size="xs" tone="destructive">
           {error}
@@ -220,6 +238,7 @@ export function SectionTitle({ children }: { children: ReactNode }) {
 }
 
 export const styles = StyleSheet.create({
+  eye: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 48, alignItems: 'center', justifyContent: 'center' },
   card: { borderWidth: 1, borderRadius: RADIUS.md, padding: SPACE.md },
   button: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, paddingHorizontal: SPACE.lg, borderRadius: RADIUS.sm, borderWidth: 1 },
   input: { height: 46, borderWidth: 1, borderRadius: RADIUS.sm, paddingHorizontal: SPACE.md, fontSize: 15 },
