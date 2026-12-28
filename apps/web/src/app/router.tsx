@@ -63,6 +63,7 @@ const PAGES: Record<MenuKey, LazyExoticComponent<ComponentType>> = {
   expenses: page(() => import('@/features/expenses/ExpensesPage'), 'ExpensesPage'),
   photo_notes: page(() => import('@/features/photo-notes/PhotoNotesPage'), 'PhotoNotesPage'),
   jobs: page(() => import('@/features/jobs/JobsPage'), 'JobsPage'),
+  expense_claims: page(() => import('@/features/jobs/ExpenseClaimsPage'), 'ExpenseClaimsPage'),
   stock: page(() => import('@/features/stock/StockPage'), 'StockPage'),
   geofences: page(() => import('@/features/geofences/GeofencesPage'), 'GeofencesPage'),
   pois: page(() => import('@/features/pois/PoisPage'), 'PoisPage'),

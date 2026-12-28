@@ -103,6 +103,11 @@ export interface Expense {
   decisionNote: string | null;
   decidedAt: string | null;
   createdAt: string;
+  /** v1.44: approval and payment (older servers: absent). */
+  approvedAt?: string | null;
+  paidAt?: string | null;
+  payMethod?: 'CASH' | 'UPI' | 'BANK' | null;
+  payRef?: string | null;
 }
 export interface PhoneExpenses {
   enabled: boolean;
@@ -406,6 +411,17 @@ export const JS = {
   noClaims: 'No claims this month.',
   claimStatus: { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid' } as Record<ExpenseStatus, string>,
   totals: (t: { pending: number; approved: number; paid: number }, inr: (n: number) => string) => `Waiting ${inr(t.pending)} · Approved ${inr(t.approved)} · Paid ${inr(t.paid)}`,
+  monthClaimed: 'Claimed this month',
+  sumPaid: (a: string) => `✓ ${a} paid`,
+  sumApproved: (a: string) => `${a} approved, to be paid`,
+  sumWaiting: (a: string) => `⏳ ${a} waiting`,
+  stepSent: 'Sent',
+  stepWaiting: 'Waiting for office',
+  stepApproved: (d: string) => (d ? `Approved ${d}` : 'Approved'),
+  stepToPay: 'To be paid',
+  stepPaid: (d: string, how: string) => ['Paid', d, how].filter(Boolean).join(' · '),
+  stepRejected: (why: string | null) => (why ? `Rejected: “${why}”` : 'Rejected'),
+  payMethods: { CASH: 'Cash', UPI: 'UPI', BANK: 'Bank' } as Record<'CASH' | 'UPI' | 'BANK', string>,
   amountNeeded: 'Enter the amount.',
   offlineClaim: 'No signal. Send the claim when you are online.',
 };

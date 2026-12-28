@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Activity, ChevronRight, ExternalLink, Fingerprint, LogOut, PowerOff, ToggleRight, UserRound, type LucideIcon } from 'lucide-react-native';
+import { Activity, ChevronRight, ExternalLink, Fingerprint, LogOut, PowerOff, ToggleRight, UserRound, Wallet, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { appLock, lockName, useAppLock, type LockKind } from '@/lib/applock';
@@ -7,7 +7,8 @@ import { confirmDeactivate, openVeetrax } from '@/components/HomeMenu';
 import { LanguagePicker } from '@/components/LanguagePicker';
 import { Card } from '@/components/ui';
 import { APP_VERSION } from '@/lib/device';
-import { store, useStoreVersion } from '@/lib/state';
+import { JS } from '@/lib/jobs';
+import { hasFeature, store, useStoreVersion } from '@/lib/state';
 import { S } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 import { useTrackerStatus } from '@/lib/tracking';
@@ -88,6 +89,7 @@ export default function MeTab() {
 
       <Card style={{ paddingVertical: 0, paddingHorizontal: 0 }}>
         <Item icon={UserRound} label={S.profileTitle} sub={S.profileSub} onPress={() => router.push('/profile')} />
+        {!personal && (hasFeature('expenseClaims') || hasFeature('fieldJobs')) ? <Item icon={Wallet} label={JS.expenses} sub={JS.expensesHint} onPress={() => router.push('/expenses')} /> : null}
         <Item icon={Activity} label={S.phoneCheck} sub={S.phoneCheckSub} onPress={() => router.push('/details')} />
         <Item icon={ToggleRight} label={S.featuresTitle} onPress={() => router.push('/features')} last={!personal} />
         {personal ? <Item icon={ExternalLink} label={S.openVeetrax} sub={S.openVeetraxSub} onPress={openVeetrax} last /> : null}

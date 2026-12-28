@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe,
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
-import { IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
 import { MobileTrackerService } from '../mobile-tracker/mobile-tracker.service';
@@ -12,6 +12,23 @@ class DecisionBody {
   @IsIn(['APPROVED', 'REJECTED', 'PAID', 'PENDING']) status!: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING';
   @IsOptional() @IsString() @MaxLength(300) note?: string | null;
   @IsOptional() @IsNumber() amount?: number | null;
+  @IsOptional() @IsIn(['CASH', 'UPI', 'BANK']) method?: 'CASH' | 'UPI' | 'BANK' | null;
+  @IsOptional() @IsString() @MaxLength(100) ref?: string | null;
+}
+
+class BulkBody {
+  @IsArray() @ArrayMaxSize(500) @IsUUID('all', { each: true }) ids!: string[];
+  @IsIn(['APPROVED', 'REJECTED']) status!: 'APPROVED' | 'REJECTED';
+  @IsOptional() @IsString() @MaxLength(300) note?: string | null;
+}
+
+class PayBody {
+  @IsUUID() objectId!: string;
+  @IsString() @MaxLength(10) from!: string;
+  @IsString() @MaxLength(10) to!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsUUID('all', { each: true }) ids?: string[] | null;
+  @IsIn(['CASH', 'UPI', 'BANK']) method!: 'CASH' | 'UPI' | 'BANK';
+  @IsOptional() @IsString() @MaxLength(100) ref?: string | null;
 }
 
 /** Multipart form fields arrive as strings. */
@@ -35,12 +52,63 @@ export class FieldExpensesController {
     return this.expenses.list(ctx, { from, to, status, objectId });
   }
 
+  @Get('summary') @RequirePermission('jobs', 'view')
+  summary(@Auth() ctx: AuthContext, @Query('from') from: string, @Query('to') to: string) {
+    return this.expenses.summary(ctx, { from, to });
+  }
+
+  @Put('bulk') @RequirePermission('jobs', 'approve')
+  bulk(@Auth() ctx: AuthContext, @Body() b: BulkBody) {
+    return this.expenses.bulk(ctx, b);
+  }
+
+  @Post('pay') @HttpCode(200) @RequirePermission('jobs', 'approve')
+  pay(@Auth() ctx: AuthContext, @Body() b: PayBody) {
+    return this.expenses.pay(ctx, b);
+  }
+
   @Put(':id/decision') @RequirePermission('jobs', 'approve')
   decide(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: DecisionBody) {
     return this.expenses.decide(ctx, id, b);
   }
 
   @Get(':id/photo') @RequirePermission('jobs', 'view')
+  photo(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    return this.expenses.photoFor(ctx, id);
+  }
+}
+
+/** Same admin endpoints for companies with the Expense claims add-on only (menu "expense_claims"). */
+@Controller('expense-claims')
+export class ExpenseClaimsController {
+  constructor(private readonly expenses: FieldExpensesService) {}
+
+  @Get() @RequirePermission('expense_claims', 'view')
+  list(@Auth() ctx: AuthContext, @Query('from') from: string, @Query('to') to: string, @Query('status') status?: string, @Query('objectId') objectId?: string) {
+    return this.expenses.list(ctx, { from, to, status, objectId });
+  }
+
+  @Get('summary') @RequirePermission('expense_claims', 'view')
+  summary(@Auth() ctx: AuthContext, @Query('from') from: string, @Query('to') to: string) {
+    return this.expenses.summary(ctx, { from, to });
+  }
+
+  @Put('bulk') @RequirePermission('expense_claims', 'approve')
+  bulk(@Auth() ctx: AuthContext, @Body() b: BulkBody) {
+    return this.expenses.bulk(ctx, b);
+  }
+
+  @Post('pay') @HttpCode(200) @RequirePermission('expense_claims', 'approve')
+  pay(@Auth() ctx: AuthContext, @Body() b: PayBody) {
+    return this.expenses.pay(ctx, b);
+  }
+
+  @Put(':id/decision') @RequirePermission('expense_claims', 'approve')
+  decide(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: DecisionBody) {
+    return this.expenses.decide(ctx, id, b);
+  }
+
+  @Get(':id/photo') @RequirePermission('expense_claims', 'view')
   photo(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
     return this.expenses.photoFor(ctx, id);
   }

@@ -7,6 +7,7 @@ import { ActivityIndicator, Alert, FlatList, Image, Linking, Platform, Pressable
 import { Button, Card, Chips, EmptyState, ErrorBanner, Field, Pill, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
 import { addDays, localToday } from '@/features/attendance/attendance-format';
+import { ExpenseClaims } from '@/features/jobs/ExpenseClaims';
 import { StaffDay } from '@/features/jobs/StaffDay';
 import { api, errorMessage } from '@/lib/api';
 import { apiUrl } from '@/lib/config';
@@ -146,7 +147,7 @@ export default function JobsScreen() {
   const { t } = useTranslation();
   const [mode, setMode] = useState<'jobs' | 'expenses'>('jobs');
   const modes = <Chips options={[{ value: 'jobs' as const, label: t('Jobs') }, { value: 'expenses' as const, label: t('Expense claims') }]} value={mode} onChange={setMode} />;
-  return mode === 'jobs' ? <JobsList header={modes} /> : <ExpensesList header={modes} />;
+  return mode === 'jobs' ? <JobsList header={modes} /> : <ExpenseClaims header={modes} base="/jobs/expenses" perm="jobs" />;
 }
 /** Monday of the week of `day`. */
 const weekStart = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
@@ -244,106 +245,6 @@ function JobsList({ header }: { header: ReactNode }) {
       ListEmptyComponent={view === 'staff' || q.isPending || q.isError ? undefined : <EmptyState icon={BriefcaseIcon} title={t('No jobs')} description={t('Create and assign jobs on the website: Field jobs.')} />}
       renderItem={({ item }) => <JobCard j={item} canEdit={can('jobs', 'edit')} />}
     />
-  );
-}
-
-const EXPENSE_COLOR: Record<StaffExpenseStatus, string> = { PENDING: '#d97706', APPROVED: '#059669', PAID: '#2563eb', REJECTED: '#e11d48' };
-
-/** Staff expense claims of the last 60 days: approve, reject with a reason, mark paid. */
-function ExpensesList({ header }: { header: ReactNode }) {
-  const { t } = useTranslation();
-  const c = useColors();
-  const { can } = useAuth();
-  const [status, setStatus] = useState<StaffExpenseStatus>('PENDING');
-  const to = localToday();
-  const from = addDays(to, -60);
-  const q = useQuery({
-    queryKey: ['jobs', 'expenses', from, to],
-    queryFn: ({ signal }) => api.get<StaffExpenseDto[]>('/jobs/expenses', { from, to }, signal),
-    refetchInterval: 60_000,
-  });
-  const all = q.data ?? [];
-  const list = all.filter((x) => x.status === status);
-  const total = (s: StaffExpenseStatus) => all.filter((x) => x.status === s).reduce((n, x) => n + x.amount, 0);
-  const options = (['PENDING', 'APPROVED', 'PAID', 'REJECTED'] as const).map((s) => ({ value: s, label: `${t(STAFF_EXPENSE_STATUS_LABELS[s])} ${inr(total(s))}`, count: all.filter((x) => x.status === s).length }));
-  return (
-    <FlatList
-      data={list}
-      keyExtractor={(x) => x.id}
-      contentContainerStyle={{ padding: SPACE.lg, gap: SPACE.md, paddingBottom: 48 }}
-      refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => void q.refetch()} colors={[c.primary]} />}
-      ListHeaderComponent={
-        <View style={{ gap: SPACE.md }}>
-          {header}
-          <Text size="sm" tone="muted">{t('Last 60 days')}</Text>
-          <Chips options={options} value={status} onChange={setStatus} />
-          {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
-          {q.isPending && <ActivityIndicator />}
-        </View>
-      }
-      ListEmptyComponent={q.isPending || q.isError ? undefined : <EmptyState icon={BriefcaseIcon} title={t('No claims')} description={t('Staff add expense claims in the Tracker app: Jobs → My expenses.')} />}
-      renderItem={({ item }) => <ExpenseCard x={item} canApprove={can('jobs', 'approve')} />}
-    />
-  );
-}
-
-function ExpenseCard({ x, canApprove }: { x: StaffExpenseDto; canApprove: boolean }) {
-  const { t } = useTranslation();
-  const qc = useQueryClient();
-  const [rejecting, setRejecting] = useState(false);
-  const [why, setWhy] = useState('');
-  const [photo, setPhoto] = useState(false);
-  const decide = useMutation({
-    mutationFn: (v: { status: StaffExpenseStatus; note?: string }) => api.put(`/jobs/expenses/${x.id}/decision`, v),
-    onSuccess: () => {
-      setRejecting(false);
-      setWhy('');
-      void qc.invalidateQueries({ queryKey: ['jobs', 'expenses'] });
-    },
-    onError: (e) => Alert.alert(t('Could not save'), errorMessage(e)),
-  });
-  const token = session.getAccessToken();
-  const company = session.getCompanyId();
-  const headers: Record<string, string> = { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(company ? { 'X-Company-Id': company } : {}) };
-  return (
-    <Card style={{ gap: 6 }}>
-      <View style={styles.row}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text weight="700">
-            {x.name ?? '—'} · {inr(x.amount)}
-          </Text>
-          <Text size="sm" tone="muted">
-            {[t(STAFF_EXPENSE_CATEGORY_LABELS[x.category]), dayLabel(x.day), x.jobNumber].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
-        <Pill label={t(STAFF_EXPENSE_STATUS_LABELS[x.status])} color={EXPENSE_COLOR[x.status]} />
-      </View>
-      {x.note ? <Text size="sm">{x.note}</Text> : null}
-      {x.decisionNote ? <Text size="sm" tone="muted">{t('Reason')}: {x.decisionNote}</Text> : null}
-      {x.hasPhoto ? (
-        photo ? (
-          <Image source={{ uri: `${apiUrl()}/jobs/expenses/${x.id}/photo`, headers }} style={styles.bill} resizeMode="contain" />
-        ) : (
-          <Button title={t('Show bill photo')} variant="ghost" onPress={() => setPhoto(true)} />
-        )
-      ) : null}
-      {canApprove && x.status === 'PENDING' && !rejecting ? (
-        <View style={styles.row}>
-          <Button title={t('Approve')} onPress={() => decide.mutate({ status: 'APPROVED' })} loading={decide.isPending} />
-          <Button title={t('Reject')} variant="outline" onPress={() => setRejecting(true)} />
-        </View>
-      ) : null}
-      {canApprove && x.status === 'APPROVED' ? <Button title={t('Mark paid')} variant="outline" onPress={() => decide.mutate({ status: 'PAID' })} loading={decide.isPending} /> : null}
-      {rejecting ? (
-        <View style={{ gap: SPACE.sm }}>
-          <Field label={t('Reason')} value={why} onChangeText={setWhy} maxLength={300} />
-          <View style={styles.row}>
-            <Button title={t('Reject')} variant="destructive" disabled={!why.trim()} loading={decide.isPending} onPress={() => decide.mutate({ status: 'REJECTED', note: why.trim() })} />
-            <Button title={t('Back')} variant="ghost" onPress={() => setRejecting(false)} />
-          </View>
-        </View>
-      ) : null}
-    </Card>
   );
 }
 

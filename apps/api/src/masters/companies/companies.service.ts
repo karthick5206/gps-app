@@ -11,7 +11,7 @@ import { mergePhotoFeatures, PHOTO_FEATURES_SETTING, writePhotoFeatures } from '
 import { PHOTO_FEATURES_OFF } from '@veetracer/shared';
 import { ensureEtmsRoleTemplates } from '../../etms/etms-role-templates';
 import { ensurePricingRoleTemplates } from '../../pricing/pricing-role-templates';
-import { ensureFieldJobsGrants } from '../../field-jobs/field-jobs-grants';
+import { ensureExpenseClaimsGrants, ensureFieldJobsGrants } from '../../field-jobs/field-jobs-grants';
 import { toCompanySummary } from '../../common/company-summary';
 import { iso } from '../../common/dto';
 import { CsvSpec, ListSpec, listResult, planList } from '../../common/list-query';
@@ -106,6 +106,7 @@ export class CompaniesService {
       if (dto.features?.includes('etms')) await ensureEtmsRoleTemplates(tx, company.id);
       if (dto.features?.includes('pricing')) await ensurePricingRoleTemplates(tx, company.id);
       if (dto.features?.includes('fieldJobs')) await ensureFieldJobsGrants(tx, company.id);
+      if (dto.features?.includes('expenseClaims')) await ensureExpenseClaimsGrants(tx, company.id);
       const branch = await tx.branch.create({ data: { companyId: company.id, name: 'Head Office' } });
       await tx.user.create({
         data: {
@@ -157,6 +158,7 @@ export class CompaniesService {
       const templates = etmsOn ? await ensureEtmsRoleTemplates(tx, id) : [];
       if (pricingOn) templates.push(...(await ensurePricingRoleTemplates(tx, id)));
       if (!!features?.includes('fieldJobs') && !companyFeatures(before).includes('fieldJobs')) await ensureFieldJobsGrants(tx, id);
+      if (!!features?.includes('expenseClaims') && !companyFeatures(before).includes('expenseClaims')) await ensureExpenseClaimsGrants(tx, id);
       return { row: updated, templates };
     });
     await this.audit.record(ctx, { action: 'UPDATE', entity: ENTITY, entityId: id, before, after: row });

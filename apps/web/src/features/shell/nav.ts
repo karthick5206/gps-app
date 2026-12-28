@@ -52,6 +52,7 @@ import {
   Settings2Icon,
   type LucideIcon,
   BriefcaseIcon,
+  ReceiptIcon,
 } from 'lucide-react';
 import {
   CalendarClockIcon as PricingCalendarClockIcon,
@@ -104,6 +105,7 @@ export const MENU_ICONS: Record<MenuKey, LucideIcon> = {
   expenses: FuelIcon,
   photo_notes: CameraIcon,
   jobs: BriefcaseIcon,
+  expense_claims: ReceiptIcon,
   reports: FileBarChartIcon,
   geofences: HexagonIcon,
   pois: MapPinIcon,

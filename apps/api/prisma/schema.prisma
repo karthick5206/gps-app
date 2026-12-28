@@ -5317,6 +5317,14 @@ model StaffExpense {
   decidedById  String?   @db.Uuid
   decidedAt    DateTime? @db.Timestamptz(3)
   decisionNote String?
+  /// Who approved and when (kept when the claim is later paid).
+  approvedById String?   @db.Uuid
+  approvedAt   DateTime? @db.Timestamptz(3)
+  /// Payment: who marked it paid, when, CASH / UPI / BANK and an optional reference.
+  paidById     String?   @db.Uuid
+  paidAt       DateTime? @db.Timestamptz(3)
+  payMethod    String?
+  payRef       String?
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
 

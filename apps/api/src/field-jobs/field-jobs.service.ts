@@ -914,14 +914,20 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     return this.phone(deviceId);
   }
 
-  private async phone(deviceId: string): Promise<Phone | null> {
+  /** Expense claims work with either add-on: Field jobs, or Expense claims on its own. */
+  async claimsPhoneContext(deviceId: string): Promise<Phone | null> {
+    return this.phone(deviceId, 'claims');
+  }
+
+  private async phone(deviceId: string, need: 'jobs' | 'claims' = 'jobs'): Promise<Phone | null> {
     const d = await this.prisma.device.findUnique({
       where: { id: deviceId },
       select: { companyId: true, company: { select: { name: true, settings: true, isPlatform: true } }, assignments: { where: { toTime: null }, select: { object: { select: { id: true, name: true, branchId: true, type: true, isActive: true } } }, take: 1 } },
     });
     const o = d?.assignments[0]?.object;
     if (!d?.companyId || !d.company || !o || !o.isActive || o.type !== 'PERSON') return null;
-    if (!companyFeatures(d.company).includes('fieldJobs')) return null;
+    const f = companyFeatures(d.company);
+    if (!f.includes('fieldJobs') && !(need === 'claims' && f.includes('expenseClaims'))) return null;
     const tz = await this.tz(d.companyId);
     const now = Date.now();
     return { companyId: d.companyId, companyName: d.company.name, objectId: o.id, name: o.name, branchId: o.branchId, deviceId, tz, day: localDayKey(now, tz), now, settings: await this.settings(d.companyId) };

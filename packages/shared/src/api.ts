@@ -80,7 +80,7 @@ export interface AuthTokens {
  * when the Super Admin switched it off (kept in Company.settings.featuresOff). The company admin can also hide it
  * (Settings → Features, Company.settings.photos.nearby); Nearby shows only when both are on (nearbyEnabled).
  */
-export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing', 'visitLog', 'travelClaim', 'safeCheckin', 'nearby', 'fieldJobs'] as const;
+export const COMPANY_FEATURES = ['attendanceInsightsPlus', 'etms', 'etmsProvider', 'pricing', 'visitLog', 'travelClaim', 'safeCheckin', 'nearby', 'fieldJobs', 'expenseClaims'] as const;
 export type CompanyFeature = (typeof COMPANY_FEATURES)[number];
 /** Add-ons that are on unless the Super Admin switched them off (Company.settings.featuresOff). */
 export const DEFAULT_ON_COMPANY_FEATURES: readonly CompanyFeature[] = ['nearby'];

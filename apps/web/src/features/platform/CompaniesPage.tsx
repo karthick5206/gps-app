@@ -51,6 +51,7 @@ function schemaFor(isCreate: boolean) {
       travelClaim: z.boolean(),
       safeCheckin: z.boolean(),
       fieldJobs: z.boolean(),
+      expenseClaims: z.boolean(),
       etms: z.boolean(),
       etmsProvider: z.boolean(),
       pricing: z.boolean(),
@@ -74,7 +75,7 @@ function schemaFor(isCreate: boolean) {
 type Values = z.infer<ReturnType<typeof schemaFor>>;
 
 /** Add-on switches → COMPANY_FEATURES. Every add-on needs a switch here: the PATCH replaces the whole list. */
-function featureList(v: Pick<Values, 'insightsPlus' | 'etms' | 'etmsProvider' | 'pricing' | 'visitLog' | 'travelClaim' | 'safeCheckin' | 'nearby' | 'fieldJobs'>): CompanyFeature[] {
+function featureList(v: Pick<Values, 'insightsPlus' | 'etms' | 'etmsProvider' | 'pricing' | 'visitLog' | 'travelClaim' | 'safeCheckin' | 'nearby' | 'fieldJobs' | 'expenseClaims'>): CompanyFeature[] {
   const out: CompanyFeature[] = [];
   if (v.insightsPlus) out.push('attendanceInsightsPlus');
   if (v.etms) out.push('etms');
@@ -87,6 +88,7 @@ function featureList(v: Pick<Values, 'insightsPlus' | 'etms' | 'etmsProvider' | 
   if (v.travelClaim) out.push('travelClaim');
   if (v.safeCheckin) out.push('safeCheckin');
   if (v.fieldJobs) out.push('fieldJobs');
+  if (v.expenseClaims) out.push('expenseClaims');
   // Live map Nearby: on by default; left out = switched off (featuresOff).
   if (v.nearby) out.push('nearby');
   return out;
@@ -111,6 +113,7 @@ function CompanyForm({ record, open, onOpenChange }: MasterFormProps<CompanyDto>
       travelClaim: record?.features.includes('travelClaim') ?? false,
       safeCheckin: record?.features.includes('safeCheckin') ?? false,
       fieldJobs: record?.features.includes('fieldJobs') ?? false,
+      expenseClaims: record?.features.includes('expenseClaims') ?? false,
       etms: record?.features.includes('etms') ?? false,
       etmsProvider: record?.features.includes('etmsProvider') ?? false,
       pricing: record?.features.includes('pricing') ?? false,
@@ -167,6 +170,7 @@ function CompanyForm({ record, open, onOpenChange }: MasterFormProps<CompanyDto>
         <SwitchField form={form} name="travelClaim" label="Travel claim" hint="Reports → Travel claim: km travelled per person per day × rate per km, trips during personal outings left out." className="sm:col-span-2" />
         <SwitchField form={form} name="safeCheckin" label="Safe check-in (Tracker app)" hint="“I’m safe” and “Reached home” buttons on personal / family phones; the account gets an alert with the location." className="sm:col-span-2" />
         <SwitchField form={form} name="fieldJobs" label="Field jobs" hint="Give staff jobs with status steps, proof (photo, signature, customer code), forms and customer messages. Adds the Field jobs menu and the Tracker Jobs tab." className="sm:col-span-2" />
+        <SwitchField form={form} name="expenseClaims" label="Expense claims" hint="Staff claim food, fuel, travel… with a bill photo from the Tracker (Me → My expenses); the admin approves and pays them under Expense claims. Already included with Field jobs." className="sm:col-span-2" />
         <SwitchField form={form} name="nearby" label="Nearby on the live map" hint="Vehicle → Nearby: fuel, hospitals, police, mechanics… and the nearest other vehicles. On by default; the company admin can also hide it in Settings → Features." className="sm:col-span-2" />
         <SwitchField form={form} name="insightsPlus" label="Advanced attendance insights" hint="Adds comparisons with the previous period and the team, pattern charts, the 12-month trend, periods up to 6 months and PNG / PDF download to Staff attendance → Employee." className="sm:col-span-2" />
         {/* Photo features (Company.settings.photos): default off; the company admin can switch them too (Settings → Features). */}

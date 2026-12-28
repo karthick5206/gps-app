@@ -278,6 +278,12 @@ export type StaffExpenseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
 export const STAFF_EXPENSE_STATUS_LABELS: Record<StaffExpenseStatus, string> = { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid' };
 /** One claim at most (rupees). */
 export const STAFF_EXPENSE_MAX_RUPEES = 100_000;
+/** Warnings shown to the admin next to a claim (they never block it). */
+export type StaffExpenseFlag = 'NO_BILL' | 'LATE' | 'REPEAT';
+export const STAFF_EXPENSE_FLAG_LABELS: Record<StaffExpenseFlag, string> = { NO_BILL: 'No bill photo', LATE: 'Sent late', REPEAT: 'Same as another claim' };
+export type StaffExpensePayMethod = 'CASH' | 'UPI' | 'BANK';
+export const STAFF_EXPENSE_PAY_METHODS: StaffExpensePayMethod[] = ['CASH', 'UPI', 'BANK'];
+export const STAFF_EXPENSE_PAY_METHOD_LABELS: Record<StaffExpensePayMethod, string> = { CASH: 'Cash', UPI: 'UPI', BANK: 'Bank transfer' };
 
 export interface StaffExpenseDto {
   id: string;
@@ -296,6 +302,33 @@ export interface StaffExpenseDto {
   decidedBy: string | null;
   decidedAt: string | null;
   createdAt: string;
+  /** Warnings for the admin (older servers: absent). */
+  flags?: StaffExpenseFlag[];
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  paidBy?: string | null;
+  paidAt?: string | null;
+  payMethod?: StaffExpensePayMethod | null;
+  payRef?: string | null;
+}
+
+/** Admin: one row per staff member for a period (GET /jobs/expenses/summary). Rupees. */
+export interface StaffExpenseSummaryRowDto {
+  objectId: string;
+  name: string | null;
+  claims: number;
+  /** Everything sent, except rejected. */
+  claimed: number;
+  pending: number;
+  /** Approved and not yet paid. */
+  toPay: number;
+  paid: number;
+  rejected: number;
+}
+
+export interface StaffExpenseSummaryDto {
+  rows: StaffExpenseSummaryRowDto[];
+  totals: Omit<StaffExpenseSummaryRowDto, 'objectId' | 'name'>;
 }
 
 /** Phone: the employee's claims for a month (GET /tracker/v1/expenses?month=YYYY-MM). */

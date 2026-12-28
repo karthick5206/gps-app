@@ -73,6 +73,7 @@ export const MENU_KEYS = [
   'driver_scores',
   'attendance',
   'jobs',
+  'expense_claims',
   'expenses',
   'photo_notes',
   'reports',
@@ -159,6 +160,8 @@ export const MENUS: readonly MenuDef[] = [
   { key: 'driver_scores', label: 'Driver scorecard', group: 'people', path: '/driver-scores', actions: ['view'] },
   { key: 'attendance', label: 'Staff attendance', group: 'people', path: '/attendance', actions: ['view', 'edit', 'export'] },
   { key: 'jobs', label: 'Field jobs', group: 'people', path: '/jobs', actions: ['view', 'create', 'edit', 'delete', 'export', 'approve'], requires: { companyFeature: 'fieldJobs' } },
+  // Expense claims on their own (companies without Field jobs): staff claim from the Tracker, the admin approves and pays.
+  { key: 'expense_claims', label: 'Expense claims', group: 'people', path: '/expense-claims', actions: ['view', 'export', 'approve'], requires: { companyFeature: 'expenseClaims' } },
   // Costs & reports.
   { key: 'expenses', label: 'Fuel & expenses', group: 'costs', path: '/expenses', actions: ['view', 'create', 'delete'] },
   // Location photo notes (bills, receipts, visits): view = own notes + those within the data scope; edit / delete reach

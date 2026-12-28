@@ -84,6 +84,8 @@ export const jobsApi = {
   updatePlan: (id: string, b: { isActive?: boolean; endDay?: string | null; assigneeId?: string | null; name?: string | null }) => api.put<JobPlanDto[]>(`/jobs/plans/${id}`, b),
   deletePlan: (id: string) => api.delete<JobPlanDto[]>(`/jobs/plans/${id}`),
   decideExpense: (id: string, b: { status: 'APPROVED' | 'REJECTED' | 'PAID' | 'PENDING'; note?: string | null; amount?: number | null }) => api.put<StaffExpenseDto>(`/jobs/expenses/${id}/decision`, b),
+  bulkExpenses: (b: { ids: string[]; status: 'APPROVED' | 'REJECTED'; note?: string | null }) => api.put<{ done: number; skipped: number }>('/jobs/expenses/bulk', b),
+  payExpenses: (b: { objectId: string; from: string; to: string; method: 'CASH' | 'UPI' | 'BANK'; ref?: string | null; ids?: string[] | null }) => api.post<{ done: number; amount: number }>('/jobs/expenses/pay', b),
 };
 
 export function useStaffExpenses(from: string, to: string, status: string) {

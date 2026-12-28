@@ -77,7 +77,7 @@ export async function setToken(token: string | null): Promise<void> {
 }
 
 /** A company add-on is on for this phone's account (from the last /me). */
-export function hasFeature(f: 'visitLog' | 'safeCheckin' | 'fieldJobs'): boolean {
+export function hasFeature(f: 'visitLog' | 'safeCheckin' | 'fieldJobs' | 'expenseClaims'): boolean {
   return !!store.session()?.features?.includes(f);
 }
 

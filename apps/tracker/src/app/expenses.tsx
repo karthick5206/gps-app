@@ -196,7 +196,11 @@ export default function ExpensesScreen() {
           error ? null : <ActivityIndicator color={c.primary} />
         ) : (
           <>
-            <Body muted>{JS.totals(data.totals, inr)}</Body>
+            <View style={[styles.sum, { backgroundColor: c.primary }]}>
+              <Text style={styles.sumLabel}>{JS.monthClaimed}</Text>
+              <Text style={styles.sumBig}>{inr(data.totals.pending + data.totals.approved + data.totals.paid)}</Text>
+              <Text style={styles.sumLine}>{[data.totals.paid ? JS.sumPaid(inr(data.totals.paid)) : '', data.totals.approved ? JS.sumApproved(inr(data.totals.approved)) : '', data.totals.pending ? JS.sumWaiting(inr(data.totals.pending)) : ''].filter(Boolean).join('   ·   ') || ' '}</Text>
+            </View>
             {data.claims.length === 0 ? (
               <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 24 }}>
                 <Receipt color={c.muted} size={28} />
@@ -216,7 +220,7 @@ export default function ExpensesScreen() {
                   {x.jobNumber ? ` · ${x.jobNumber}` : ''}
                 </Text>
                 {x.note ? <Body>{x.note}</Body> : null}
-                {x.decisionNote ? <Body muted>{JS.reason(x.decisionNote)}</Body> : null}
+                <Steps x={x} />
                 {x.hasPhoto && token ? <Image source={expensesApi.photoSource(token, x.id)} style={styles.thumb} /> : null}
                 {x.status === 'PENDING' ? <Button title={JS.remove} variant="ghost" onPress={() => remove(x)} /> : null}
               </Card>
@@ -225,6 +229,29 @@ export default function ExpensesScreen() {
         )}
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+/** Sent → Waiting / Approved → To be paid / Paid, or Rejected with the reason. */
+function Steps({ x }: { x: Expense }) {
+  const c = useColors();
+  const d = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+  const steps: { label: string; done: boolean; bad?: boolean }[] = [{ label: JS.stepSent, done: true }];
+  if (x.status === 'PENDING') steps.push({ label: JS.stepWaiting, done: false });
+  else if (x.status === 'REJECTED') steps.push({ label: JS.stepRejected(x.decisionNote), done: true, bad: true });
+  else {
+    steps.push({ label: JS.stepApproved(d(x.approvedAt ?? (x.status === 'APPROVED' ? x.decidedAt : null))), done: true });
+    steps.push(x.status === 'PAID' ? { label: JS.stepPaid(d(x.paidAt ?? x.decidedAt), x.payMethod ? JS.payMethods[x.payMethod] : ''), done: true } : { label: JS.stepToPay, done: false });
+  }
+  return (
+    <View style={styles.steps}>
+      {steps.map((s, i) => (
+        <View key={i} style={styles.stepWrap}>
+          {i > 0 ? <Text style={{ color: c.muted }}>→</Text> : null}
+          <Text style={[styles.step, { backgroundColor: s.bad ? '#fee2e2' : s.done ? '#dcfce7' : c.border, color: s.bad ? '#991b1b' : s.done ? '#166534' : c.text }]}>{s.label}</Text>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -240,6 +267,13 @@ function Option({ label, on, onPress }: { label: string; on: boolean; onPress: (
 }
 
 const styles = StyleSheet.create({
+  sum: { borderRadius: 18, padding: 16, gap: 4 },
+  sumLabel: { color: '#ffffffcc', fontSize: 13, fontWeight: '600' },
+  sumBig: { color: '#fff', fontSize: 30, fontWeight: '800' },
+  sumLine: { color: '#ffffffe6', fontSize: 13 },
+  steps: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 },
+  stepWrap: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  step: { fontSize: 12, fontWeight: '600', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
   scroll: { padding: 16, gap: 12, paddingBottom: 60 },
   label: { fontSize: 16, fontWeight: '700' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
