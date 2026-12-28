@@ -6,6 +6,7 @@ import * as Location from 'expo-location';
 import { Alert, AppState, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { wifiName } from '../../modules/veetrax-tracker';
 import { Appear, Body, Button, Card, Chip, Title } from '@/components/ui';
+import { CardButton, TodayCardView } from '@/components/TodayCard';
 import { api, ApiError, type PhoneAttendance, type PunchBody } from '@/lib/api';
 import { CS, faceCheck, faceEnrol, scanQr } from '@/lib/checkin';
 import { confirmIdentity } from '@/lib/identity';
@@ -17,6 +18,11 @@ import { useColors } from '@/lib/theme';
 /** While the app is on screen, so a change by the admin (shift, selfie setting) shows within seconds. */
 const REFRESH_MS = 15_000;
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+/** "9:00 am" from minutes after midnight. */
+const ampm = (min: number) => {
+  const h = Math.floor(min / 60) % 24;
+  return `${h % 12 || 12}:${String(min % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+};
 const clock = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 /** "5 h 10 min", "45 min", "9 h". */
 const hm = (min: number) => {
@@ -295,50 +301,57 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   const before = !a.firstIn && shiftLen ? { starts: toStart !== null && toStart > 0 ? S.startsIn(hm(toStart)) : null, total: hm(shiftLen) } : null;
   return (
     <Card style={styles.card}>
-      <View style={[styles.hero, { backgroundColor: heroBg }]}>
-        <View style={styles.heroTopRow}>
-          <Text style={[styles.heroTop, { color: HERO_SUB }]}>{todayText}</Text>
-          {shift ? (
-            <Text style={[styles.heroTop, { color: HERO_SUB }]} accessibilityLabel={S.shiftToday(shift[0], shift[1])}>
-              {shift[0]}–{shift[1]}
+      {a.card ? (
+        <TodayCardView card={a.card} top={shift ? `${todayText} · ${S.shiftRange(ampm(a.shiftStartMin!), ampm(a.shiftEndMin!))}` : todayText}>
+          {a.wfh && a.selfieNeeded ? <CardButton title={S.selfieButton} icon={Camera} busy={busy} onPress={() => void takeSelfie()} /> : null}
+          {a.checkInButtons ? <CardButton title={a.punchedIn ? S.checkOutButton : S.checkInButton} icon={a.punchedIn ? LogOut : LogIn} busy={busy} onPress={() => void punch(a.punchedIn ? 'OUT' : 'IN')} /> : null}
+        </TodayCardView>
+      ) : (
+        <View style={[styles.hero, { backgroundColor: heroBg }]}>
+          <View style={styles.heroTopRow}>
+            <Text style={[styles.heroTop, { color: HERO_SUB }]}>{todayText}</Text>
+            {shift ? (
+              <Text style={[styles.heroTop, { color: HERO_SUB }]} accessibilityLabel={S.shiftToday(shift[0], shift[1])}>
+                {shift[0]}–{shift[1]}
+              </Text>
+            ) : null}
+          </View>
+          <Appear play={!!a.firstIn}>
+            <Text style={[styles.heroBig, { color: '#ffffff' }]} accessibilityLiveRegion="polite">
+              {big}
             </Text>
-          ) : null}
-        </View>
-        <Appear play={!!a.firstIn}>
-          <Text style={[styles.heroBig, { color: '#ffffff' }]} accessibilityLiveRegion="polite">
-            {big}
-          </Text>
-        </Appear>
-        {sub ? <Text style={[styles.heroSub, { color: HERO_SUB }]}>{sub}</Text> : null}
-        {progress ? (
-          <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <View style={[styles.fill, { width: `${Math.round(progress.pct * 100)}%`, backgroundColor: progress.pct >= 1 ? '#86efac' : '#ffffff' }]} />
-          </View>
-        ) : null}
-        {before ? (
-          <>
-            <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-            <View style={styles.heroTopRow}>
-              <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{before.starts ?? ''}</Text>
-              <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf('0 min', before.total)}</Text>
+          </Appear>
+          {sub ? <Text style={[styles.heroSub, { color: HERO_SUB }]}>{sub}</Text> : null}
+          {progress ? (
+            <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <View style={[styles.fill, { width: `${Math.round(progress.pct * 100)}%`, backgroundColor: progress.pct >= 1 ? '#86efac' : '#ffffff' }]} />
             </View>
-          </>
-        ) : null}
-        {now && a.firstIn && !checkedOut ? (
-          <View style={styles.nowRow}>
-            <View style={[styles.dot, { backgroundColor: now.dot }]} />
-            <Text style={[styles.heroSmall, { color: '#ffffff' }]}>{now.long}</Text>
-          </View>
-        ) : null}
-        {/* Work from home: the start selfie is the check-in, so the button sits right here. */}
-        {a.wfh && a.selfieNeeded ? (
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takeSelfie()} style={({ pressed }) => [styles.punch, { backgroundColor: '#ffffff', opacity: busy ? 0.6 : pressed ? 0.85 : 1 }]}>
-            <Camera color={WFH_BG} size={20} />
-            <Text style={[styles.punchText, { color: WFH_BG }]}>{S.selfieButton}</Text>
-          </Pressable>
-        ) : null}
-        {punchButtons}
-      </View>
+          ) : null}
+          {before ? (
+            <>
+              <View style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.25)' }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+              <View style={styles.heroTopRow}>
+                <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{before.starts ?? ''}</Text>
+                <Text style={[styles.heroSmall, { color: HERO_SUB }]}>{S.workedOf('0 min', before.total)}</Text>
+              </View>
+            </>
+          ) : null}
+          {now && a.firstIn && !checkedOut ? (
+            <View style={styles.nowRow}>
+              <View style={[styles.dot, { backgroundColor: now.dot }]} />
+              <Text style={[styles.heroSmall, { color: '#ffffff' }]}>{now.long}</Text>
+            </View>
+          ) : null}
+          {/* Work from home: the start selfie is the check-in, so the button sits right here. */}
+          {a.wfh && a.selfieNeeded ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void takeSelfie()} style={({ pressed }) => [styles.punch, { backgroundColor: '#ffffff', opacity: busy ? 0.6 : pressed ? 0.85 : 1 }]}>
+              <Camera color={WFH_BG} size={20} />
+              <Text style={[styles.punchText, { color: WFH_BG }]}>{S.selfieButton}</Text>
+            </Pressable>
+          ) : null}
+          {punchButtons}
+        </View>
+      )}
 
       {a.leave ? (
         <View style={styles.done}>
@@ -346,7 +359,7 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         </View>
       ) : null}
 
-      {a.offsiteWaiting ? (
+      {a.offsiteWaiting && !a.card ? (
         <View style={styles.done}>
           <Chip label={CS.offsiteWaiting} tone="idle" />
         </View>
@@ -375,7 +388,7 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
         </View>
       ) : null}
 
-      {a.selfieAt || a.videoAt ? (
+      {(a.selfieAt || a.videoAt) && !a.card ? (
         <View style={styles.done}>
           {a.selfieAt ? <Chip label={S.selfieDone(time(a.selfieAt))} tone="success" dot={<CheckCircle2 color={c.success} size={14} />} /> : null}
           {a.videoAt ? <Chip label={S.videoDone(time(a.videoAt))} tone="success" dot={<CheckCircle2 color={c.success} size={14} />} /> : null}

@@ -98,9 +98,27 @@ export interface PhotoFeatures {
 export interface VerifyResponse extends MeResponse { token: string }
 /** Registered number: its e-mail / name (only when this phone activated it before), else a masked e-mail hint. */
 export interface LookupResponse { registered: boolean; samePhone: boolean; email: string | null; name: string | null; emailHint: string | null }
+/** v1.43 Today card worded by the server (see the shared TodayCardDto). */
+export type CardText = { en: string; hi?: string; ta?: string };
+export type TodayCardTone = 'GO' | 'AWAY' | 'WAIT' | 'OFF' | 'HOME' | 'FIELD' | 'LEAVE' | 'HOLIDAY';
+export interface TodayCard {
+  tone: TodayCardTone;
+  icon: string;
+  title: CardText;
+  subtitle?: CardText | null;
+  big: CardText;
+  bigLabel: CardText;
+  tag?: CardText | null;
+  tagTone?: TodayCardTone;
+  bar?: { kind: string; pct: number }[];
+  events: { icon: string; tone?: 'GO' | 'AWAY' | 'WAIT'; title: CardText; sub?: CardText | null; at: string; time: string }[];
+  moreEvents?: number;
+}
 /** Attendance of the person this phone tracks. */
 export interface PhoneAttendance {
   enabled: boolean;
+  /** v1.43: the card worded by the server (older servers send none). */
+  card?: TodayCard | null;
   firstIn: string | null;
   state: 'INSIDE' | 'OUT' | 'NO_SIGNAL' | null;
   site: string | null;

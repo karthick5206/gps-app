@@ -48,7 +48,8 @@ import {
   type AttendanceRequestKind,
   type CompanyHolidayDto,
   type GeofenceGeometry,
-  type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, wifiNameKey, effectiveIdentityCheck } from '@veetracer/shared';
+  type PhoneHolidaysDto, type IdentityCheck, type FaceAction, type PlaceProof, type OfficeWifi, type OffsiteCheckIn, type PunchVia, type OffsiteStatus, type FaceStatus, type TodayCardDto, wifiNameKey, effectiveIdentityCheck } from '@veetracer/shared';
+import { buildTodayCard } from './today-card';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
@@ -778,8 +779,19 @@ export class AttendanceService {
     const shift = shiftOf(c.s, c.p.id, c.p.branchId);
     const opensAt = c.s.checkInOpensMin != null ? zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - c.s.checkInOpensMin * 60_000 : null;
     const wfhSelfie = !!r.wfh && !r.selfieAt && c.now < zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz) && c.now >= zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz) - 60 * 60_000;
+    const shiftStartAt = zonedTimeToUtc(c.day, Math.floor(shift.startMin / 60), shift.startMin % 60, c.tz);
+    let shiftEndAt = zonedTimeToUtc(c.day, Math.floor(shift.endMin / 60), shift.endMin % 60, c.tz);
+    if (shiftEndAt <= shiftStartAt) shiftEndAt += 86_400_000;
+    const punchedIn = r.punches?.length ? r.punches[r.punches.length - 1].kind === 'IN' && !r.noCheckOut : false;
+    let card: TodayCardDto | null = null;
+    try {
+      card = buildTodayCard({ row: r, mode, punchedIn, buttons, shiftStart: shiftStartAt, shiftEnd: shiftEndAt, now: c.now, tz: c.tz });
+    } catch {
+      // The app words the card itself without one.
+    }
     return {
       enabled: true,
+      card,
       identityCheck: c.s.identityCheck ?? 'NONE',
       firstIn: r.firstIn,
       state: r.state,

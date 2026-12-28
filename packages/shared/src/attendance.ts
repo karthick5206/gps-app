@@ -333,8 +333,38 @@ export interface AttendanceDayDto {
   holiday?: string | null;
 }
 
+/**
+ * v1.43 Today card, worded on the server so a text change needs no app release. Every text comes in English with
+ * Hindi / Tamil when known (the app picks its language, English as fallback). The app only draws it: status strip
+ * (tone + icon + title + subtitle), big number, tag, bar, the last events of the day. Buttons and questions stay in
+ * the app (they act), the card only describes.
+ */
+export type CardText = { en: string; hi?: string; ta?: string };
+export type TodayCardTone = 'GO' | 'AWAY' | 'WAIT' | 'OFF' | 'HOME' | 'FIELD' | 'LEAVE' | 'HOLIDAY';
+/** Icons the app knows (an unknown one draws as a dot): add new ones only with an app release. */
+export type TodayCardIcon = 'check' | 'walk' | 'clock' | 'moon' | 'home' | 'car' | 'pin' | 'login' | 'logout' | 'camera' | 'video' | 'face' | 'calendar' | 'sun' | 'alert' | 'coffee' | 'signal';
+export interface TodayCardDto {
+  tone: TodayCardTone;
+  icon: TodayCardIcon;
+  title: CardText;
+  subtitle?: CardText | null;
+  /** The big number ("5 h 45 min") and what it is ("worked today"). */
+  big: CardText;
+  bigLabel: CardText;
+  /** Small tag on the right ("3 h 15 min left", "Full day"), in the tone given. */
+  tag?: CardText | null;
+  tagTone?: TodayCardTone;
+  /** Bar across the shift: parts in order, pct of the whole bar. */
+  bar?: { kind: 'WORKED' | 'AWAY' | 'WAITING'; pct: number }[];
+  /** Last events of the day, oldest first; moreEvents = how many earlier ones are left out. */
+  events: { icon: TodayCardIcon; tone?: 'GO' | 'AWAY' | 'WAIT'; title: CardText; sub?: CardText | null; at: string; time: string }[];
+  moreEvents?: number;
+}
+
 /** What the Tracker app shows its employee (GET /tracker/v1/attendance). */
 export interface PhoneAttendanceDto {
+  /** v1.43: the Today card, worded by the server (older servers: none, the app words it). */
+  card?: TodayCardDto | null;
   /** Attendance covers this phone today. Everything else is empty when it doesn't. */
   enabled: boolean;
   firstIn: string | null;

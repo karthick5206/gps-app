@@ -240,6 +240,9 @@ const en = {
   insideSite: (site: string) => `Inside ${site}`,
   // Where the person counts as working now (the line under the progress bar).
   placeAt: (site: string) => `At ${site}`,
+  yourDay: 'Your day',
+  shiftRange: (from: string, to: string) => `Shift ${from} – ${to}`,
+  earlierEvents: (n: number) => `+${n} earlier`,
   placeAwayApproved: 'Checked in away from the office · approved by your admin',
   placeHome: 'Working from home today',
   placeTour: 'On tour today',
@@ -449,10 +452,14 @@ export type LanguageCode = 'en' | 'hi' | 'ta';
 const forPlatform = (code: LanguageCode, base: Strings): Strings => (Platform.OS === 'ios' ? { ...base, ...IOS_OVERRIDES[code] } : base);
 const BY_CODE: Record<LanguageCode, Strings> = { en: forPlatform('en', en), hi: forPlatform('hi', hi), ta: forPlatform('ta', ta) };
 let current: Strings = BY_CODE.en;
+let currentCode: LanguageCode = 'en';
 
 export function setCurrentLanguage(code: LanguageCode): void {
   current = BY_CODE[code];
+  currentCode = code;
 }
+/** The language in use now (server-worded texts pick theirs with it). */
+export const languageNow = (): LanguageCode => currentCode;
 
 /** The text in the current language: read it while rendering, not once at import. */
 export const S = new Proxy(en, { get: (_, key) => current[key as keyof Strings] });
