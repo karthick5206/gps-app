@@ -264,12 +264,15 @@ export function AttendanceCard({ offText }: { offText?: string } = {}) {
   if (!a?.enabled) return a && offText ? <Card><Body muted>{offText}</Body></Card> : null;
   const out = a.outings[0];
   const shift = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? [clock(a.shiftStartMin), clock(a.shiftEndMin)] : null;
+  // The server names the place of a Check In; a few names are states, not places ("Inside Away from the work site" read badly).
+  const placeLine = (site: string | null) =>
+    !site ? S.stateInside : site === 'Away from the work site' ? S.placeAwayApproved : site === 'Work from home' ? S.placeHome : site === 'On tour' ? S.placeTour : site === 'On duty (field)' ? S.placeField : S.placeAt(site);
   // Left for the day: says when instead of where they are now.
   const checkedOut = !!a.lastOut && a.state !== 'INSIDE';
   const shiftLen = a.shiftStartMin !== undefined && a.shiftEndMin !== undefined ? (a.shiftEndMin - a.shiftStartMin + 1440) % 1440 || 1440 : 0;
   const progress = a.firstIn && shiftLen && a.workedMin !== undefined ? { worked: a.workedMin, total: shiftLen, pct: Math.min(1, a.workedMin / shiftLen) } : null;
   const now =
-    a.state === 'INSIDE' ? { long: a.site ? S.insideSite(a.site) : S.stateInside, dot: '#86efac' } : a.state === 'OUT' ? { long: S.outsideNow, dot: '#fcd34d' } : a.state === 'NO_SIGNAL' ? { long: S.stateNoSignal, dot: '#cbd5e1' } : null;
+    a.state === 'INSIDE' ? { long: placeLine(a.site), dot: '#86efac' } : a.state === 'OUT' ? { long: S.outsideNow, dot: '#fcd34d' } : a.state === 'NO_SIGNAL' ? { long: S.stateNoSignal, dot: '#cbd5e1' } : null;
   const heroBg = a.wfh ? WFH_BG : a.tour ? TOUR_BG : c.primary;
   // One short line each: when they came (or left), then how much is done and how much is left.
   const big = a.firstIn ? (checkedOut ? S.checkedOutAt(time(a.lastOut!)) : S.atWorkSince(time(a.firstIn))) : a.wfh ? S.wfhCardTitle : a.tour ? S.onTourToday : S.notInYet;

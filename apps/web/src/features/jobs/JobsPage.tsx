@@ -89,26 +89,86 @@ export function JobsPage() {
   );
 }
 
+/** Monday of the week of `day`. */
+const weekStart = (day: string) => addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
+const fmtDay = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00Z`).toLocaleDateString(undefined, { ...o, timeZone: 'UTC' });
+
+/**
+ * Date picker for the jobs pages: quick choices (Today, Tomorrow, This week, Next week, Last 7 days, Custom) and a
+ * week strip with the number of jobs on each day, so picking a day is one click instead of stepping day by day.
+ */
 function RangeBar({ from, to, today, onChange }: { from: string; to: string; today: string; onChange: (from: string, to: string) => void }) {
   const { t } = useTranslation();
+  const [custom, setCustom] = useState(false);
   const single = from === to;
+  const mon = weekStart(from);
+  const sun = addDays(mon, 6);
+  const week = useJobs({ from: mon, to: sun });
+  const per = new Map<string, number>();
+  for (const j of week.data?.jobs ?? []) per.set(j.day, (per.get(j.day) ?? 0) + 1);
+  const thisMon = weekStart(today);
+  const presets: { key: string; label: string; from: string; to: string }[] = [
+    { key: 'today', label: t('Today'), from: today, to: today },
+    { key: 'tomorrow', label: t('Tomorrow'), from: addDays(today, 1), to: addDays(today, 1) },
+    { key: 'week', label: t('This week'), from: thisMon, to: addDays(thisMon, 6) },
+    { key: 'next', label: t('Next week'), from: addDays(thisMon, 7), to: addDays(thisMon, 13) },
+    { key: 'last7', label: t('Last 7 days'), from: addDays(today, -6), to: today },
+  ];
+  const active = custom ? 'custom' : presets.find((p) => p.from === from && p.to === to)?.key ?? (single ? '' : 'custom');
+  const pick = (f: string, tt: string) => {
+    setCustom(false);
+    onChange(f, tt);
+  };
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button size="icon" variant="outline" aria-label={t('Previous day')} onClick={() => onChange(addDays(from, -1), single ? addDays(to, -1) : to)}>
-        <ChevronLeftIcon />
-      </Button>
-      <Input type="date" value={from} onChange={(e) => e.target.value && onChange(e.target.value, e.target.value > to ? e.target.value : to)} className="w-40" aria-label={t('From')} />
-      <span className="text-sm text-muted-foreground">{t('to')}</span>
-      <Input type="date" value={to} onChange={(e) => e.target.value && onChange(e.target.value < from ? e.target.value : from, e.target.value)} className="w-40" aria-label={t('To')} />
-      <Button size="icon" variant="outline" aria-label={t('Next day')} onClick={() => onChange(single ? addDays(from, 1) : from, addDays(to, 1))}>
-        <ChevronRightIcon />
-      </Button>
-      <Button size="sm" variant={single && from === today ? 'secondary' : 'ghost'} onClick={() => onChange(today, today)}>
-        {t('Today')}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={() => onChange(addDays(today, -6), today)}>
-        {t('Last 7 days')}
-      </Button>
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {presets.map((p) => (
+          <Button key={p.key} size="sm" variant={active === p.key ? 'default' : 'outline'} onClick={() => pick(p.from, p.to)}>
+            {p.label}
+          </Button>
+        ))}
+        <Button size="sm" variant={active === 'custom' ? 'default' : 'outline'} onClick={() => setCustom(true)}>
+          {t('Custom dates')}
+        </Button>
+        {active === 'custom' && (
+          <span className="flex flex-wrap items-center gap-2">
+            <Input type="date" value={from} onChange={(e) => e.target.value && onChange(e.target.value, e.target.value > to ? e.target.value : to)} className="h-8 w-40" aria-label={t('From')} />
+            <span className="text-sm text-muted-foreground">{t('to')}</span>
+            <Input type="date" value={to} onChange={(e) => e.target.value && onChange(e.target.value < from ? e.target.value : from, e.target.value)} className="h-8 w-40" aria-label={t('To')} />
+          </span>
+        )}
+      </div>
+      <div className="flex items-stretch gap-1">
+        <Button size="icon" variant="ghost" className="h-auto" aria-label={t('Previous week')} onClick={() => pick(addDays(mon, -7), addDays(mon, -1))}>
+          <ChevronLeftIcon />
+        </Button>
+        <div className="grid flex-1 grid-cols-7 gap-1">
+          {Array.from({ length: 7 }, (_, i) => addDays(mon, i)).map((d) => {
+            const inRange = d >= from && d <= to;
+            const n = per.get(d) ?? 0;
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => pick(d, d)}
+                aria-pressed={single && d === from}
+                className={cn(
+                  'flex flex-col items-center rounded-md border px-1 py-1.5 text-xs transition-colors',
+                  single && d === from ? 'border-primary bg-primary text-primary-foreground' : inRange ? 'border-primary/40 bg-primary/10' : 'hover:bg-muted',
+                  d === today && !(single && d === from) && 'border-primary',
+                )}
+              >
+                <span className="opacity-75">{fmtDay(d, { weekday: 'short' })}</span>
+                <span className="text-sm font-semibold">{fmtDay(d, { day: 'numeric', month: 'short' })}</span>
+                <span className={cn('font-medium', !n && 'opacity-50')}>{n ? t('{{n}} jobs', { n }) : t('No jobs')}</span>
+              </button>
+            );
+          })}
+        </div>
+        <Button size="icon" variant="ghost" className="h-auto" aria-label={t('Next week')} onClick={() => pick(addDays(mon, 7), addDays(mon, 13))}>
+          <ChevronRightIcon />
+        </Button>
+      </div>
     </div>
   );
 }

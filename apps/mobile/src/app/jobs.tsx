@@ -3,7 +3,7 @@ import { COLLECT_METHOD_LABELS, JOB_ACTIVE, JOB_CLOSED, JOB_STATUS_LABELS, STAFF
 import { BriefcaseIcon, ChevronLeftIcon, ChevronRightIcon, MapPinIcon, PhoneIcon } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Alert, FlatList, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, Chips, EmptyState, ErrorBanner, Field, Pill, Text } from '@/components/ui';
 import { useAuth } from '@/features/auth/auth';
 import { addDays, localToday } from '@/features/attendance/attendance-format';
@@ -147,6 +147,58 @@ export default function JobsScreen() {
   const modes = <Chips options={[{ value: 'jobs' as const, label: t('Jobs') }, { value: 'expenses' as const, label: t('Expense claims') }]} value={mode} onChange={setMode} />;
   return mode === 'jobs' ? <JobsList header={modes} /> : <ExpensesList header={modes} />;
 }
+/** Monday of the week of `day`. */
+const weekStart = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+
+/**
+ * Week strip: ◀ week ▶ and seven day buttons with how many jobs each day has (the old view only stepped one day at a
+ * time). Tapping the week title goes back to today.
+ */
+function WeekStrip({ day, onDay }: { day: string; onDay: (d: string) => void }) {
+  const { t } = useTranslation();
+  const c = useColors();
+  const today = localToday();
+  const mon = weekStart(day);
+  const sun = addDays(mon, 6);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+  const week = useQuery({
+    queryKey: ['jobs', 'phone-week', mon],
+    queryFn: ({ signal }) => api.get<JobListDto>('/jobs', { from: mon, to: sun, pageSize: 500 }, signal),
+    refetchInterval: 120_000,
+  });
+  const per = new Map<string, number>();
+  for (const j of week.data?.jobs ?? []) per.set(j.day, (per.get(j.day) ?? 0) + 1);
+  const fmt = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, o);
+  return (
+    <View style={{ gap: SPACE.sm }}>
+      <View style={[styles.row, { justifyContent: 'space-between' }]}>
+        <Button title="" icon={ChevronLeftIcon} variant="ghost" accessibilityLabel={t('Previous week')} onPress={() => onDay(addDays(day, -7))} />
+        <Pressable onPress={() => onDay(today)} accessibilityRole="button" style={{ alignItems: 'center' }}>
+          <Text weight="700">{day === today ? t('Today') : dayLabel(day)}</Text>
+          <Text size="xs" tone="muted">
+            {`${fmt(mon, { day: 'numeric', month: 'short' })} – ${fmt(sun, { day: 'numeric', month: 'short' })}`}
+            {day !== today ? ` · ${t('Tap for today')}` : ''}
+          </Text>
+        </Pressable>
+        <Button title="" icon={ChevronRightIcon} variant="ghost" accessibilityLabel={t('Next week')} onPress={() => onDay(addDays(day, 7))} />
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, flexGrow: 1, justifyContent: 'space-between' }}>
+        {days.map((d) => {
+          const on = d === day;
+          const n = per.get(d) ?? 0;
+          return (
+            <Pressable key={d} onPress={() => onDay(d)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${dayLabel(d)}, ${n}`}
+              style={{ minWidth: 44, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 12, alignItems: 'center', gap: 2, backgroundColor: on ? c.primary : 'transparent', borderWidth: 1, borderColor: on ? c.primary : d === today ? c.primary : c.border }}>
+              <Text size="xs" style={{ color: on ? c.primaryForeground : c.mutedForeground }}>{fmt(d, { weekday: 'short' })}</Text>
+              <Text weight="700" style={{ color: on ? c.primaryForeground : c.foreground }}>{fmt(d, { day: 'numeric' })}</Text>
+              <Text size="xs" weight="600" style={{ color: on ? c.primaryForeground : n ? c.primary : c.mutedForeground }}>{n ? String(n) : '·'}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
 
 function JobsList({ header }: { header: ReactNode }) {
   const { t } = useTranslation();
@@ -178,13 +230,7 @@ function JobsList({ header }: { header: ReactNode }) {
       ListHeaderComponent={
         <View style={{ gap: SPACE.md }}>
           {header}
-          <View style={[styles.row, { justifyContent: 'space-between' }]}>
-            <Button title="" icon={ChevronLeftIcon} variant="ghost" accessibilityLabel={t('Previous day')} onPress={() => setDay(addDays(day, -1))} />
-            <Pressable onPress={() => setDay(localToday())} accessibilityRole="button">
-              <Text weight="700">{day === localToday() ? t('Today') : dayLabel(day)}</Text>
-            </Pressable>
-            <Button title="" icon={ChevronRightIcon} variant="ghost" accessibilityLabel={t('Next day')} onPress={() => setDay(addDays(day, 1))} />
-          </View>
+          <WeekStrip day={day} onDay={setDay} />
           <Chips options={filters} value={filter} onChange={setFilter} />
           {q.isError && <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
           {q.isPending && <ActivityIndicator />}

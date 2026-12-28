@@ -117,7 +117,7 @@ function DeleteAccountCard() {
     mutationFn: () => api.post<{ ok: true }>('/me/account/delete', { confirm: typed }),
     onSuccess: () => {
       Alert.alert(t('Delete account'), t('Your account was deleted.'));
-      signOut();
+      signOut('forget');
     },
   });
   if (!me || me.user.isSuperAdmin) return null;

@@ -238,6 +238,12 @@ const en = {
   fullDayDone: (done: string) => `Full day done · ${done}`,
   workedToday: (done: string) => `You worked ${done} today`,
   insideSite: (site: string) => `Inside ${site}`,
+  // Where the person counts as working now (the line under the progress bar).
+  placeAt: (site: string) => `At ${site}`,
+  placeAwayApproved: 'Checked in away from the office · approved by your admin',
+  placeHome: 'Working from home today',
+  placeTour: 'On tour today',
+  placeField: 'On field duty today',
   outsideNow: 'Away from the work site now',
   notInYet: 'Not checked in yet',
   workedSoFar: (hm: string) => `${hm} worked`,

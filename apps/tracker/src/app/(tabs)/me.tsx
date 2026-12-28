@@ -1,6 +1,8 @@
 import { router } from 'expo-router';
-import { Activity, ChevronRight, ExternalLink, LogOut, PowerOff, ToggleRight, UserRound, type LucideIcon } from 'lucide-react-native';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Activity, ChevronRight, ExternalLink, Fingerprint, LogOut, PowerOff, ToggleRight, UserRound, type LucideIcon } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { appLock, lockName, useAppLock, type LockKind } from '@/lib/applock';
 import { confirmDeactivate, openVeetrax } from '@/components/HomeMenu';
 import { LanguagePicker } from '@/components/LanguagePicker';
 import { Card } from '@/components/ui';
@@ -25,6 +27,33 @@ function Item({ icon: Icon, label, sub, danger, onPress, last }: { icon: LucideI
       </View>
       {danger ? null : <ChevronRight color={c.muted} size={18} />}
     </Pressable>
+  );
+}
+
+/** Me → Lock app with fingerprint / Face ID. Hidden on phones without one set up. */
+function LockRow() {
+  const c = useColors();
+  const lock = useAppLock();
+  const [kind, setKind] = useState<LockKind | null>(lock.kind);
+  useEffect(() => {
+    void appLock.available().then(setKind);
+  }, []);
+  if (!kind && !lock.enabled) return null;
+  const name = lockName(kind);
+  const toggle = async (on: boolean) => {
+    if (!(await appLock.setEnabled(on)) && on) Alert.alert('Not turned on', `The ${name} did not confirm. Try again, or check it is set up in the phone settings.`);
+  };
+  return (
+    <Card style={{ paddingVertical: 0, paddingHorizontal: 0 }}>
+      <View style={styles.item}>
+        <Fingerprint color={c.muted} size={20} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={[styles.label, { color: c.text }]}>{`Lock app with ${name}`}</Text>
+          <Text style={[styles.sub, { color: c.muted }]}>Opens only after your {name}. Tracking and SOS keep working.</Text>
+        </View>
+        <Switch value={lock.enabled} onValueChange={(v) => void toggle(v)} trackColor={{ true: c.primary }} />
+      </View>
+    </Card>
   );
 }
 
@@ -63,6 +92,8 @@ export default function MeTab() {
         <Item icon={ToggleRight} label={S.featuresTitle} onPress={() => router.push('/features')} last={!personal} />
         {personal ? <Item icon={ExternalLink} label={S.openVeetrax} sub={S.openVeetraxSub} onPress={openVeetrax} last /> : null}
       </Card>
+
+      <LockRow />
 
       <Card style={{ paddingVertical: 0, paddingHorizontal: 0 }}>
         {/* Both end this phone's session: tracking stops and a new code is needed to come back. */}

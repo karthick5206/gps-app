@@ -12,6 +12,8 @@ import { S } from '@/lib/strings';
 import { JS } from '@/lib/jobs';
 import { useColors } from '@/lib/theme';
 import { applyConfig, resumeIfWanted, Tracker } from '@/lib/tracking';
+import { AppLockScreen } from '@/components/AppLock';
+import { appLock } from '@/lib/applock';
 
 installJsCrashHandler();
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -74,12 +76,20 @@ export default function RootLayout() {
       // After an update or reinstall the app may have lost its token: take the activation up again (max 8 s).
       .then((token) => (token ? undefined : Promise.race([restoreActivation(), new Promise((r) => setTimeout(r, 8000))])))
       .catch(() => undefined)
+      // App lock on: opens locked (before the first screen draws, so nothing shows behind it).
+      .then(() => appLock.restore())
+      .catch(() => undefined)
       .finally(() => {
         setReady(true);
         SplashScreen.hideAsync().catch(() => undefined);
         startup().catch(() => undefined);
       });
   }, []);
+
+  // Signed out / deactivated: the lock goes with the session.
+  useEffect(() => {
+    if (ready && !signedIn) void appLock.reset();
+  }, [ready, signedIn]);
 
   if (!ready) return null;
 
@@ -118,6 +128,7 @@ export default function RootLayout() {
           <Stack.Screen name="activate" options={{ headerShown: false }} />
         </Stack.Protected>
       </Stack>
+      {signedIn ? <AppLockScreen /> : null}
     </SafeAreaProvider>
   );
 }

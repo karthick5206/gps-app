@@ -12,11 +12,15 @@ import { AppState, Platform } from 'react-native';
 type State = { enabled: boolean; lockAfterMin: number; locked: boolean; kind: BiometricKind | null };
 export type BiometricKind = 'FACE' | 'FINGERPRINT' | 'IRIS';
 
-const KEYS = { enabled: 'vt.bio', after: 'vt.bioAfter', offerAt: 'vt.bioOfferAt' } as const;
+const KEYS = { enabled: 'vt.bio', after: 'vt.bioAfter', offerAt: 'vt.bioOfferAt', quick: 'vt.bioQuick' } as const;
+/** A session kept at sign-out so the sign-in screen can offer "Sign in with fingerprint" (banking-app style). */
+export type QuickSignIn = { token: string; name: string; server: string };
 export const LOCK_AFTER_CHOICES = [0, 5, 60] as const;
 const OFFER_SNOOZE_MS = 30 * 86_400_000;
 
 let state: State = { enabled: false, lockAfterMin: 5, locked: false, kind: null };
+/** Tapped "Sign in with fingerprint" before the first password sign-in: turn it on right after, without asking twice. */
+let turnOnAfterSignIn = false;
 const listeners = new Set<() => void>();
 const set = (patch: Partial<State>) => {
   state = { ...state, ...patch };
@@ -94,6 +98,44 @@ export const biometric = {
   async reset() {
     await SecureStore.deleteItemAsync(KEYS.enabled).catch(() => undefined);
     set({ enabled: false, locked: false });
+  },
+
+  /** The kept session for this server (null when none). */
+  async quick(server: string): Promise<QuickSignIn | null> {
+    try {
+      const raw = await SecureStore.getItemAsync(KEYS.quick);
+      const q = raw ? (JSON.parse(raw) as QuickSignIn) : null;
+      return q && q.server === server && q.token ? q : null;
+    } catch {
+      return null;
+    }
+  },
+  async keepQuick(q: QuickSignIn) {
+    await SecureStore.setItemAsync(KEYS.quick, JSON.stringify(q)).catch(() => undefined);
+  },
+  /** Drops the kept session; returns its token so the caller can end it on the server. */
+  async dropQuick(): Promise<string | null> {
+    const raw = await SecureStore.getItemAsync(KEYS.quick).catch(() => null);
+    await SecureStore.deleteItemAsync(KEYS.quick).catch(() => undefined);
+    try {
+      return raw ? ((JSON.parse(raw) as QuickSignIn).token ?? null) : null;
+    } catch {
+      return null;
+    }
+  },
+  /** Phone has Face ID / fingerprint set up (for the sign-in screen, before anyone signs in). */
+  async detect(): Promise<BiometricKind | null> {
+    const kind = await detectKind();
+    set({ kind });
+    return kind;
+  },
+  wantAfterSignIn(on: boolean) {
+    turnOnAfterSignIn = on;
+  },
+  takeWantAfterSignIn(): boolean {
+    const v = turnOnAfterSignIn;
+    turnOnAfterSignIn = false;
+    return v;
   },
 
   /** After a password / code sign-in: offer the lock once, then not again for 30 days. */

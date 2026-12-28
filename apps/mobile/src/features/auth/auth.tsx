@@ -5,7 +5,7 @@ import { Alert, AppState } from 'react-native';
 import { api, refreshAccessTokenOutcome, setSessionExpiredHandler } from '@/lib/api';
 import type { OfflineIdentity } from '@/features/transport/sos-context';
 import { forgetOfflineIdentity, loadOfflineIdentity } from '@/features/transport/sos-store';
-import { serverChoice } from '@/lib/config';
+import { serverChoice, serverUrl } from '@/lib/config';
 import { session } from '@/lib/session';
 import { liveStore } from '@/features/live/live-store';
 import { clearPhotoCache } from '@/features/objects/object-photo';
@@ -34,7 +34,9 @@ export interface AuthContextValue {
   me: Me | undefined;
   companyId: string | null;
   signIn: (res: LoginResponse) => void;
-  signOut: () => void;
+  /** 'forget' also ends a kept fingerprint session; plain sign-out keeps it when Face ID / fingerprint is on. */
+  signOut: (how?: 'forget' | unknown) => void;
+  signInQuick: () => Promise<'ok' | 'expired' | 'offline'>;
   switchCompany: (companyId: string | null) => void;
   can: (menu: MenuKey, action?: Action) => boolean;
 }
@@ -45,6 +47,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 /** Right after a password / code sign-in: "Sign in faster next time?" once (then not again for 30 days). */
 async function offerBiometric() {
+  // "Sign in with fingerprint" was tapped on the sign-in screen: ask for the finger now, no question first.
+  if (biometric.takeWantAfterSignIn()) {
+    if (await biometric.detect()) setTimeout(() => void biometric.setEnabled(true, i18n.t('Confirm it is you'), i18n.t('Cancel')), 800);
+    return;
+  }
   if (!(await biometric.shouldOffer())) return;
   const name = biometricName(biometric.get().kind);
   setTimeout(() => {
@@ -107,13 +114,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [status, retryOnline]);
 
-  const signOut = useCallback(() => {
+  /**
+   * Sign out. With Face ID / fingerprint on, a normal sign-out keeps the session in the keystore so the sign-in
+   * screen can offer "Sign in with fingerprint"; 'forget' (Use password instead, account deleted, session expired)
+   * ends it on the server like before.
+   */
+  const signOut = useCallback((how?: unknown) => {
+    const refreshToken = session.getRefreshToken();
+    const keep = how !== 'forget' && biometric.get().enabled && !!refreshToken;
     forgetOfflineIdentity();
     setOfflineIdentity(null);
     void unregisterPush();
-    void biometric.reset();
-    const refreshToken = session.getRefreshToken();
-    if (refreshToken) api.post('/auth/logout', { refreshToken }, { anonymous: true }).catch(() => undefined);
+    if (keep && refreshToken) {
+      const me = queryClient.getQueryData<Me>(meQueryKey(session.getCompanyId())) ?? queryClient.getQueryData<Me>(meQueryKey(null));
+      void biometric.keepQuick({ token: refreshToken, name: me?.user.name || me?.user.email || '', server: serverUrl() });
+    } else {
+      void biometric.reset();
+      void biometric.dropQuick().then((old) => old && old !== refreshToken && api.post('/auth/logout', { refreshToken: old }, { anonymous: true }).catch(() => undefined));
+      if (refreshToken) api.post('/auth/logout', { refreshToken }, { anonymous: true }).catch(() => undefined);
+    }
     session.clear();
     liveStore.reset();
     clearPhotoCache();
@@ -127,7 +146,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpiredHandler(() => {
       if (status !== 'authenticated') return;
       Alert.alert(i18n.t('Signed out'), i18n.t('Your session has expired. Please sign in again.'));
-      signOut();
+      signOut('forget');
     });
   }, [signOut, status]);
 
@@ -151,7 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!meQuery.isError) return;
     if (companyId) session.setCompanyId(null);
-    else signOut();
+    else signOut('forget');
   }, [meQuery.isError, companyId, signOut]);
 
   const signIn = useCallback(
@@ -160,10 +179,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       session.setTokens(res);
       queryClient.setQueryData(meQueryKey(null), res.me);
       setStatus('authenticated');
+      // A typed sign-in replaces any kept fingerprint session (ended on the server).
+      void biometric.dropQuick().then((old) => old && api.post('/auth/logout', { refreshToken: old }, { anonymous: true }).catch(() => undefined));
       void offerBiometric();
     },
     [queryClient],
   );
+
+  /** "Sign in with fingerprint" on the sign-in screen: the finger was checked; reopen the kept session. */
+  const signInQuick = useCallback(async (): Promise<'ok' | 'expired' | 'offline'> => {
+    const q = await biometric.quick(serverUrl());
+    if (!q) return 'expired';
+    session.setCompanyId(null);
+    session.setTokens({ accessToken: '', refreshToken: q.token, expiresIn: 0 });
+    const outcome = await refreshAccessTokenOutcome();
+    if (outcome === 'ok') {
+      await biometric.dropQuick();
+      setStatus('authenticated');
+      return 'ok';
+    }
+    session.clear();
+    if (outcome === 'rejected') await biometric.dropQuick();
+    return outcome === 'offline' ? 'offline' : 'expired';
+  }, []);
 
   const switchCompany = useCallback(
     (id: string | null) => {
@@ -202,8 +240,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const can = useCallback((menu: MenuKey, action: Action = 'view') => !!me && canDo(me.permissions, menu, action), [me]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, offlineIdentity, retryOnline, me, companyId, signIn, signOut, switchCompany, can }),
-    [status, offlineIdentity, retryOnline, me, companyId, signIn, signOut, switchCompany, can],
+    () => ({ status, offlineIdentity, retryOnline, me, companyId, signIn, signInQuick, signOut, switchCompany, can }),
+    [status, offlineIdentity, retryOnline, me, companyId, signIn, signInQuick, signOut, switchCompany, can],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

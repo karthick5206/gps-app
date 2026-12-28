@@ -41,7 +41,7 @@ export function LockScreen() {
           {first ? t('Welcome back, {{name}}', { name: first }) : t('Welcome back')}
         </Text>
         <Button title={t('Sign in with {{method}}', { method: name })} icon={kind === 'FINGERPRINT' ? FingerprintIcon : ScanFaceIcon} onPress={unlock} />
-        <Pressable onPress={signOut} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center', paddingVertical: SPACE.sm }}>
+        <Pressable onPress={() => signOut('forget')} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center', paddingVertical: SPACE.sm }}>
           <Text size="sm" weight="600" style={{ color: c.primary }}>
             {t('Use password instead')}
           </Text>

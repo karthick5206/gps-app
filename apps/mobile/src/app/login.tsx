@@ -1,10 +1,10 @@
 import { useMutation } from '@tanstack/react-query';
 import type { LoginResponse } from '@veetracer/shared';
-import { KeyRoundIcon, SmartphoneIcon } from 'lucide-react-native';
+import { FingerprintIcon, KeyRoundIcon, ScanFaceIcon, SmartphoneIcon } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as WebBrowser from 'expo-web-browser';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SwitchRow } from '@/components/form';
 import { Button, Chips, ErrorBanner, Field, Text } from '@/components/ui';
@@ -12,6 +12,7 @@ import { BrandMark } from '@/components/BrandMark';
 import { TrackingScene } from '@/components/TrackingScene';
 import { LanguageChips } from '@/components/LanguageChips';
 import { useAuth } from '@/features/auth/auth';
+import { biometric, biometricName, type BiometricKind, type QuickSignIn } from '@/features/auth/biometric';
 import { api, errorMessage } from '@/lib/api';
 import { serverChoice, useDemoServer, useServerUrl } from '@/lib/config';
 import { session } from '@/lib/session';
@@ -104,6 +105,73 @@ function OtpForm() {
   );
 }
 
+/**
+ * "Sign in with fingerprint / Face ID" on the sign-in screen. With a session kept at sign-out: one tap + finger.
+ * Without one yet: explains that the first sign-in is with the password, then turns it on straight after.
+ */
+function QuickSignInBox({ server }: { server: string }) {
+  const { t } = useTranslation();
+  const c = useColors();
+  const { signInQuick } = useAuth();
+  const [kind, setKind] = useState<BiometricKind | null>(null);
+  const [quick, setQuick] = useState<QuickSignIn | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    void Promise.all([biometric.detect(), biometric.quick(server)]).then(([k, q]) => {
+      if (gone) return;
+      setKind(k);
+      setQuick(k ? q : null);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [server]);
+  if (!kind) return null;
+  const name = biometricName(kind);
+  const Icon = kind === 'FINGERPRINT' ? FingerprintIcon : ScanFaceIcon;
+  const go = async () => {
+    setError(null);
+    if (!(await biometric.check(t('Sign in to VeeTrax'), t('Cancel')))) return;
+    setBusy(true);
+    const r = await signInQuick();
+    setBusy(false);
+    if (r === 'offline') setError(t('No connection to the server. Check your internet and try again.'));
+    else if (r === 'expired') {
+      setQuick(null);
+      setError(t('{{method}} sign-in has expired. Sign in with your password once more.', { method: name }));
+    }
+  };
+  if (quick) {
+    const first = quick.name.split(/[ @]/)[0];
+    return (
+      <View style={{ gap: SPACE.sm, padding: SPACE.md, borderRadius: RADIUS.lg, borderWidth: 1, borderColor: c.border, backgroundColor: c.card }}>
+        <Text weight="600">{first ? t('Welcome back, {{name}}', { name: first }) : t('Welcome back')}</Text>
+        <Button title={t('Sign in with {{method}}', { method: name })} icon={Icon} onPress={() => void go()} loading={busy} />
+        {error && <ErrorBanner message={error} />}
+        <Text size="xs" tone="muted" style={{ textAlign: 'center' }}>
+          {t('Not you? Sign in with email or mobile below.')}
+        </Text>
+      </View>
+    );
+  }
+  const arm = () => {
+    biometric.wantAfterSignIn(true);
+    setArmed(true);
+    Alert.alert(t('Sign in with {{method}}', { method: name }), t('Sign in once with your email and password (or mobile code) below. VeeTrax then asks for your {{method}}, and next time you sign in with it alone.', { method: name }));
+  };
+  return (
+    <Pressable onPress={arm} accessibilityRole="button" hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: SPACE.xs }}>
+      <Icon size={18} color={c.primary} />
+      <Text size="sm" weight="600" style={{ color: c.primary }}>
+        {armed ? t('{{method}} turns on after you sign in', { method: name }) : t('Sign in with {{method}}', { method: name })}
+      </Text>
+    </Pressable>
+  );
+}
+
 export default function LoginScreen() {
   const c = useColors();
   const { t } = useTranslation();
@@ -132,6 +200,7 @@ export default function LoginScreen() {
             <Text size="xl" weight="700">
               {t('Sign in')}
             </Text>
+            <QuickSignInBox key={server} server={server} />
             <Chips
               value={mode}
               onChange={setMode}

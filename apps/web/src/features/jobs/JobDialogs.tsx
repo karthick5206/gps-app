@@ -46,7 +46,13 @@ import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { useAuth } from '@/features/auth/auth-context';
 import { LocationPickerMap } from '@/features/photo-notes/LocationPickerMap';
-import { getReportTimeZone } from '@/features/reports/report-time';
+import { getReportTimeZone, todayInZone } from '@/features/reports/report-time';
+
+const shiftDay = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 import { downloadFile, errorMessage, fetchBlob } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { jobPhotoPath, jobsApi, useJob, useJobCustomers, useJobsMutation, useJobStaff, useJobTypes } from './api';
@@ -225,7 +231,17 @@ export function JobFormDialog({ open, onOpenChange, job, defaultDay, onSaved }: 
             <Textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} rows={2} />
           </Field>
           <Field label={t('Date')} required>
-            <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
+            <div className="flex items-center gap-1.5">
+              <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="flex-1" />
+              {[0, 1].map((n) => {
+                const d = shiftDay(todayInZone(getReportTimeZone()), n);
+                return (
+                  <Button key={n} type="button" size="sm" variant={day === d ? 'default' : 'outline'} onClick={() => setDay(d)}>
+                    {n === 0 ? t('Today') : t('Tomorrow')}
+                  </Button>
+                );
+              })}
+            </div>
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label={t('From')} hint={t('Empty = any time')}>
