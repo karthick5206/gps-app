@@ -74,6 +74,30 @@ export class FieldExpensesService {
     return { enabled: true, month: m, claims, totals: { pending: sum('PENDING'), approved: sum('APPROVED'), paid: sum('PAID'), rejected: sum('REJECTED') } };
   }
 
+  /** The staff member's last 12 months: claimed, paid and still pending per month (rejected claims left out). */
+  async phoneHistory(deviceId: string): Promise<{ enabled: boolean; months: { month: string; count: number; claimed: number; paid: number; pending: number }[]; yearClaimed: number; pending: number }> {
+    const p = await this.jobs.claimsPhoneContext(deviceId);
+    if (!p) return { enabled: false, months: [], yearClaimed: 0, pending: 0 };
+    const [y, mo] = p.day.slice(0, 7).split('-').map(Number);
+    const first = new Date(Date.UTC(y, mo - 12, 1)).toISOString().slice(0, 7);
+    const rows = await this.prisma.staffExpense.findMany({ where: { companyId: p.companyId, objectId: p.objectId, day: { gte: `${first}-01` }, status: { not: 'REJECTED' } }, select: { day: true, amountPaise: true, status: true }, take: 5000 });
+    const by = new Map<string, { month: string; count: number; claimed: number; paid: number; pending: number }>();
+    for (const r of rows) {
+      const m = r.day.slice(0, 7);
+      const e = by.get(m) ?? { month: m, count: 0, claimed: 0, paid: 0, pending: 0 };
+      e.count += 1;
+      e.claimed += r.amountPaise;
+      if (r.status === 'PAID') e.paid += r.amountPaise;
+      else e.pending += r.amountPaise;
+      by.set(m, e);
+    }
+    const rupees = (n: number) => Math.round(n) / 100;
+    const months = [...by.values()].sort((a, b) => b.month.localeCompare(a.month)).map((e) => ({ ...e, claimed: rupees(e.claimed), paid: rupees(e.paid), pending: rupees(e.pending) }));
+    // "This year" = the Indian financial year (April–March) the phone's today falls in.
+    const fyStart = mo >= 4 ? `${y}-04` : `${y - 1}-04`;
+    return { enabled: true, months, yearClaimed: Math.round(months.filter((e) => e.month >= fyStart).reduce((n, e) => n + e.claimed, 0) * 100) / 100, pending: Math.round(months.reduce((n, e) => n + e.pending, 0) * 100) / 100 };
+  }
+
   async phoneCreate(deviceId: string, b: { day?: string | null; category: string; amount: number; note?: string | null; jobId?: string | null; lat?: number | null; lng?: number | null }, file?: { buffer: Buffer }): Promise<PhoneStaffExpensesDto> {
     const p = await this.jobs.claimsPhoneContext(deviceId);
     if (!p) throw new BadRequestException('Expense claims are not switched on for your company');

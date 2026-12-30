@@ -312,6 +312,11 @@ export class FieldJobsTrackerController {
     return this.jobs.phoneJobs(await this.tracker.deviceOf(authorization), at);
   }
 
+  @Public() @Get('history') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async history(@Headers('authorization') authorization: string | undefined, @Query('month') month?: string, @Query('customer') customer?: string) {
+    return this.jobs.phoneHistory(await this.tracker.deviceOf(authorization), month, customer);
+  }
+
   @Public() @Post() @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
   async create(@Headers('authorization') authorization: string | undefined, @Body() b: PhoneJobBody) {
     return this.jobs.phoneCreate(await this.tracker.deviceOf(authorization), b);

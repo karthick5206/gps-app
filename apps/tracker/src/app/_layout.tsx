@@ -120,6 +120,7 @@ export default function RootLayout() {
           <Stack.Screen name="requests" options={{ title: S.allRequests }} />
           <Stack.Screen name="job" options={{ title: JS.title }} />
           <Stack.Screen name="job-new" options={{ title: JS.newJobTitle }} />
+          <Stack.Screen name="job-history" options={{ title: JS.historyTitle }} />
           <Stack.Screen name="expenses" options={{ title: JS.expenses }} />
           <Stack.Screen name="notices" options={{ title: S.noticesTitle }} />
           <Stack.Screen name="notice" options={{ title: S.noticesTitle }} />

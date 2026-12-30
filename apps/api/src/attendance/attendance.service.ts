@@ -1016,9 +1016,40 @@ export class AttendanceService {
     const last = `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`;
     const end = last < c.day ? last : c.day;
     const days: PhoneAttendanceMonthDto['days'] = [];
+    // Correction requests still waiting, so the calendar can say "waiting for manager" on those days.
+    const waiting = await this.prisma.attendanceRequest.findMany({
+      where: { objectId: c.p.id, kind: 'CORRECTION', status: 'PENDING', fromDay: { lte: end }, toDay: { gte: `${m}-01` } },
+      select: { fromDay: true, toDay: true },
+    });
+    const isWaiting = (d: string) => waiting.some((w) => w.fromDay <= d && w.toDay >= d);
     for (let d = `${m}-01`; d <= end; d = addDays(d, 1)) {
       const r = (await this.compute(c.companyId, c.s, [c.p], d, c.tz, c.now))[0];
-      if (r) days.push({ day: d, status: r.status, halfDay: r.halfDay, workedMin: r.workedMin, lateMin: r.lateMin, leave: r.leave?.name ?? null, leaveHalf: r.leave?.half ?? null, wfh: !!r.wfh, holiday: r.holiday ?? null, tour: !!r.tour });
+      if (!r) continue;
+      days.push({
+        day: d,
+        status: r.status,
+        halfDay: r.halfDay,
+        workedMin: r.workedMin,
+        lateMin: r.lateMin,
+        leave: r.leave?.name ?? null,
+        leaveHalf: r.leave?.half ?? null,
+        wfh: !!r.wfh,
+        holiday: r.holiday ?? null,
+        tour: !!r.tour,
+        // Tap-a-day details (v1.45.0).
+        firstIn: r.firstIn,
+        lastOut: r.lastOut,
+        site: r.site,
+        shift: r.shift || null,
+        earlyMin: r.earlyMin,
+        permissionMin: r.permissionMin ?? 0,
+        onDutyMin: r.onDutyMin ?? 0,
+        officialMin: r.officialMin,
+        personalMin: r.personalMin,
+        unexplainedMin: r.unexplainedMin,
+        corrected: r.corrected || !!r.correctedByRequest,
+        correctionWaiting: isWaiting(d),
+      });
     }
     const totals = { present: 0, late: 0, halfDay: 0, absent: 0, leave: 0, wfh: 0, holiday: 0 };
     for (const d of days) {

@@ -429,6 +429,16 @@ export interface JobPlanDto {
 }
 
 /** Phone: the employee's jobs (GET /tracker/v1/jobs). */
+/** The staff member's past jobs for one month (or one customer's last 12 months), newest first. */
+export interface PhoneJobHistoryDto {
+  enabled: boolean;
+  month: string;
+  /** Set when the list is one customer's history. */
+  customer: string | null;
+  jobs: JobDetailDto[];
+  totals: { done: number; notDone: number; collected: number; onTimePct: number | null; avgOnSiteMin: number | null };
+}
+
 export interface PhoneJobsDto {
   /** The company has field jobs. */
   enabled: boolean;

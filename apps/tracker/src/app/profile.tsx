@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, T
 import { WEB_URL } from '@/components/HomeMenu';
 import { Button, Row, Section } from '@/components/ui';
 import { ProfilePhoto } from '@/components/ProfilePhoto';
-import { api, ApiError, type PhoneAttendance } from '@/lib/api';
+import { api, apiBase, ApiError, DEMO_SERVER_URL, type PhoneAttendance } from '@/lib/api';
 import { CS, faceEnrol } from '@/lib/checkin';
 import { deleteAccount } from '@/lib/control';
 import { APP_VERSION } from '@/lib/device';
@@ -110,7 +110,13 @@ export default function ProfileScreen() {
           {S.deleteOnWeb}
         </Text>
       </View>
-      <Text style={[styles.version, { color: c.muted }]}>{`${S.version} ${APP_VERSION}`}</Text>
+      <View style={[styles.versionRow, { borderColor: c.border }]}>
+        <Text style={{ color: c.muted, fontSize: 14 }}>{S.appVersion}</Text>
+        <View style={{ alignItems: 'flex-end', gap: 2 }}>
+          <Text style={{ color: c.text, fontSize: 15, fontWeight: '700' }}>{APP_VERSION}</Text>
+          <Text style={{ color: c.muted, fontSize: 12 }}>{apiBase().includes(DEMO_SERVER_URL) ? S.demoServer : S.liveServer}</Text>
+        </View>
+      </View>
 
     </ScrollView>
   );
@@ -125,4 +131,5 @@ const styles = StyleSheet.create({
   legal: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, columnGap: 20, marginTop: 4 },
   legalLink: { fontSize: 13, textDecorationLine: 'underline' },
   version: { fontSize: 12, textAlign: 'center' },
+  versionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
 });

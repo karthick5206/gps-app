@@ -46,6 +46,38 @@ export function confirmCancel(r: PhoneRequest, onDone: (next: PhoneRequests) => 
   ]);
 }
 
+const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+
+/** Sent → Manager → Done, like a parcel tracker: where the request is now. */
+function RequestSteps({ r }: { r: PhoneRequest }) {
+  const c = useColors();
+  if (r.status === 'CANCELLED') return null;
+  const decided = r.status !== 'PENDING';
+  const ok = r.status === 'APPROVED';
+  const steps: { label: string; sub: string; done: boolean; bad?: boolean }[] = [
+    { label: S.stepSent, sub: shortDate(r.createdAt), done: true },
+    { label: decided ? (ok ? S.requestStatus.APPROVED : S.requestStatus.REJECTED) : S.stepManager, sub: decided ? shortDate(r.decidedAt) : S.stepWaiting, done: decided, bad: decided && !ok },
+    { label: S.stepDone, sub: '', done: ok },
+  ];
+  return (
+    <View style={styles.steps}>
+      {steps.map((st, i) => {
+        const color = st.bad ? c.danger : st.done ? c.success : c.border;
+        return (
+          <View key={i} style={{ flexDirection: 'row', alignItems: 'center', flex: i < 2 ? 1 : 0 }}>
+            <View style={{ alignItems: 'center', minWidth: 54 }}>
+              <View style={[styles.stepDot, { backgroundColor: st.done || st.bad ? color : 'transparent', borderColor: color }]} />
+              <Text style={{ color: st.done || st.bad ? c.text : c.muted, fontSize: 11, fontWeight: '700' }} numberOfLines={1}>{st.label}</Text>
+              {st.sub ? <Text style={{ color: c.muted, fontSize: 10 }} numberOfLines={1}>{st.sub}</Text> : null}
+            </View>
+            {i < 2 ? <View style={{ flex: 1, height: 2, backgroundColor: steps[i + 1].done || steps[i + 1].bad ? color : c.border, marginBottom: 22 }} /> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 /** One request: what, when, the admin's note and its status. */
 export function RequestRow({ r, today, onChange }: { r: PhoneRequest; today: string; onChange: (next: PhoneRequests) => void }) {
   const c = useColors();
@@ -56,6 +88,7 @@ export function RequestRow({ r, today, onChange }: { r: PhoneRequest; today: str
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={[styles.what, { color: c.text }]}>{what}</Text>
         <Text style={[styles.when, { color: c.muted }]}>{when}</Text>
+        <RequestSteps r={r} />
         {r.decisionNote ? <Text style={[styles.when, { color: c.muted }]}>{S.adminNote(r.decisionNote)}</Text> : null}
         {canCancel ? (
           <Pressable accessibilityRole="button" onPress={() => confirmCancel(r, onChange)} hitSlop={6} style={[styles.cancel, { borderColor: c.border }]}>
@@ -205,6 +238,8 @@ export function LeaveLeftCard() {
 }
 
 const styles = StyleSheet.create({
+  steps: { flexDirection: 'row', alignItems: 'flex-start', marginTop: 6, marginBottom: 2 },
+  stepDot: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, marginBottom: 3 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   buttons: { flexDirection: 'row', gap: 8 },
   ask: { flex: 1, minHeight: 88, borderWidth: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 4, paddingVertical: 10 },

@@ -60,6 +60,13 @@ export interface Job {
   late: boolean;
   /** Rupees received on the visit. */
   collected: number | null;
+  /** Sent by the server for every job (used by the history screen). */
+  startedAt?: string | null;
+  arrivedAt?: string | null;
+  completedAt?: string | null;
+  onSiteMin?: number | null;
+  travelKm?: number | null;
+  rating?: number | null;
   collectMethod: CollectMethod | null;
   collectRef: string | null;
   orderItems: OrderItem[];
@@ -115,6 +122,19 @@ export interface PhoneExpenses {
   claims: Expense[];
   totals: { pending: number; approved: number; paid: number; rejected: number };
 }
+export interface ExpenseHistory {
+  enabled: boolean;
+  months: { month: string; count: number; claimed: number; paid: number; pending: number }[];
+  yearClaimed: number;
+  pending: number;
+}
+export interface JobHistory {
+  enabled: boolean;
+  month: string;
+  customer: string | null;
+  jobs: Job[];
+  totals: { done: number; notDone: number; collected: number; onTimePct: number | null; avgOnSiteMin: number | null };
+}
 export interface NewExpense {
   day: string;
   category: ExpenseCategory;
@@ -142,6 +162,8 @@ const P = '/jobs';
 export const jobsApi = {
   list: (token: string, at?: { lat: number; lng: number } | null) => request<PhoneJobs>('GET', at ? `${P}?lat=${at.lat}&lng=${at.lng}` : P, undefined, token),
   create: (token: string, b: NewJob) => request<PhoneJobs>('POST', P, b, token),
+  /** v1.45: past jobs for a month, or one customer's last 12 months. */
+  history: (token: string, month: string, customer?: string) => request<JobHistory>('GET', `${P}/history?month=${month}${customer ? `&customer=${encodeURIComponent(customer)}` : ''}`, undefined, token),
   status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
   save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown>; collected?: number | null; collectMethod?: CollectMethod | null; collectRef?: string | null; orderItems?: OrderItem[] }) => request<Job>('POST', `${P}/${id}/save`, b, token),
   photo: (token: string, id: string, file: { uri: string; type: string; name: string }, kind: 'PHOTO' | 'SIGNATURE', pos: { lat: number; lng: number } | null) => {
@@ -174,6 +196,8 @@ export const expensesApi = {
     return uploadForm<PhoneExpenses>(X, form, token);
   },
   remove: (token: string, id: string) => request<PhoneExpenses>('DELETE', `${X}/${id}`, undefined, token),
+  /** v1.45: last 12 months (older servers: 404, the History button stays hidden). */
+  history: (token: string) => request<ExpenseHistory>('GET', `${X}/history`, undefined, token),
   photoSource: (token: string, id: string) => ({ uri: `${apiBase()}${X}/${id}/photo`, headers: { Authorization: `Bearer ${token}` } }),
 };
 
@@ -312,6 +336,28 @@ export const JS = {
   noneHint: 'Jobs your office gives you show here. Pull down to refresh.',
   off: 'Field jobs are not turned on for your company.',
   newJob: 'New job',
+  history: 'History',
+  historyTitle: 'My past jobs',
+  byDate: 'By date',
+  byCustomer: 'By customer',
+  customerSearch: 'Customer name',
+  find: 'Find',
+  histDone: 'Jobs done',
+  histOnTime: 'On time',
+  histOnSite: 'Avg. on site',
+  histCollected: 'Collected',
+  histNotDone: (n: number) => `${n} job${n === 1 ? '' : 's'} not done or cancelled`,
+  histNoneMonth: 'No finished jobs this month.',
+  histNoneCustomer: 'No jobs for this customer in the last 12 months.',
+  historyOffline: 'No internet. History needs a connection.',
+  tlStarted: 'Started travelling',
+  tlReached: 'Reached',
+  tlCompleted: 'Completed',
+  tlBooked: 'Booked time',
+  tlTravel: 'Travelled',
+  tlPhotos: 'Photos',
+  tlSignature: 'Customer signature',
+  tlRating: 'Customer rating',
   newJobTitle: 'Add a job',
   newJobHint: 'For a walk-in visit. Your office approves it.',
   status: {
@@ -412,6 +458,16 @@ export const JS = {
   claimStatus: { PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', PAID: 'Paid' } as Record<ExpenseStatus, string>,
   totals: (t: { pending: number; approved: number; paid: number }, inr: (n: number) => string) => `Waiting ${inr(t.pending)} · Approved ${inr(t.approved)} · Paid ${inr(t.paid)}`,
   monthClaimed: 'Claimed this month',
+  tileWaiting: 'Waiting',
+  tileToPay: 'Approved, to be paid',
+  tilePaid: 'Paid to you',
+  historyButton: 'History by month',
+  expenseHistoryTitle: 'Expense history',
+  backToMonth: 'Back to this month',
+  yearClaimed: 'Claimed this year (Apr–Mar)',
+  stillPending: 'Still to be paid',
+  historyRow: (n: number, paid: string, pending: string) => `${n} claim${n === 1 ? '' : 's'} · ${paid} paid${pending ? ` · ${pending} pending` : ''}`,
+  noHistory: 'No claims in the last 12 months.',
   sumPaid: (a: string) => `✓ ${a} paid`,
   sumApproved: (a: string) => `${a} approved, to be paid`,
   sumWaiting: (a: string) => `⏳ ${a} waiting`,

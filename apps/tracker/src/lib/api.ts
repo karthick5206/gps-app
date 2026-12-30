@@ -171,11 +171,37 @@ export interface PunchBody {
   faceTicket?: string | null;
 }
 
+/** One day of my month. The tap-a-day fields (firstIn … correctionWaiting) come from v1.45.0 servers; older ones leave them out. */
+export interface PhoneMonthDay {
+  day: string;
+  status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING';
+  halfDay: boolean;
+  workedMin: number;
+  lateMin: number;
+  leave?: string | null;
+  leaveHalf?: 'FIRST' | 'SECOND' | null;
+  wfh?: boolean;
+  holiday?: string | null;
+  tour?: boolean;
+  firstIn?: string | null;
+  lastOut?: string | null;
+  site?: string | null;
+  shift?: string | null;
+  earlyMin?: number;
+  permissionMin?: number;
+  onDutyMin?: number;
+  officialMin?: number;
+  personalMin?: number;
+  unexplainedMin?: number;
+  corrected?: boolean;
+  correctionWaiting?: boolean;
+}
+
 /** GET /attendance/month (packages/shared PhoneAttendanceMonthDto): the employee's own month; older servers: 404. */
 export interface PhoneAttendanceMonth {
   enabled: boolean;
   month: string;
-  days: { day: string; status: 'PRESENT' | 'LATE' | 'NOT_ARRIVED' | 'ABSENT' | 'DAY_OFF' | 'UPCOMING'; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: 'FIRST' | 'SECOND' | null; wfh?: boolean; holiday?: string | null; tour?: boolean }[];
+  days: PhoneMonthDay[];
   totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number; holiday?: number };
 }
 

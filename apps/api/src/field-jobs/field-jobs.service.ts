@@ -41,6 +41,7 @@ import {
   type JobStaffDto,
   type JobStatus,
   type JobTypeDto,
+  type PhoneJobHistoryDto,
   type PhoneJobsDto,
 } from '@veetracer/shared';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
@@ -961,6 +962,47 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const open = jobs.filter((j) => JOB_ACTIVE.includes(j.status) && j.day <= p.day && j.lat !== null && j.lng !== null).map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng! }));
     const route = at && open.length > 1 ? orderStops(at, open) : null;
     return { enabled: true, staffCanCreate: p.settings.staffCanCreate, staffCanReject: p.settings.staffCanReject, day: p.day, jobs, types, customers, route };
+  }
+
+  /** Past jobs: one month (newest first), or one customer's last 12 months when `customer` is given. */
+  async phoneHistory(deviceId: string, month?: string, customer?: string): Promise<PhoneJobHistoryDto> {
+    const p = await this.phone(deviceId);
+    const m = month && /^\d{4}-\d{2}$/.test(month) ? month : (p?.day ?? new Date().toISOString()).slice(0, 7);
+    const empty = { done: 0, notDone: 0, collected: 0, onTimePct: null, avgOnSiteMin: null };
+    if (!p) return { enabled: false, month: m, customer: null, jobs: [], totals: empty };
+    const who = (customer ?? '').trim().slice(0, 80) || null;
+    const [y, mo] = p.day.slice(0, 7).split('-').map(Number);
+    const yearAgo = `${new Date(Date.UTC(y, mo - 12, 1)).toISOString().slice(0, 7)}-01`;
+    const rows = await this.prisma.fieldJob.findMany({
+      where: {
+        companyId: p.companyId,
+        assigneeId: p.objectId,
+        status: { in: ['COMPLETED', 'FAILED', 'CANCELLED'] },
+        ...(who
+          ? { day: { gte: yearAgo, lte: p.day }, OR: [{ customer: { name: { contains: who, mode: 'insensitive' } } }, { contactName: { contains: who, mode: 'insensitive' } }, { title: { contains: who, mode: 'insensitive' } }] }
+          : { day: { gte: `${m}-01`, lte: `${m}-31` } }),
+      },
+      select: { id: true },
+      orderBy: [{ day: 'desc' }, { completedAt: 'desc' }],
+      take: 200,
+    });
+    const jobs = await Promise.all(rows.map((r) => this.detail(p.companyId, r.id)));
+    const done = jobs.filter((j) => j.status === 'COMPLETED');
+    const timed = done.filter((j) => j.windowFrom !== null);
+    const onSite = done.map((j) => j.onSiteMin).filter((n): n is number => n !== null);
+    return {
+      enabled: true,
+      month: m,
+      customer: who,
+      jobs,
+      totals: {
+        done: done.length,
+        notDone: jobs.length - done.length,
+        collected: Math.round(done.reduce((n, j) => n + (j.collected ?? 0), 0) * 100) / 100,
+        onTimePct: timed.length ? Math.round((timed.filter((j) => !j.late).length / timed.length) * 100) : null,
+        avgOnSiteMin: onSite.length ? Math.round(onSite.reduce((a, b) => a + b, 0) / onSite.length) : null,
+      },
+    };
   }
 
   private async phoneJob(p: Phone, id: string): Promise<FieldJob & { type: FieldJobType }> {

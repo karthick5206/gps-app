@@ -423,7 +423,34 @@ export interface PhoneAttendanceMonthDto {
   enabled: boolean;
   /** YYYY-MM (company time zone). */
   month: string;
-  days: { day: string; status: AttendanceStatus; halfDay: boolean; workedMin: number; lateMin: number; leave?: string | null; leaveHalf?: LeaveHalf | null; wfh?: boolean; holiday?: string | null; tour?: boolean }[];
+  days: {
+    day: string;
+    status: AttendanceStatus;
+    halfDay: boolean;
+    workedMin: number;
+    lateMin: number;
+    leave?: string | null;
+    leaveHalf?: LeaveHalf | null;
+    wfh?: boolean;
+    holiday?: string | null;
+    tour?: boolean;
+    /** Tap-a-day details (from v1.45.0; older servers leave them out). First in / last out as ISO instants. */
+    firstIn?: string | null;
+    lastOut?: string | null;
+    site?: string | null;
+    shift?: string | null;
+    earlyMin?: number;
+    permissionMin?: number;
+    onDutyMin?: number;
+    /** Time away from the place during the day: for work / own / not explained. */
+    officialMin?: number;
+    personalMin?: number;
+    unexplainedMin?: number;
+    /** Changed by an approved correction (or by an admin). */
+    corrected?: boolean;
+    /** A correction request for this day is waiting for the manager. */
+    correctionWaiting?: boolean;
+  }[];
   /** Half days are counted only in halfDay; whole days of leave only in leave. */
   totals: { present: number; late: number; halfDay: number; absent: number; leave?: number; wfh?: number; holiday?: number };
 }

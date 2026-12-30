@@ -53,7 +53,10 @@ function Choice({ options, value, onChange }: { options: { value: string; label:
 /** Ask for leave, work from home or permission (opened from the Requests card with ?kind=). */
 export default function RequestScreen() {
   const c = useColors();
-  const { kind: kindParam } = useLocalSearchParams<{ kind?: string }>();
+  // From a calendar day (Ask for correction): ?day=YYYY-MM-DD&inMin=&outMin= fill the form.
+  const { kind: kindParam, day: dayParam, inMin, outMin } = useLocalSearchParams<{ kind?: string; day?: string; inMin?: string; outMin?: string }>();
+  const presetDay = dayParam && /^\d{4}-\d{2}-\d{2}$/.test(dayParam) ? dayParam : null;
+  const presetMin = (v: string | undefined) => (v && /^\d{1,4}$/.test(v) && Number(v) < 1440 ? Number(v) : null);
   const kind: RequestKind = (['WFH', 'PERMISSION', 'ON_DUTY', 'TOUR', 'CORRECTION'] as const).find((k) => k === kindParam) ?? 'LEAVE';
   // One day with a time range (permission, on duty, a correction) or a range of days (leave, work from home, tour).
   const timed = kind === 'PERMISSION' || kind === 'ON_DUTY' || kind === 'CORRECTION';
@@ -63,8 +66,8 @@ export default function RequestScreen() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [half, setHalf] = useState<'NONE' | 'FIRST' | 'SECOND'>('NONE');
-  const [fromMin, setFromMin] = useState(kind === 'CORRECTION' ? 9 * 60 + 30 : 10 * 60);
-  const [toMin, setToMin] = useState(kind === 'CORRECTION' ? 18 * 60 + 30 : 12 * 60);
+  const [fromMin, setFromMin] = useState(presetMin(inMin) ?? (kind === 'CORRECTION' ? 9 * 60 + 30 : 10 * 60));
+  const [toMin, setToMin] = useState(presetMin(outMin) ?? (kind === 'CORRECTION' ? 18 * 60 + 30 : 12 * 60));
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -75,8 +78,8 @@ export default function RequestScreen() {
         if (!token) return;
         const r = await api.requests(token);
         setInfo(r);
-        setFrom(r.today);
-        setTo(r.today);
+        setFrom(presetDay && presetDay <= r.today ? presetDay : r.today);
+        setTo(presetDay && presetDay <= r.today ? presetDay : r.today);
         setTypeId(r.leaveTypes.find((t) => t.left === null || t.left > 0)?.id ?? r.leaveTypes[0]?.id ?? '');
       } catch (e) {
         setFailed(message(e));

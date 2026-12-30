@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Body, Button, Card, Chip } from '@/components/ui';
 import { NetworkError } from '@/lib/api';
-import { EXPENSE_CATEGORIES, JS, expensesApi, herePosition, inr, jobsCache, type Expense, type ExpenseCategory, type ExpenseStatus, type PhoneExpenses } from '@/lib/jobs';
+import { EXPENSE_CATEGORIES, JS, expensesApi, herePosition, inr, jobsCache, type Expense, type ExpenseCategory, type ExpenseStatus, type ExpenseHistory, type PhoneExpenses } from '@/lib/jobs';
 import { PICKER_JPEG } from '@/lib/photo-notes';
 import { getToken } from '@/lib/state';
 import { serverText } from '@/lib/strings';
@@ -35,6 +35,8 @@ export default function ExpensesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [hist, setHist] = useState<ExpenseHistory | null>(null);
+  const [showHist, setShowHist] = useState(false);
 
   const load = useCallback(async (m: string) => {
     const t = await getToken();
@@ -43,6 +45,8 @@ export default function ExpensesScreen() {
     try {
       setData(await expensesApi.list(t, m));
       setError(null);
+      // History is optional: older servers have no endpoint, so the button just stays hidden.
+      expensesApi.history(t).then((h) => setHist(h.enabled ? h : null), () => setHist(null));
     } catch (e) {
       setError(errText(e));
     }
@@ -192,15 +196,56 @@ export default function ExpensesScreen() {
         </View>
 
         {error ? <Body muted>{error}</Body> : null}
-        {!data ? (
+        {showHist && hist ? (
+          <>
+            <Text style={[styles.label, { color: c.text, fontSize: 18 }]}>{JS.expenseHistoryTitle}</Text>
+            <View style={styles.row2}>
+              <View style={[styles.tile, { backgroundColor: c.primarySoft }]}>
+                <Text style={{ color: c.primary, fontSize: 18, fontWeight: '800' }}>{inr(hist.yearClaimed)}</Text>
+                <Text style={{ color: c.primary, fontSize: 12, fontWeight: '600' }}>{JS.yearClaimed}</Text>
+              </View>
+              <View style={[styles.tile, { backgroundColor: c.accentSoft }]}>
+                <Text style={{ color: c.accentText, fontSize: 18, fontWeight: '800' }}>{inr(hist.pending)}</Text>
+                <Text style={{ color: c.accentText, fontSize: 12, fontWeight: '600' }}>{JS.stillPending}</Text>
+              </View>
+            </View>
+            {hist.months.length === 0 ? <Body muted>{JS.noHistory}</Body> : null}
+            {hist.months.map((m) => (
+              <Pressable key={m.month} accessibilityRole="button" onPress={() => { setShowHist(false); setMonth(m.month); }}>
+                <Card style={{ gap: 4 }}>
+                  <View style={[styles.row2, { justifyContent: 'space-between', alignItems: 'center' }]}>
+                    <Text style={[styles.label, { color: c.text }]}>{monthName(m.month)}</Text>
+                    <Text style={[styles.label, { color: c.text }]}>{inr(m.claimed)}</Text>
+                  </View>
+                  <Text style={{ color: m.pending ? c.accentText : c.muted }}>{JS.historyRow(m.count, inr(m.paid), m.pending ? inr(m.pending) : '')}</Text>
+                </Card>
+              </Pressable>
+            ))}
+            <Button title={JS.backToMonth} variant="outline" onPress={() => setShowHist(false)} />
+          </>
+        ) : !data ? (
           error ? null : <ActivityIndicator color={c.primary} />
         ) : (
           <>
             <View style={[styles.sum, { backgroundColor: c.primary }]}>
               <Text style={styles.sumLabel}>{JS.monthClaimed}</Text>
               <Text style={styles.sumBig}>{inr(data.totals.pending + data.totals.approved + data.totals.paid)}</Text>
-              <Text style={styles.sumLine}>{[data.totals.paid ? JS.sumPaid(inr(data.totals.paid)) : '', data.totals.approved ? JS.sumApproved(inr(data.totals.approved)) : '', data.totals.pending ? JS.sumWaiting(inr(data.totals.pending)) : ''].filter(Boolean).join('   ·   ') || ' '}</Text>
             </View>
+            <View style={styles.row2}>
+              {(
+                [
+                  [JS.tileWaiting, data.totals.pending, c.accentSoft, c.accentText],
+                  [JS.tileToPay, data.totals.approved, c.primarySoft, c.primary],
+                  [JS.tilePaid, data.totals.paid, c.successSoft, c.successText],
+                ] as const
+              ).map(([l, n, bg, fg]) => (
+                <View key={l} style={[styles.tile, { backgroundColor: bg }]}>
+                  <Text style={{ color: fg, fontSize: 17, fontWeight: '800' }}>{inr(n)}</Text>
+                  <Text style={{ color: fg, fontSize: 12, fontWeight: '600' }} numberOfLines={2}>{l}</Text>
+                </View>
+              ))}
+            </View>
+            {hist ? <Button title={JS.historyButton} variant="outline" onPress={() => setShowHist(true)} /> : null}
             {data.claims.length === 0 ? (
               <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 24 }}>
                 <Receipt color={c.muted} size={28} />
@@ -268,6 +313,7 @@ function Option({ label, on, onPress }: { label: string; on: boolean; onPress: (
 
 const styles = StyleSheet.create({
   sum: { borderRadius: 18, padding: 16, gap: 4 },
+  tile: { flex: 1, borderRadius: 14, padding: 12, gap: 4, minHeight: 72 },
   sumLabel: { color: '#ffffffcc', fontSize: 13, fontWeight: '600' },
   sumBig: { color: '#fff', fontSize: 30, fontWeight: '800' },
   sumLine: { color: '#ffffffe6', fontSize: 13 },

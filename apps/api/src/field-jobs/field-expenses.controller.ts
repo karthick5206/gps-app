@@ -128,6 +128,11 @@ export class FieldExpensesTrackerController {
     return this.expenses.phoneList(await this.tracker.deviceOf(authorization), month);
   }
 
+  @Public() @Get('history') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async history(@Headers('authorization') authorization: string | undefined) {
+    return this.expenses.phoneHistory(await this.tracker.deviceOf(authorization));
+  }
+
   @Public() @Post() @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 20 } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 12 * 1024 * 1024, files: 1 } }))
   async create(@Headers('authorization') authorization: string | undefined, @Body() b: PhoneExpenseBody, @UploadedFile() file?: { buffer: Buffer }) {

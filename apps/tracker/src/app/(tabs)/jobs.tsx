@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { Briefcase, ChevronRight, Navigation, Plus, Wallet } from 'lucide-react-native';
+import { Briefcase, ChevronRight, History, Navigation, Plus, Wallet } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Body, Button, Card, Chip } from '@/components/ui';
@@ -90,6 +90,7 @@ export default function JobsScreen() {
           <Button title={JS.expenses} variant="outline" icon={<Wallet color={c.primary} size={18} />} onPress={() => router.push('/expenses')} />
         </View>
       </View>
+      <Button title={JS.history} variant="outline" icon={<History color={c.primary} size={18} />} onPress={() => router.push('/job-history')} />
       {open.length === 0 && closed.length === 0 ? (
         <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 28 }}>
           <Briefcase color={c.muted} size={32} />

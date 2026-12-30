@@ -219,6 +219,7 @@ export default function ActivateScreen() {
               <InfoSteps steps={S.steps} />
             </Card>
           ) : null}
+          <Text style={{ color: c.muted, fontSize: 12, textAlign: 'center', marginTop: 4 }}>{`${S.version} ${APP_VERSION} · ${demo ? S.demoServer : S.liveServer}`}</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
