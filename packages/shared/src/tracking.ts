@@ -154,6 +154,8 @@ export interface LiveObject {
   simNumber?: string | null;
   status: MovementStatus;
   statusSince: string | null;
+  /** Set by the offline sweeper: the status and speed just before the object went OFFLINE (it zeroes speedKph). */
+  wentOfflineFrom?: { status: MovementStatus; speedKph: number } | null;
   lat: number | null;
   lng: number | null;
   speedKph: number;

@@ -3910,7 +3910,7 @@ export const HI: Record<string, string> = {
   'Someone changed this meanwhile. The latest data was loaded; check it and try again.': 'इस बीच किसी ने इसे बदल दिया। नवीनतम डेटा लोड किया गया; जाँचें और फिर कोशिश करें।',
   'Someone changed this plan meanwhile. The latest version (v{{v}}) is shown; check it and redo your change.': 'इसी बीच किसी ने यह योजना बदल दी। नवीनतम संस्करण (v{{v}}) दिखाया गया है; इसे जाँचें और अपना बदलाव दोबारा करें।',
   'Someone changed this plan meanwhile. The latest version was loaded; check it and try again.': 'इसी बीच किसी ने यह योजना बदल दी। नवीनतम संस्करण लोड किया गया; इसे जाँचें और फिर कोशिश करें।',
-  'Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, device offline and every critical alert.': 'इन अलर्ट को किसी को स्वीकार करना होगा; बाकी अलर्ट खोलते ही पूरे हो जाते हैं। डिफ़ॉल्ट: SOS, दुर्घटना, पावर कट, डिवाइस ऑफ़लाइन और हर गंभीर अलर्ट के लिए चालू।',
+  'Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, parking breach and every critical alert (including a tracker going silent while driving).': 'इन अलर्ट को किसी को स्वीकार करना होगा; बाकी अलर्ट खोलते ही पूरे हो जाते हैं। डिफ़ॉल्ट: SOS, दुर्घटना, पावर कट, डिवाइस ऑफ़लाइन और हर गंभीर अलर्ट के लिए चालू।',
   'Something went wrong': 'कुछ गलत हो गया',
   'Sort order': 'क्रम',
   'SOS / Emergency': 'SOS / आपातकाल',

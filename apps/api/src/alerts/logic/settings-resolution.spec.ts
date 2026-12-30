@@ -123,11 +123,11 @@ describe('alert settings resolution', () => {
 });
 
 describe('require acknowledgement', () => {
-  it('defaults: SOS/crash/power cut/offline and CRITICAL severity; inherits Company → Branch → Group → Object with sources', () => {
+  it('defaults: SOS/crash/power cut and CRITICAL severity; inherits Company → Branch → Group → Object with sources', () => {
     const list = resolveEffectiveSettings({ groups: [] }, GT06, [], now);
     expect(get(list, 'SOS')).toMatchObject({ requireAck: true, sources: expect.objectContaining({ requireAck: 'DEFAULT' }) });
     expect(get(list, 'POWER_CUT').requireAck).toBe(true);
-    expect(get(list, 'DEVICE_OFFLINE').requireAck).toBe(true);
+    expect(get(list, 'DEVICE_OFFLINE').requireAck).toBe(false); // ordinary silences are warnings (v1.44.4)
     expect(get(list, 'OVERSPEED').requireAck).toBe(false);
     expect(get(list, 'DEVICE_TAMPER').requireAck).toBe(true); // catalogue severity CRITICAL
 

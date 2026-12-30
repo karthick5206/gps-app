@@ -5,6 +5,9 @@ import { formatDuration, inAnyTimeWindow, inDailyRange } from '../../alerts/logi
 import { haversineMeters } from '../../tracking/geo';
 
 /** Episodes end when no point arrived for this long. */
+
+/** DEVICE_ONLINE only after a gap at least this long (unless it went silent while driving). */
+export const ONLINE_ALERT_MIN_GAP_SEC = 30 * 60;
 export const EPISODE_GAP_MS = 5 * 60_000;
 /** Engine considered running without an ignition wire above this external voltage. */
 export const ENGINE_ON_VOLTAGE = 13.2;
@@ -136,6 +139,8 @@ export interface RuleInput {
   receivedAt?: number;
   /** The object was OFFLINE (offline sweeper) until this point: server time of its last data before. */
   offlineSince?: number;
+  /** It went OFFLINE while moving or with the engine on (offline sweeper's wentOfflineFrom): its return always alerts. */
+  offlineWhileDriving?: boolean;
   /** Only run device-health checks (points that don't update live state, e.g. a clock running ahead). */
   healthOnly?: boolean;
   /**
@@ -868,6 +873,9 @@ class Evaluator {
     const since = this.input.offlineSince;
     if (since !== undefined && this.now > since) {
       const durationSec = Math.round((this.now - since) / 1000);
+      // Short gaps (parked in a basement, weak signal) are not news: they were 300 of 630 'back online' alerts.
+      // A tracker that went silent while driving is always reported when it returns.
+      if (durationSec < ONLINE_ALERT_MIN_GAP_SEC && !this.input.offlineWhileDriving) return;
       this.emit('DEVICE_ONLINE', { message: `Back online after ${formatDuration(durationSec)} without data`, data: { durationSec, lastSeen: new Date(since).toISOString() } });
     }
     const iccid = typeof this.input.attributes.iccid === 'string' && this.input.attributes.iccid ? this.input.attributes.iccid : null;

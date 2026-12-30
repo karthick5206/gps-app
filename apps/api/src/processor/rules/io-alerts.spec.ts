@@ -99,6 +99,13 @@ describe('connection alerts', () => {
     expect(back[0]).toMatchObject({ severity: 'INFO', data: expect.objectContaining({ durationSec: 3940 }) });
   });
 
+  it('DEVICE_ONLINE skips short gaps, unless the tracker went silent while driving', () => {
+    const c = ctx(settings(CAPS));
+    const back = (extra: Partial<RuleInput>) => all([{ ...rx(660), offlineSince: sec(60), ...extra }], c, emptyAlertState()).filter((a) => a.type === 'DEVICE_ONLINE');
+    expect(back({})).toHaveLength(0); // 10 min gap
+    expect(back({ offlineWhileDriving: true })).toHaveLength(1);
+  });
+
   it('SIM_CHANGED only when a different ICCID follows a known one', () => {
     const c = ctx(settings(CAPS));
     const state = emptyAlertState();

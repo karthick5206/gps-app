@@ -85,7 +85,7 @@ export class OfflineSweeperService {
         continue;
       }
       if (!stale[i] || (live.uniqueId && connected.has(live.uniqueId))) continue;
-      const offline: LiveObject = { ...live, status: 'OFFLINE', statusSince: nowIso, speedKph: 0 };
+      const offline: LiveObject = { ...live, status: 'OFFLINE', statusSince: nowIso, speedKph: 0, wentOfflineFrom: { status: live.status, speedKph: live.speedKph } };
       const json = JSON.stringify(offline);
       const swapped = await this.redis.client.eval(COMPARE_AND_SET_SCRIPT, 1, keys[i], current, json);
       if (swapped !== 1) continue;

@@ -51,8 +51,10 @@ describe('isAlertRead', () => {
 });
 
 describe('default require-acknowledgement rule', () => {
-  it('emergencies and device disconnection need acknowledgement at any severity', () => {
-    for (const type of ['SOS', 'CRASH', 'POWER_CUT', 'DEVICE_OFFLINE']) expect(defaultRequireAck(type, 'INFO')).toBe(true);
+  it('emergencies need acknowledgement at any severity; an ordinary offline warning does not (v1.44.4)', () => {
+    for (const type of ['SOS', 'CRASH', 'POWER_CUT']) expect(defaultRequireAck(type, 'INFO')).toBe(true);
+    expect(defaultRequireAck('DEVICE_OFFLINE', 'WARNING')).toBe(false);
+    expect(defaultRequireAck('DEVICE_OFFLINE', 'CRITICAL')).toBe(true); // silent while driving / after a power cut
   });
 
   it('every CRITICAL alert needs acknowledgement; other alerts do not', () => {

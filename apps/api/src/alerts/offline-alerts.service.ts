@@ -17,6 +17,33 @@ const MAX_LATE_ALERT_MS = 30 * 60_000;
 const OFF_DUTY_REPORT_MS = 45 * 60_000;
 const EPISODE_KEY_TTL_SEC = 90 * 24 * 3600;
 const NO_FIX_CAUSE_MS = 10 * 60_000;
+/** A POWER_CUT alert this close before the last data = the tracker lost power and then went silent. */
+const POWER_CUT_BEFORE_MS = 15 * 60_000;
+
+/**
+ * Why a vehicle tracker going silent looks suspicious (null = ordinary, e.g. parked in a basement):
+ * POWER = a power cut alert just before (wires cut / tracker removed), DRIVING = it was moving or the engine was on
+ * (SIM pulled, wires cut, jammer). Phones are left to phoneCause().
+ */
+export type OfflineSuspicion = 'POWER' | 'DRIVING' | null;
+
+export function offlineSuspicion(live: Pick<LiveObject, 'ignition' | 'wentOfflineFrom'>, powerCutJustBefore: boolean): OfflineSuspicion {
+  if (powerCutJustBefore) return 'POWER';
+  const from = live.wentOfflineFrom;
+  if (from && (from.status === 'RUNNING' || from.status === 'OVERSPEED' || from.status === 'IDLE' || from.speedKph >= 5)) return 'DRIVING';
+  return null;
+}
+
+/** Offline alert text: suspicious silences say what may have happened. */
+export function offlineMessage(duration: string, suspicion: OfflineSuspicion, from: LiveObject['wentOfflineFrom'], cause: string | null): string {
+  if (cause) return `No data for ${duration} · likely: ${cause}`;
+  if (suspicion === 'POWER') return `Tracker lost power and went silent (${duration} without data): it may have been removed or its wires cut`;
+  if (suspicion === 'DRIVING') {
+    const how = from && from.speedKph >= 5 ? `while driving at ${Math.round(from.speedKph)} km/h` : 'with the engine on';
+    return `Went silent ${how} (${duration} without data): check for a removed SIM, cut wires or a jammer`;
+  }
+  return `No data for ${duration}`;
+}
 
 interface OfflineMark {
   episode: string; // serverTime of the last data before going offline
@@ -106,7 +133,13 @@ export class OfflineAlertService {
         // Parking mode: a tracker going quiet while armed (power cut, jammer) rings as an alarm.
         const armed = rules.parkingWindow(live.objectId, now);
         const alarm = !!armed?.alarmAllAlerts;
-        await this.raise(live, setting.severity, alarm || ackRequiredFor(setting, 'DEVICE_OFFLINE', setting.severity), offlineMs, now, alarm);
+        const cause = await this.phoneCause(live.deviceId);
+        const suspicion = cause || (await this.isPhone(live.deviceId)) ? null : offlineSuspicion(live, await this.powerCutBefore(live));
+        // Suspicious silences are raised CRITICAL (so they need acknowledgement by default); an ordinary one (parked,
+        // weak signal) keeps the configured severity.
+        const severity = suspicion ? 'CRITICAL' : setting.severity;
+        const ackRequired = alarm || ackRequiredFor(setting, 'DEVICE_OFFLINE', severity);
+        await this.raise(live, severity, ackRequired, offlineMs, now, alarm, cause, suspicion);
         raised++;
       } catch (error) {
         this.logger.error(`DEVICE_OFFLINE alert for ${live.objectId} failed: ${(error as Error).message}`);
@@ -114,6 +147,19 @@ export class OfflineAlertService {
     }
     if (raised) this.logger.log(`Raised ${raised} DEVICE_OFFLINE alert(s)`);
     return raised;
+  }
+
+  private async isPhone(deviceId: string | null): Promise<boolean> {
+    if (!deviceId) return false;
+    const d = await this.prisma.device.findUnique({ where: { id: deviceId }, select: { model: { select: { protocol: true } } } }).catch(() => null);
+    return d?.model.protocol === MOBILE_TRACKER_PROTOCOL;
+  }
+
+  private async powerCutBefore(live: LiveObject): Promise<boolean> {
+    if (!live.serverTime) return false;
+    const since = new Date(Date.parse(live.serverTime) - POWER_CUT_BEFORE_MS);
+    const hit = await this.prisma.alert.findFirst({ where: { objectId: live.objectId, type: 'POWER_CUT', occurredAt: { gte: since } }, select: { id: true } }).catch(() => null);
+    return !!hit;
   }
 
   /** Tracker phones whose latest health report (within OFF_DUTY_REPORT_MS) says they are outside privacy hours. */
@@ -220,20 +266,28 @@ export class OfflineAlertService {
       .exec();
   }
 
-  private async raise(live: LiveObject, severity: 'INFO' | 'WARNING' | 'CRITICAL', ackRequired: boolean, offlineMs: number, now: number, parkingAlarm = false): Promise<void> {
+  private async raise(
+    live: LiveObject,
+    severity: 'INFO' | 'WARNING' | 'CRITICAL',
+    ackRequired: boolean,
+    offlineMs: number,
+    now: number,
+    parkingAlarm: boolean,
+    cause: { text: string; codes: string[] } | null,
+    suspicion: OfflineSuspicion,
+  ): Promise<void> {
     const durationSec = Math.round(offlineMs / 1000);
-    const cause = await this.phoneCause(live.deviceId);
     const pending = {
       id: randomUUID(),
       type: 'DEVICE_OFFLINE' as const,
       severity,
-      message: cause ? `No data for ${formatDuration(durationSec)} · likely: ${cause.text}` : `No data for ${formatDuration(durationSec)}`,
+      message: offlineMessage(formatDuration(durationSec), suspicion, live.wentOfflineFrom, cause?.text ?? null),
       occurredAt: now,
       lat: live.lat,
       lng: live.lng,
       geofenceId: null,
       geofenceName: null,
-      data: { durationSec, lastSeen: live.serverTime, ...(cause ? { cause: cause.codes } : {}), ...(parkingAlarm ? { parkingAlarm: true } : {}) },
+      data: { durationSec, lastSeen: live.serverTime, ...(cause ? { cause: cause.codes } : {}), ...(parkingAlarm ? { parkingAlarm: true } : {}), ...(suspicion ? { suspicion, wentOfflineFrom: live.wentOfflineFrom ?? null } : {}) },
       ackRequired,
       object: {
         objectId: live.objectId,

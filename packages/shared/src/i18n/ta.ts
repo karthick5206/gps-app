@@ -3910,7 +3910,7 @@ export const TA: Record<string, string> = {
   'Someone changed this meanwhile. The latest data was loaded; check it and try again.': 'இதற்கிடையில் யாரோ இதை மாற்றினர். சமீபத்திய தரவு ஏற்றப்பட்டது; சரிபார்த்து மீண்டும் முயலவும்.',
   'Someone changed this plan meanwhile. The latest version (v{{v}}) is shown; check it and redo your change.': 'இதற்கிடையில் யாரோ இந்தத் திட்டத்தை மாற்றினர். சமீபத்திய பதிப்பு (v{{v}}) காட்டப்படுகிறது; சரிபார்த்து உங்கள் மாற்றத்தை மீண்டும் செய்யவும்.',
   'Someone changed this plan meanwhile. The latest version was loaded; check it and try again.': 'இதற்கிடையில் யாரோ இந்தத் திட்டத்தை மாற்றினர். சமீபத்திய பதிப்பு ஏற்றப்பட்டது; சரிபார்த்து மீண்டும் முயலவும்.',
-  'Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, device offline and every critical alert.': 'இந்த எச்சரிக்கைகளை யாராவது ஒப்புக்கொள்ள வேண்டும்; மற்றவை திறந்தவுடன் முடிந்துவிடும். இயல்பு: SOS, விபத்து, மின் துண்டிப்பு, சாதனம் ஆஃப்லைன் மற்றும் ஒவ்வொரு அவசர எச்சரிக்கைக்கும் இயக்கத்தில்.',
+  'Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, parking breach and every critical alert (including a tracker going silent while driving).': 'இந்த எச்சரிக்கைகளை யாராவது ஒப்புக்கொள்ள வேண்டும்; மற்றவை திறந்தவுடன் முடிந்துவிடும். இயல்பு: SOS, விபத்து, மின் துண்டிப்பு, சாதனம் ஆஃப்லைன் மற்றும் ஒவ்வொரு அவசர எச்சரிக்கைக்கும் இயக்கத்தில்.',
   'Something went wrong': 'ஏதோ தவறு நடந்தது',
   'Sort order': 'வரிசை முறை',
   'SOS / Emergency': 'SOS / அவசரம்',

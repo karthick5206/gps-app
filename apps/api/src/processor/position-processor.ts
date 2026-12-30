@@ -19,6 +19,7 @@ import { IoAlertInput, RuleInput } from './rules/evaluate';
 import { emptyIoKindState, ioReading, IoState, parseIoState, stepIo } from '../io-sensors/io-logic';
 import { RulesBatch, RulesEngine } from './rules/rules-engine';
 import { PlannedTripBatch, PlannedTripTracker } from '../planned-trips/tracker/tracker-engine';
+import { offlineSuspicion } from '../alerts/offline-alerts.service';
 import { statusChangedEvent, vehicleState, WebhookEventMessage, WebhookEventPublisher } from '../webhooks/events';
 
 const LAST_SEEN_THROTTLE_MS = 10_000;
@@ -445,7 +446,7 @@ export class PositionProcessor {
             locationValid: (flags & POSITION_FLAGS.INVALID_FIX) === 0 && live.lat !== null && live.lng !== null,
             ...(track.lastValid ? { lastFixAt: track.lastValid.fixTime } : {}),
             receivedAt: now,
-            ...(prev?.status === 'OFFLINE' && prev.serverTime ? { offlineSince: Date.parse(prev.serverTime) } : {}),
+            ...(prev?.status === 'OFFLINE' && prev.serverTime ? { offlineSince: Date.parse(prev.serverTime), offlineWhileDriving: offlineSuspicion(prev, false) === 'DRIVING' } : {}),
             ...(fuelEvents.length ? { fuelEvents } : {}),
             ...(ioOut.rule ? { io: ioOut.rule } : {}),
           });

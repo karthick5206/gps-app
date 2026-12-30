@@ -358,7 +358,7 @@ export function AlertTypeCard({
               hint={
                 isAckMandatory(def.code)
                   ? t('Always required for SOS and crash alerts')
-                  : t('Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, device offline and every critical alert.')
+                  : t('Someone must acknowledge these alerts; others are done once opened. Default: on for SOS, crash, power cut, parking breach and every critical alert (including a tracker going silent while driving).')
               }
               source={<SourceBadge source={sources.requireAck} level={level} onReset={() => patch({ requireAck: null })} disabled={disabled || isAckMandatory(def.code)} />}
             >

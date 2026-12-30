@@ -410,11 +410,12 @@ export function isEmergencyAlert(type: string | null | undefined): boolean {
 }
 
 /**
- * Default "require acknowledgement" (someone takes responsibility) when no Alert Settings level sets it: emergencies and
- * device disconnection, plus every alert raised as CRITICAL. Configurable per alert type at Company → Branch → Vehicle
+ * Default "require acknowledgement" (someone takes responsibility) when no Alert Settings level sets it: emergencies,
+ * parking breach, plus every alert raised as CRITICAL. DEVICE_OFFLINE left the list in v1.44.4: an ordinary silence
+ * (parked, weak signal) is a warning; one while driving or after a power cut is raised CRITICAL, so it still needs it. Configurable per alert type at Company → Branch → Vehicle
  * group → Vehicle (`AlertSettingDto.requireAck`); the value is stored on each alert when it is raised.
  */
-export const ACK_REQUIRED_ALERT_TYPES = [...EMERGENCY_ALERT_TYPES, 'DEVICE_OFFLINE', 'PARKING_BREACH'] as const satisfies readonly AlertTypeCode[];
+export const ACK_REQUIRED_ALERT_TYPES = [...EMERGENCY_ALERT_TYPES, 'PARKING_BREACH'] as const satisfies readonly AlertTypeCode[];
 
 export function defaultRequireAck(type: string, severity: string): boolean {
   return severity === 'CRITICAL' || (ACK_REQUIRED_ALERT_TYPES as readonly string[]).includes(type);
