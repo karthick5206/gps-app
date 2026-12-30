@@ -48,7 +48,11 @@ export const Gt06Protocol = {
   ALARM_4G: 0xa4,
 } as const;
 
-/** Alarm byte of 0x16/0x26/0x27/0xA4 packets → normalised alarm names (see gateway/attributes.ts). */
+/**
+ * Alarm byte of 0x16/0x26/0x27/0xA4 packets → normalised alarm names (see gateway/attributes.ts). Source: Concox
+ * "GPS Tracker Communication Protocol" V2.9, the same table for V5 and GT800 (docs/vendor/gt06-concox, Dec 2026).
+ * Status notices (power on, first fix, GPS dead zone, door, sleep, …) get a name but raise no alert.
+ */
 export const GT06_ALARMS: Record<number, string> = {
   0x01: 'sos',
   0x02: 'powerCut',
@@ -56,17 +60,40 @@ export const GT06_ALARMS: Record<number, string> = {
   0x04: 'geofenceEnter',
   0x05: 'geofenceExit',
   0x06: 'overspeed',
-  0x09: 'towing',
-  0x0e: 'lowBattery',
-  0x0f: 'lowBattery',
-  0x11: 'powerCut',
-  0x13: 'tamper',
-  0x19: 'lowBattery',
+  0x09: 'towing', // "moving alarm"
+  0x0a: 'gpsDeadZoneEnter',
+  0x0b: 'gpsDeadZoneExit',
+  0x0c: 'powerOn',
+  0x0d: 'gpsFirstFix',
+  0x0e: 'lowBattery', // external low battery
+  0x0f: 'lowBattery', // external low battery protection
+  0x10: 'simChange',
+  0x11: 'powerCut', // power off
+  0x12: 'airplaneMode',
+  0x13: 'tamper', // disassemble
+  0x14: 'door', // GT800 door input: normal on buses, so no alert
+  0x15: 'lowBattery', // shutting down on low power
+  0x16: 'sound',
+  0x17: 'jamming', // pseudo (fake) base station
+  0x18: 'tamper', // cover opened
+  0x19: 'lowBattery', // internal low battery
+  0x20: 'sleep',
+  0x23: 'fall',
+  0x24: 'chargerIn',
   0x29: 'harshAcceleration',
-  0x2a: 'harshBraking',
-  0x2b: 'harshCornering',
-  0x2c: 'harshCornering',
-  0x30: 'impact', // motion-sensor jolt; GT800 sends it on sharp slow-downs, so not called a crash (Dec 2026)
+  0x2a: 'harshCornering', // sharp left turn
+  0x2b: 'harshCornering', // sharp right turn
+  0x2c: 'crash', // "sharp crash"
+  0x2d: 'rollover',
+  0x30: 'harshBraking', // was read as a crash, then 'impact' (v1.44.2); the V2.9 table says harsh braking
+  0x32: 'tamper', // pull (tracker pulled out)
+  0x3c: 'theft',
+  0x3d: 'illegalIgnition',
+  0x3e: 'sos', // alarm button pressed
+  0x4b: 'tilt',
+  0x4c: 'harshCornering', // sharp turn (V5 TN 14 R 3948 sent it at ~70 km/h)
+  0x4d: 'harshCornering', // abrupt lane change
+  0x5e: 'tamper', // speed pulse wire cut
   // Concox (WeTrack2 / V5 …): the ignition (ACC) change itself, not a fault. Ignition is read from the status byte;
   // named here so these packets stop showing as 'Unrecognised device alarm' (TN 14 AE 6130, Dec 2026).
   0xfe: 'accOn',

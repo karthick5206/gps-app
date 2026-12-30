@@ -707,6 +707,10 @@ class Evaluator {
     else if (alarm === 'towing') raise('TOWING', 'Vehicle moved with the engine off (towing?)');
     else if (alarm === 'illegalIgnition') raise('TOWING', 'Ignition switched on without authorisation');
     else if (alarm === 'illegalDoorOpen') raise('TOWING', 'Door opened without authorisation');
+    else if (alarm === 'theft') raise('TOWING', 'Tracker raised its car theft alarm');
+    else if (alarm === 'tilt') raise('TOWING', 'Vehicle tilted (being lifted or towed?)');
+    else if (alarm === 'simChange') raise('DEVICE_TAMPER', 'SIM card in the tracker was changed');
+    else if (alarm === 'airplaneMode') raise('DEVICE_TAMPER', 'Tracker switched to airplane mode (stops reporting)');
     else if (alarm === 'vibration') raise('VIBRATION', 'Tracker detected vibration / a shock');
     else if (alarm === 'powerLow') raise('POWER_LOW', 'Tracker reported low vehicle battery voltage');
     else if (alarm === 'lowBattery') {

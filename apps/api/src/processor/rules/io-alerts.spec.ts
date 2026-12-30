@@ -190,6 +190,14 @@ describe('device alarms', () => {
     expect(types('crash')[0][1]).toMatch(/^Collision detected/);
   });
 
+  it('Concox V2.9 alarms: theft / tilt / SIM change / airplane mode alert; status notices do not', () => {
+    expect(types('theft', {}, [])[0][0]).toBe('TOWING');
+    expect(types('tilt', {}, [])[0][0]).toBe('TOWING');
+    expect(types('simChange', {}, [])[0][0]).toBe('DEVICE_TAMPER');
+    expect(types('airplaneMode', {}, [])[0][0]).toBe('DEVICE_TAMPER');
+    for (const a of ['powerOn', 'gpsFirstFix', 'door', 'sleep', 'gpsDeadZoneEnter']) expect(types(a, {}, [])).toEqual([]);
+  });
+
   it('late points (alarmsOnly): the alarm alerts, dated by the server clock; other rules do not run', () => {
     const c = ctx(settings(CAPS));
     const late = (alarm: string) =>

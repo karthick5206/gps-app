@@ -14,10 +14,13 @@ export const NORMALIZED_ALARMS = [
   'harshBraking',
   'harshCornering',
   'crash',
-  // Concox GT06 alarm 0x30: a sudden jolt / slow-down from the motion sensor. Not confirmed as a crash for every model
-  // (GT800 buses sent it on normal sharp slow-downs, Dec 2026), so it is worded softer than 'crash'.
+  // Kept only for alerts stored by v1.44.2 (Concox 0x30, now harshBraking).
   'impact',
   'towing',
+  'theft', // Concox car theft alarm
+  'tilt', // Concox tilting: vehicle lifted (tow truck?)
+  'simChange',
+  'airplaneMode',
   'jamming',
   'geofenceEnter',
   'geofenceExit',
@@ -34,6 +37,16 @@ export const NORMALIZED_ALARMS = [
   // Ignition (ACC) switched on / off, sent as an alarm by Concox GT06 trackers: no alert.
   'accOn',
   'accOff',
+  // Concox status notices: named so they are not 'unrecognised', but no alert.
+  'powerOn',
+  'gpsFirstFix',
+  'gpsDeadZoneEnter',
+  'gpsDeadZoneExit',
+  'door',
+  'sound',
+  'sleep',
+  'fall',
+  'chargerIn',
 ] as const;
 // Codes a decoder can't name are sent as `alarm_<code>` (e.g. alarm_52, alarm_bit15, alarm_XY) → UNKNOWN_ALARM.
 export type NormalizedAlarm = (typeof NORMALIZED_ALARMS)[number];
