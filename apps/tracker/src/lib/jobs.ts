@@ -86,6 +86,8 @@ export interface PhoneJobs {
   enabled: boolean;
   staffCanCreate: boolean;
   staffCanReject: boolean;
+  /** v1.46: ready-made "could not complete" reasons. */
+  failReasons?: string[];
   day: string;
   jobs: Job[];
   types: JobType[];
@@ -164,7 +166,7 @@ export const jobsApi = {
   create: (token: string, b: NewJob) => request<PhoneJobs>('POST', P, b, token),
   /** v1.45: past jobs for a month, or one customer's last 12 months. */
   history: (token: string, month: string, customer?: string) => request<JobHistory>('GET', `${P}/history?month=${month}${customer ? `&customer=${encodeURIComponent(customer)}` : ''}`, undefined, token),
-  status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
+  status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string; retryDay?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
   save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown>; collected?: number | null; collectMethod?: CollectMethod | null; collectRef?: string | null; orderItems?: OrderItem[] }) => request<Job>('POST', `${P}/${id}/save`, b, token),
   photo: (token: string, id: string, file: { uri: string; type: string; name: string }, kind: 'PHOTO' | 'SIGNATURE', pos: { lat: number; lng: number } | null) => {
     const form = new FormData();
@@ -336,6 +338,12 @@ export const JS = {
   noneHint: 'Jobs your office gives you show here. Pull down to refresh.',
   off: 'Field jobs are not turned on for your company.',
   newJob: 'New job',
+  failNoteHint: 'Tap a reason, or type what happened. Add more detail after the reason if needed.',
+  retryAsk: 'Does the customer want us to come back?',
+  retryNone: 'No / not sure',
+  retryTomorrow: 'Tomorrow',
+  retryIn2: 'In 2 days',
+  retryNextWeek: 'Next week',
   history: 'History',
   historyTitle: 'My past jobs',
   byDate: 'By date',

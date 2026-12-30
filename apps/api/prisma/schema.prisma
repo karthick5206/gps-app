@@ -5208,6 +5208,8 @@ model StaffNotice {
   title       String
   body        String
   important   Boolean   @default(false)
+  /// Staff must tap "I have read this"; the web shows who has and who hasn't.
+  mustRead    Boolean   @default(false)
   /// ALL | BRANCHES | PEOPLE
   audience    String    @default("ALL")
   branchIds   String[]  @default([])
@@ -5230,6 +5232,8 @@ model StaffNoticeSeen {
   objectId   String    @db.Uuid
   notifiedAt DateTime? @db.Timestamptz(3)
   seenAt     DateTime? @db.Timestamptz(3)
+  /// Must-read notice: when they tapped "I have read this".
+  ackAt      DateTime? @db.Timestamptz(3)
 
   notice StaffNotice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
   object TrackedObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
@@ -5248,6 +5252,10 @@ model FieldJobSettings {
   numberPrefix   String   @default("JOB")
   /// Last job number given (JOB-0001 = 1).
   lastNumber     Int      @default(0)
+  /// Ready-made "could not complete" reasons on the phone (empty = DEFAULT_FAIL_REASONS).
+  failReasons    String[] @default([])
+  /// Web: tick several jobs and assign them in one go, with the nearest staff shown (company switch, off by default).
+  assignMany     Boolean  @default(false)
   updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 }
 
@@ -5389,6 +5397,10 @@ model FieldJob {
   workStartedAt     DateTime? @db.Timestamptz(3)
   completedAt       DateTime? @db.Timestamptz(3)
   closeReason       String?
+  /// "Could not complete": the day the customer asked us to come back (YYYY-MM-DD).
+  retryDay          String?
+  /// When the office handled a not-done job (gave it to someone again or closed the follow-up).
+  followedUpAt      DateTime? @db.Timestamptz(3)
   note              String?
   answers           Json      @default("{}")
   /// Customer code (sha256) and its expiry; otpVerifiedAt once typed correctly on the phone.

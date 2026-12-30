@@ -1,11 +1,11 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Pin } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Body, Card, Chip } from '@/components/ui';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Body, Button, Card, Chip } from '@/components/ui';
 import { api, type PhoneNotice } from '@/lib/api';
 import { getToken } from '@/lib/state';
-import { S } from '@/lib/strings';
+import { S, serverText } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -15,6 +15,20 @@ export default function NoticeScreen() {
   const c = useColors();
   const { id } = useLocalSearchParams<{ id?: string }>();
   const [n, setN] = useState<PhoneNotice | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const ack = async () => {
+    if (!n) return;
+    setBusy(true);
+    try {
+      const token = await getToken();
+      if (token) await api.noticeAck(token, n.id);
+      setN({ ...n, acked: true, seen: true });
+    } catch (e) {
+      Alert.alert(S.noticesTitle, e instanceof Error ? serverText(e.message) : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     void (async () => {
@@ -47,6 +61,13 @@ export default function NoticeScreen() {
           <Text selectable style={[styles.body, { color: c.text }]}>
             {n.body}
           </Text>
+          {n.mustRead ? (
+            n.acked ? (
+              <Chip label={S.noticeAcked} tone="success" style={{ alignSelf: 'flex-start' }} />
+            ) : (
+              <Button title={S.noticeAck} onPress={() => void ack()} busy={busy} disabled={busy} />
+            )
+          ) : null}
         </Card>
       )}
     </ScrollView>

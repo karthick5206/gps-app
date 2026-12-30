@@ -227,6 +227,10 @@ export interface JobDto {
   completedAt: string | null;
   /** FAILED / REJECTED / CANCELLED: why. */
   closeReason: string | null;
+  /** Could not complete: the day the customer asked us to come back. */
+  retryDay?: string | null;
+  /** The office has handled this not-done job. */
+  followedUpAt?: string | null;
   note: string | null;
   answers: Record<string, unknown>;
   photoCount: number;
@@ -361,9 +365,29 @@ export interface JobSettingsDto {
   autoArrive: boolean;
   /** Prefix of job numbers, e.g. JOB. */
   numberPrefix: string;
+  /** Ready-made "could not complete" reasons shown on the phone (empty list = DEFAULT_FAIL_REASONS). */
+  failReasons: string[];
+  /** Web: tick several jobs and assign them in one go (company switch, off by default). */
+  assignMany: boolean;
 }
 
-export const DEFAULT_JOB_SETTINGS: JobSettingsDto = { staffCanCreate: true, staffCanReject: true, autoArrive: true, numberPrefix: 'JOB' };
+/** Shown on the phone when a company has not written its own list. Generic for any kind of field work. */
+export const DEFAULT_FAIL_REASONS = ['Customer not available', 'Customer asked to come another day', 'Need a part / material', 'Wrong or incomplete address', 'Customer refused', 'Ran out of time'];
+export const FAIL_REASONS_MAX = 12;
+/** The reason list the phone shows: the company's own, else the defaults. */
+export const failReasonsOf = (s: Pick<JobSettingsDto, 'failReasons'> | null | undefined): string[] => (s?.failReasons?.length ? s.failReasons : DEFAULT_FAIL_REASONS);
+
+export const DEFAULT_JOB_SETTINGS: JobSettingsDto = { staffCanCreate: true, staffCanReject: true, autoArrive: true, numberPrefix: 'JOB', failReasons: [], assignMany: false };
+
+/** Web "Needs action": jobs the office should look at now. */
+export interface JobsNeedActionDto {
+  /** Could not be completed and not yet followed up (last 14 days). */
+  failed: JobDto[];
+  /** Nobody assigned, for today or earlier (or tomorrow). */
+  unassigned: JobDto[];
+  /** Assigned for today but not started 15 minutes after the booked time, or left over from earlier days. */
+  late: JobDto[];
+}
 
 /** Staff member for the assign drop-down / dispatch: where they are and how busy. */
 export interface JobStaffDto {
@@ -444,6 +468,8 @@ export interface PhoneJobsDto {
   enabled: boolean;
   staffCanCreate: boolean;
   staffCanReject: boolean;
+  /** Ready-made "could not complete" reasons (v1.46; older servers: absent → free text only). */
+  failReasons?: string[];
   day: string;
   /** Today's and overdue open jobs first, then today's closed ones. */
   jobs: JobDetailDto[];

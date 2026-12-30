@@ -35,11 +35,15 @@ export interface StaffNoticeDto {
   /** People it goes to and how many have opened it. */
   recipients: number;
   seen: number;
+  /** Staff must tap "I have read this" (v1.46). */
+  mustRead?: boolean;
+  /** How many tapped "I have read this". */
+  acked?: number;
 }
 
 /** Who has and hasn't seen a notice (web). */
 export interface StaffNoticeSeenDto {
-  seen: { objectId: string; name: string; seenAt: string }[];
+  seen: { objectId: string; name: string; seenAt: string; ackAt?: string | null }[];
   notSeen: { objectId: string; name: string }[];
 }
 
@@ -52,6 +56,9 @@ export interface PhoneNoticeDto {
   startsAt: string;
   endsAt: string | null;
   seen: boolean;
+  /** v1.46: staff must tap "I have read this"; acked = they did. */
+  mustRead?: boolean;
+  acked?: boolean;
 }
 
 /** GET /tracker/v1/attendance/holidays: coming holidays for this phone's person. */

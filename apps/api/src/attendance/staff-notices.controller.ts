@@ -10,6 +10,7 @@ class NoticeBodyDto {
   @IsString() @MaxLength(NOTICE_TITLE_MAX) title!: string;
   @IsString() @MaxLength(NOTICE_BODY_MAX) body!: string;
   @IsOptional() @IsBoolean() important?: boolean;
+  @IsOptional() @IsBoolean() mustRead?: boolean;
   @IsIn(NOTICE_AUDIENCES) audience!: NoticeAudience;
   @IsOptional() @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) branchIds?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(2000) @IsUUID('all', { each: true }) objectIds?: string[];
@@ -53,6 +54,11 @@ export class StaffNoticesController {
   @Delete('notices/:id') @RequirePermission('attendance', 'edit')
   remove(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
     return this.notices.remove(ctx, id);
+  }
+
+  @Post('notices/:id/remind') @RequirePermission('attendance', 'edit')
+  remind(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.notices.remind(ctx, id);
   }
 
   @Get('notices/:id/seen') @RequirePermission('attendance', 'view')

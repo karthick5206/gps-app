@@ -1,4 +1,4 @@
-import { JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
+import { DEFAULT_FAIL_REASONS, JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
 import maplibregl from 'maplibre-gl';
 import { BriefcaseIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/page-header';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -23,15 +24,18 @@ import { getReportTimeZone, todayInZone } from '@/features/reports/report-time';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { jobsApi, useJobPlans, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
+import { AssignDialog, NeedsActionTab, useNeedsAction } from './AssignTools';
 import { ExpensesTab } from './ExpensesTab';
 import { CustomerDialog, JobDetailSheet, JobFormDialog, JobStatusBadge, JobTypeDialog, windowText } from './JobDialogs';
 
-type Tab = 'jobs' | 'map' | 'customers' | 'types' | 'recurring' | 'expenses' | 'summary' | 'settings';
+type Tab = 'jobs' | 'needs' | 'map' | 'customers' | 'types' | 'recurring' | 'expenses' | 'summary' | 'settings';
 const addDays = (day: string, n: number) => {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
+/** Jobs that can still be (re)assigned in one go. */
+const OPEN_FOR_ASSIGN: JobStatus[] = ['UNASSIGNED', 'ASSIGNED', 'ACCEPTED'];
 const BOARD: { key: string; label: string; statuses: JobStatus[] }[] = [
   { key: 'new', label: 'To assign / approve', statuses: ['PENDING_APPROVAL', 'UNASSIGNED'] },
   { key: 'assigned', label: 'Assigned', statuses: ['ASSIGNED', 'ACCEPTED'] },
@@ -49,6 +53,10 @@ export function JobsPage() {
   const [to, setTo] = useState(today);
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [editJob, setEditJob] = useState<JobDto | null | undefined>(undefined);
+  const [assign, setAssign] = useState<JobDto[]>([]);
+  const settings = useJobSettings();
+  const needs = useNeedsAction();
+  const needCount = (needs.data?.failed.length ?? 0) + (needs.data?.unassigned.length ?? 0) + (needs.data?.late.length ?? 0);
 
   return (
     <div className="space-y-4">
@@ -66,6 +74,14 @@ export function JobsPage() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList>
           <TabsTrigger value="jobs">{t('Jobs')}</TabsTrigger>
+          <TabsTrigger value="needs">
+            {t('Needs action')}
+            {needCount > 0 && (
+              <Badge variant="destructive" className="ml-1.5">
+                {needCount}
+              </Badge>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="map">{t('Map')}</TabsTrigger>
           <TabsTrigger value="customers">{t('Customers')}</TabsTrigger>
           <TabsTrigger value="types">{t('Job types')}</TabsTrigger>
@@ -76,7 +92,8 @@ export function JobsPage() {
         </TabsList>
       </Tabs>
       {(tab === 'jobs' || tab === 'map' || tab === 'summary') && <RangeBar from={from} to={to} today={today} onChange={(f, tt) => (setFrom(f), setTo(tt))} />}
-      {tab === 'jobs' && <JobsTab from={from} to={to} onOpen={setOpenJob} />}
+      {tab === 'jobs' && <JobsTab from={from} to={to} onOpen={setOpenJob} assignMany={!!settings.data?.assignMany && can('jobs', 'edit')} onAssign={setAssign} />}
+      {tab === 'needs' && <NeedsActionTab today={today} onOpen={setOpenJob} onAssign={(j) => setAssign([j])} />}
       {tab === 'map' && <JobsMap from={from} to={to} onOpen={setOpenJob} />}
       {tab === 'customers' && <CustomersTab />}
       {tab === 'types' && <TypesTab />}
@@ -84,6 +101,7 @@ export function JobsPage() {
       {tab === 'expenses' && <ExpensesTab today={today} />}
       {tab === 'summary' && <SummaryTab from={from} to={to} />}
       {tab === 'settings' && <SettingsTab />}
+      <AssignDialog jobs={assign} allowDay={assign.length > 1} onClose={() => setAssign([])} />
       <JobDetailSheet jobId={openJob} onOpenChange={(o) => !o && setOpenJob(null)} onEdit={(j) => setEditJob(j)} />
       <JobFormDialog open={editJob !== undefined} onOpenChange={(o) => !o && setEditJob(undefined)} job={editJob ?? null} defaultDay={from} onSaved={(j) => setOpenJob(j.id)} />
     </div>
@@ -174,8 +192,9 @@ function RangeBar({ from, to, today, onChange }: { from: string; to: string; tod
   );
 }
 
-function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: string) => void }) {
+function JobsTab({ from, to, onOpen, assignMany, onAssign }: { from: string; to: string; onOpen: (id: string) => void; assignMany: boolean; onAssign: (jobs: JobDto[]) => void }) {
   const { t } = useTranslation();
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [view, setView] = useState<'list' | 'board'>('board');
   const [status, setStatus] = useState<string>('');
   const [assigneeId, setAssigneeId] = useState<string>('');
@@ -230,6 +249,19 @@ function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: 
         </div>
       </div>
 
+      {assignMany && view === 'list' && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+          <span>{ticked.size ? t('{{n}} ticked', { n: ticked.size }) : t('Tick jobs to assign many at once')}</span>
+          <Button size="sm" disabled={!ticked.size} onClick={() => onAssign(list.filter((j) => ticked.has(j.id)))}>
+            {t('Assign ticked')}
+          </Button>
+          {ticked.size > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => setTicked(new Set())}>
+              {t('Clear')}
+            </Button>
+          )}
+        </div>
+      )}
       {view === 'list' && (
         <div className="flex flex-wrap gap-1.5">
           <Button size="sm" variant={!status ? 'secondary' : 'outline'} onClick={() => setStatus('')}>
@@ -270,6 +302,15 @@ function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: 
           <Table>
             <TableHeader>
               <TableRow>
+                {assignMany && (
+                  <TableHead className="w-8">
+                    <Checkbox
+                      aria-label={t('Tick all')}
+                      checked={list.length > 0 && list.filter((j) => OPEN_FOR_ASSIGN.includes(j.status)).every((j) => ticked.has(j.id))}
+                      onCheckedChange={(c) => setTicked(c ? new Set(list.filter((j) => OPEN_FOR_ASSIGN.includes(j.status)).map((j) => j.id)) : new Set())}
+                    />
+                  </TableHead>
+                )}
                 <TableHead>{t('Job')}</TableHead>
                 <TableHead>{t('When')}</TableHead>
                 <TableHead>{t('Customer / place')}</TableHead>
@@ -281,6 +322,22 @@ function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: 
             <TableBody>
               {list.map((j) => (
                 <TableRow key={j.id} className="cursor-pointer" onClick={() => onOpen(j.id)}>
+                  {assignMany && (
+                    <TableCell onClick={(e) => e.stopPropagation()}>
+                      {OPEN_FOR_ASSIGN.includes(j.status) && (
+                        <Checkbox
+                          aria-label={t('Tick {{n}}', { n: j.number })}
+                          checked={ticked.has(j.id)}
+                          onCheckedChange={(c) => {
+                            const next = new Set(ticked);
+                            if (c) next.add(j.id);
+                            else next.delete(j.id);
+                            setTicked(next);
+                          }}
+                        />
+                      )}
+                    </TableCell>
+                  )}
                   <TableCell>
                     <div className="font-medium">
                       {j.number} · {j.title}
@@ -301,8 +358,6 @@ function JobsTab({ from, to, onOpen }: { from: string; to: string; onOpen: (id: 
                     <div className="flex flex-wrap items-center gap-1">
                       <JobStatusBadge status={j.status} />
                       {j.late && <Badge variant="warning">{t('Late')}</Badge>}
-        {j.awayFromPlace && <Badge variant="destructive">{t('Away from place')}</Badge>}
-        {j.doneTooFast && <Badge variant="warning">{t('Too fast')}</Badge>}
                       {j.awayFromPlace && <Badge variant="destructive">{t('Away from place')}</Badge>}
                       {j.doneTooFast && <Badge variant="warning">{t('Too fast')}</Badge>}
                     </div>
@@ -847,12 +902,13 @@ function SettingsTab() {
   const { t } = useTranslation();
   const s = useJobSettings();
   const [v, setV] = useState<JobSettingsDto | null>(null);
+  const [reasonsText, setReasonsText] = useState<string | null>(null);
   const save = useJobsMutation((b: JobSettingsDto) => jobsApi.saveSettings(b));
   useEffect(() => {
     if (s.data) setV(s.data);
   }, [s.data]);
   if (!v) return <Skeleton className="h-40" />;
-  const row = (key: 'staffCanCreate' | 'staffCanReject' | 'autoArrive', title: string, hint: string) => (
+  const row = (key: 'staffCanCreate' | 'staffCanReject' | 'autoArrive' | 'assignMany', title: string, hint: string) => (
     <label className="flex items-start gap-3">
       <Switch checked={v[key]} onCheckedChange={(c) => setV({ ...v, [key]: c })} className="mt-0.5" />
       <span>
@@ -866,11 +922,22 @@ function SettingsTab() {
       {row('staffCanCreate', t('Staff can add their own jobs'), t('For walk-in visits. They wait for your approval before counting.'))}
       {row('staffCanReject', t('Staff can hand back a job'), t('With a reason. The job goes back to “To assign”.'))}
       {row('autoArrive', t('Arrival by GPS'), t('The job turns “Arrived” when the phone reaches the job’s place.'))}
+      {row('assignMany', t('Assign many jobs at once'), t('Tick jobs in the list and give them to one person in one go, with the nearest staff shown first.'))}
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">{t('Reasons for “Could not complete”')}</span>
+        <span className="block text-xs text-muted-foreground">{t('Staff tap one of these on the phone. One reason per line, up to 12. Leave empty to use the standard list.')}</span>
+        <textarea
+          className="min-h-32 w-full rounded-md border bg-background px-3 py-2 text-sm"
+          value={reasonsText ?? v.failReasons.join('\n')}
+          placeholder={DEFAULT_FAIL_REASONS.join('\n')}
+          onChange={(e) => setReasonsText(e.target.value)}
+        />
+      </label>
       <label className="block max-w-xs space-y-1">
         <span className="text-sm font-medium">{t('Job number prefix')}</span>
         <Input value={v.numberPrefix} onChange={(e) => setV({ ...v, numberPrefix: e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8) })} />
       </label>
-      <Button disabled={save.isPending} onClick={() => save.mutate(v, { onSuccess: () => toast.success(t('Saved')), onError: (e) => toast.error(errorMessage(e)) })}>
+      <Button disabled={save.isPending} onClick={() => save.mutate({ ...v, failReasons: reasonsText === null ? v.failReasons : reasonsText.split('\n').map((r) => r.trim()).filter(Boolean).slice(0, 12) }, { onSuccess: () => (setReasonsText(null), toast.success(t('Saved'))), onError: (e) => toast.error(errorMessage(e)) })}>
         {save.isPending && <Spinner />}
         {t('Save')}
       </Button>

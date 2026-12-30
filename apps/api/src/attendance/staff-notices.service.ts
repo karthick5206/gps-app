@@ -10,6 +10,7 @@ export interface NoticeBody {
   title: string;
   body: string;
   important?: boolean;
+  mustRead?: boolean;
   audience: NoticeAudience;
   branchIds?: string[];
   objectIds?: string[];
@@ -57,6 +58,8 @@ export class StaffNoticesService {
     const people = await this.phonePeople(companyId);
     const seen = await this.prisma.staffNoticeSeen.groupBy({ by: ['noticeId'], where: { noticeId: { in: rows.map((r) => r.id) }, seenAt: { not: null } }, _count: { _all: true } });
     const seenCount = new Map(seen.map((x) => [x.noticeId, x._count._all]));
+    const acks = await this.prisma.staffNoticeSeen.groupBy({ by: ['noticeId'], where: { noticeId: { in: rows.map((r) => r.id) }, ackAt: { not: null } }, _count: { _all: true } });
+    const ackCount = new Map(acks.map((x) => [x.noticeId, x._count._all]));
     const userIds = [...new Set(rows.map((r) => r.createdById).filter((x): x is string => !!x))];
     const users = userIds.length ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : [];
     const userName = new Map(users.map((u) => [u.id, u.name]));
@@ -74,6 +77,8 @@ export class StaffNoticesService {
       createdBy: r.createdById ? (userName.get(r.createdById) ?? null) : null,
       recipients: people.filter((p) => this.reaches(r, p)).length,
       seen: seenCount.get(r.id) ?? 0,
+      mustRead: r.mustRead,
+      acked: ackCount.get(r.id) ?? 0,
     }));
   }
 
@@ -86,7 +91,7 @@ export class StaffNoticesService {
     const n = {
       title: (b.title ?? '').trim(),
       body: (b.body ?? '').trim(),
-      important: !!b.important,
+      important: !!b.important || !!b.mustRead,
       audience: b.audience,
       branchIds: b.audience === 'BRANCHES' ? [...new Set(b.branchIds ?? [])] : [],
       objectIds: b.audience === 'PEOPLE' ? [...new Set(b.objectIds ?? [])] : [],
@@ -97,7 +102,7 @@ export class StaffNoticesService {
     if (error) throw new BadRequestException(error);
     if (n.branchIds.length && (await this.prisma.branch.count({ where: { id: { in: n.branchIds }, companyId: ctx.companyId } })) !== n.branchIds.length) throw new BadRequestException('Choose your own branches');
     if (n.objectIds.length && (await this.prisma.trackedObject.count({ where: { id: { in: n.objectIds }, companyId: ctx.companyId } })) !== n.objectIds.length) throw new BadRequestException('Choose your own staff');
-    return { ...n, startsAt: new Date(n.startsAt), endsAt: n.endsAt ? new Date(n.endsAt) : null };
+    return { ...n, mustRead: !!b.mustRead, startsAt: new Date(n.startsAt), endsAt: n.endsAt ? new Date(n.endsAt) : null };
   }
 
   async create(ctx: AuthContext, b: NoticeBody): Promise<StaffNoticeDto> {
@@ -128,12 +133,25 @@ export class StaffNoticesService {
     const n = await this.prisma.staffNotice.findFirst({ where: { id, companyId: ctx.companyId, deletedAt: null } });
     if (!n) throw new NotFoundException('Notice not found');
     const people = (await this.phonePeople(ctx.companyId)).filter((p) => this.reaches(n, p));
-    const marks = await this.prisma.staffNoticeSeen.findMany({ where: { noticeId: id, seenAt: { not: null } }, select: { objectId: true, seenAt: true } });
+    const marks = await this.prisma.staffNoticeSeen.findMany({ where: { noticeId: id, seenAt: { not: null } }, select: { objectId: true, seenAt: true, ackAt: true } });
     const at = new Map(marks.map((m) => [m.objectId, m.seenAt!]));
+    const ack = new Map(marks.map((m) => [m.objectId, m.ackAt]));
     return {
-      seen: people.filter((p) => at.has(p.id)).map((p) => ({ objectId: p.id, name: p.name, seenAt: at.get(p.id)!.toISOString() })),
+      seen: people.filter((p) => at.has(p.id)).map((p) => ({ objectId: p.id, name: p.name, seenAt: at.get(p.id)!.toISOString(), ackAt: ack.get(p.id)?.toISOString() ?? null })),
       notSeen: people.filter((p) => !at.has(p.id)).map((p) => ({ objectId: p.id, name: p.name })),
     };
+  }
+
+  /** Must-read: tell everyone who hasn't tapped "I have read this" again (the phone notification comes back). */
+  async remind(ctx: AuthContext, id: string): Promise<{ reminded: number }> {
+    const n = await this.prisma.staffNotice.findFirst({ where: { id, companyId: ctx.companyId, deletedAt: null } });
+    if (!n) throw new NotFoundException('Notice not found');
+    const people = (await this.phonePeople(ctx.companyId)).filter((p) => this.reaches(n, p));
+    const done = new Set((await this.prisma.staffNoticeSeen.findMany({ where: { noticeId: id, ...(n.mustRead ? { ackAt: { not: null } } : { seenAt: { not: null } }) }, select: { objectId: true } })).map((m) => m.objectId));
+    const ids = people.filter((p) => !done.has(p.id)).map((p) => p.id);
+    if (ids.length) await this.prisma.staffNoticeSeen.updateMany({ where: { noticeId: id, objectId: { in: ids } }, data: { notifiedAt: null } });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'StaffNotice', entityId: id, details: { reminded: ids.length } });
+    return { reminded: ids.length };
   }
 
   // ───────────── the phone ─────────────
@@ -157,9 +175,10 @@ export class StaffNoticesService {
     const p = await this.phonePerson(deviceId);
     if (!p) return { notices: [] };
     const rows = await this.current(p, now);
-    const marks = rows.length ? await this.prisma.staffNoticeSeen.findMany({ where: { objectId: p.id, noticeId: { in: rows.map((r) => r.id) } }, select: { noticeId: true, seenAt: true } }) : [];
+    const marks = rows.length ? await this.prisma.staffNoticeSeen.findMany({ where: { objectId: p.id, noticeId: { in: rows.map((r) => r.id) } }, select: { noticeId: true, seenAt: true, ackAt: true } }) : [];
     const seen = new Set(marks.filter((m) => m.seenAt).map((m) => m.noticeId));
-    const notices = rows.map((r) => ({ id: r.id, title: r.title, body: r.body, important: r.important, startsAt: r.startsAt.toISOString(), endsAt: r.endsAt?.toISOString() ?? null, seen: seen.has(r.id) }));
+    const acked = new Set(marks.filter((m) => m.ackAt).map((m) => m.noticeId));
+    const notices = rows.map((r) => ({ id: r.id, title: r.title, body: r.body, important: r.important, startsAt: r.startsAt.toISOString(), endsAt: r.endsAt?.toISOString() ?? null, seen: seen.has(r.id), mustRead: r.mustRead, acked: acked.has(r.id) }));
     // Important ones first, then newest.
     notices.sort((a, b) => Number(b.important) - Number(a.important) || b.startsAt.localeCompare(a.startsAt));
     return { notices };
@@ -173,13 +192,26 @@ export class StaffNoticesService {
     await this.prisma.staffNoticeSeen.upsert({ where: { noticeId_objectId: { noticeId, objectId: p.id } }, create: { noticeId, objectId: p.id, seenAt: new Date(now) }, update: { seenAt: new Date(now) } });
   }
 
+  /** Must-read: "I have read this". */
+  async phoneAck(deviceId: string, noticeId: string, now = Date.now()): Promise<void> {
+    const p = await this.phonePerson(deviceId);
+    if (!p) throw new NotFoundException('Notice not found');
+    const n = (await this.current(p, now)).find((x) => x.id === noticeId);
+    if (!n) throw new NotFoundException('Notice not found');
+    const at = new Date(now);
+    await this.prisma.staffNoticeSeen.upsert({ where: { noticeId_objectId: { noticeId, objectId: p.id } }, create: { noticeId, objectId: p.id, seenAt: at, ackAt: at }, update: { seenAt: at, ackAt: at } });
+  }
+
   /** The newest notice this phone hasn't been told about (started in the last 7 days), marked as told. */
   async phoneAttention(deviceId: string, now = Date.now()): Promise<PhoneAttention | null> {
     const p = await this.phonePerson(deviceId);
     if (!p) return null;
-    const rows = (await this.current(p, now)).filter((n) => now - n.startsAt.getTime() < NOTIFY_WITHIN_MS);
+    // Must-read notices keep asking until "I have read this" (Remind on the web clears notifiedAt).
+    const rows = (await this.current(p, now)).filter((n) => n.mustRead || now - n.startsAt.getTime() < NOTIFY_WITHIN_MS);
     if (!rows.length) return null;
-    const told = new Set((await this.prisma.staffNoticeSeen.findMany({ where: { objectId: p.id, noticeId: { in: rows.map((r) => r.id) } }, select: { noticeId: true } })).map((m) => m.noticeId));
+    const marks = await this.prisma.staffNoticeSeen.findMany({ where: { objectId: p.id, noticeId: { in: rows.map((r) => r.id) } }, select: { noticeId: true, notifiedAt: true, ackAt: true } });
+    const must = new Set(rows.filter((r) => r.mustRead).map((r) => r.id));
+    const told = new Set(marks.filter((m) => m.ackAt || m.notifiedAt || !must.has(m.noticeId)).map((m) => m.noticeId));
     const n = rows.find((r) => !told.has(r.id));
     if (!n) return null;
     await this.prisma.staffNoticeSeen.upsert({ where: { noticeId_objectId: { noticeId: n.id, objectId: p.id } }, create: { noticeId: n.id, objectId: p.id, notifiedAt: new Date(now) }, update: { notifiedAt: new Date(now) } });

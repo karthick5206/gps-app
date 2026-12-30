@@ -803,6 +803,13 @@ export class MobileTrackerService {
     return { ok: true };
   }
 
+  async staffNoticeAck(authorization: string | undefined, id: string): Promise<{ ok: true }> {
+    const s = await this.session(authorization);
+    if (!this.staffNotices) throw new NotFoundException('Notice not found');
+    await this.staffNotices.phoneAck(s.deviceId, id);
+    return { ok: true };
+  }
+
   async attendanceMonth(authorization: string | undefined, month?: string): Promise<PhoneAttendanceMonthDto> {
     const s = await this.session(authorization);
     return this.requireAttendance().phoneMonth(s.deviceId, month);

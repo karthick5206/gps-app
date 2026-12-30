@@ -275,6 +275,9 @@ export interface PhoneNotice {
   startsAt: string;
   endsAt: string | null;
   seen: boolean;
+  /** v1.46: staff must tap "I have read this"; acked = done. */
+  mustRead?: boolean;
+  acked?: boolean;
 }
 
 /** Location photo note (packages/shared/src/photo-notes.ts PhotoNoteDto; the fields this app shows). */
@@ -416,6 +419,7 @@ export const api = {
     return `${serverUrl}${r.path}`;
   },
   notices: (token: string) => request<{ notices: PhoneNotice[] }>('GET', '/notices', undefined, token),
+  noticeAck: (token: string, id: string) => request<{ ok: true }>('POST', `/notices/${encodeURIComponent(id)}/ack`, {}, token),
   noticeSeen: (token: string, id: string) => request<{ ok: true }>('POST', `/notices/${encodeURIComponent(id)}/seen`, {}, token),
   visits: (token: string) => request<PhoneVisits>('GET', '/visits', undefined, token),
   saveVisit: (token: string, body: { startTime: string; outcome: VisitOutcome; note?: string }) => request<PhoneVisits>('PUT', '/visits', body, token),

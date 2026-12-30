@@ -113,6 +113,8 @@ class PhoneStatusBody extends StatusBody {
   @IsOptional() @IsNumber() lat?: number | null;
   @IsOptional() @IsNumber() lng?: number | null;
   @IsOptional() @IsObject() answers?: Record<string, unknown>;
+  /** Could not complete: the day the customer asked us to come back. */
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) retryDay?: string | null;
 }
 
 class PhoneSaveBody {
@@ -137,6 +139,19 @@ class SettingsBody {
   @IsBoolean() staffCanReject!: boolean;
   @IsBoolean() autoArrive!: boolean;
   @IsString() @MaxLength(6) numberPrefix!: string;
+  @IsOptional() @IsArray() @IsString({ each: true }) @MaxLength(60, { each: true }) failReasons?: string[];
+  @IsOptional() @IsBoolean() assignMany?: boolean;
+}
+
+class FollowUpBody {
+  @IsOptional() @IsUUID() assigneeId?: string | null;
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) day!: string;
+}
+
+class AssignManyBody {
+  @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) ids!: string[];
+  @IsUUID() assigneeId!: string;
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) day?: string | null;
 }
 
 class ListQuery {
@@ -241,6 +256,26 @@ export class FieldJobsController {
   @Post(':id/plan') @RequirePermission('jobs', 'create')
   createPlan(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: PlanBody) {
     return this.jobs.createPlan(ctx, id, b);
+  }
+
+  @Get('needs-action') @RequirePermission('jobs', 'view')
+  needsAction(@Auth() ctx: AuthContext) {
+    return this.jobs.needsAction(ctx);
+  }
+
+  @Post('assign-many') @HttpCode(200) @RequirePermission('jobs', 'edit')
+  assignMany(@Auth() ctx: AuthContext, @Body() b: AssignManyBody) {
+    return this.jobs.assignManyJobs(ctx, b);
+  }
+
+  @Post(':id/follow-up') @HttpCode(200) @RequirePermission('jobs', 'create')
+  followUp(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: FollowUpBody) {
+    return this.jobs.followUp(ctx, id, b);
+  }
+
+  @Post(':id/follow-up/done') @HttpCode(200) @RequirePermission('jobs', 'edit')
+  dismissFollowUp(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.jobs.dismissFollowUp(ctx, id);
   }
 
   @Get('summary') @RequirePermission('jobs', 'view')

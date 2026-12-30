@@ -25,6 +25,7 @@ export default function JobScreen() {
   const [note, setNote] = useState(job?.note ?? '');
   const [answers, setAnswers] = useState<Record<string, unknown>>(job?.answers ?? {});
   const [ask, setAsk] = useState<JobStatus | null>(null);
+  const [retryIn, setRetryIn] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const [code, setCode] = useState('');
   const [codeSentTo, setCodeSentTo] = useState<string | null | undefined>(undefined);
@@ -91,7 +92,8 @@ export default function JobScreen() {
       // Payment / order typed but not saved yet goes with the completion.
       if (status === 'COMPLETED' && money.open) await jobsApi.save(t, job.id, moneyBody());
       const pos = await herePosition();
-      const body = { status, note: why ?? (status === 'COMPLETED' ? note.trim() || null : undefined), lat: pos?.lat ?? null, lng: pos?.lng ?? null, answers: status === 'COMPLETED' ? answers : undefined };
+      const retryDay = status === 'FAILED' && retryIn ? new Date(Date.now() + 5.5 * 3600e3 + retryIn * 86_400e3).toISOString().slice(0, 10) : undefined;
+      const body = { status, note: why ?? (status === 'COMPLETED' ? note.trim() || null : undefined), lat: pos?.lat ?? null, lng: pos?.lng ?? null, answers: status === 'COMPLETED' ? answers : undefined, retryDay };
       let j: Job;
       try {
         j = await jobsApi.status(t, job.id, body);
@@ -105,6 +107,7 @@ export default function JobScreen() {
       update(j);
       setAsk(null);
       setReason('');
+      setRetryIn(null);
       if (CLOSED.includes(j.status)) router.back();
     });
 
@@ -318,7 +321,39 @@ export default function JobScreen() {
         {ask ? (
           <Card style={{ gap: 8 }}>
             <Text style={[styles.label, { color: c.text }]}>{ask === 'REJECTED' ? JS.handBackAsk : JS.failAsk}</Text>
+            {ask === 'FAILED' && (jobsCache.get()?.failReasons ?? []).length ? (
+              <View style={styles.chips}>
+                {(jobsCache.get()?.failReasons ?? []).map((r) => {
+                  const on = reason.trim() === r || reason.startsWith(`${r}: `);
+                  return (
+                    <Pressable key={r} accessibilityRole="radio" accessibilityState={{ checked: on }} onPress={() => setReason(on ? '' : r)} style={[styles.reasonChip, { borderColor: on ? c.danger : c.border, backgroundColor: on ? c.dangerSoft : c.card }]}>
+                      <Text style={{ color: on ? c.dangerText : c.text, fontSize: 14, fontWeight: '600' }}>{r}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+            {ask === 'FAILED' ? <Text style={{ color: c.muted, fontSize: 13 }}>{JS.failNoteHint}</Text> : null}
             <TextInput value={reason} onChangeText={setReason} multiline maxLength={300} style={[styles.input, styles.multiline, { color: c.text, borderColor: c.border, backgroundColor: c.card }]} />
+            {ask === 'FAILED' ? (
+              <>
+                <Text style={{ color: c.text, fontSize: 14, fontWeight: '700' }}>{JS.retryAsk}</Text>
+                <View style={styles.chips}>
+                  {(
+                    [
+                      [null, JS.retryNone],
+                      [1, JS.retryTomorrow],
+                      [2, JS.retryIn2],
+                      [7, JS.retryNextWeek],
+                    ] as const
+                  ).map(([n, l]) => (
+                    <Pressable key={l} accessibilityRole="radio" accessibilityState={{ checked: retryIn === n }} onPress={() => setRetryIn(n)} style={[styles.reasonChip, { borderColor: retryIn === n ? c.primary : c.border, backgroundColor: retryIn === n ? c.primarySoft : c.card }]}>
+                      <Text style={{ color: retryIn === n ? c.primary : c.text, fontSize: 14, fontWeight: '600' }}>{l}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            ) : null}
             <View style={styles.row2}>
               <View style={{ flex: 1 }}>
                 <Button title={JS.cancel} variant="outline" onPress={() => setAsk(null)} />
@@ -469,6 +504,7 @@ function FieldInput({ field: f, value, onChange, disabled }: { field: JobField; 
 }
 
 const styles = StyleSheet.create({
+  reasonChip: { borderWidth: 1.5, borderRadius: 20, paddingHorizontal: 12, minHeight: 40, justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { padding: 16, gap: 12, paddingBottom: 60 },
   h1: { fontSize: 20, fontWeight: '800' },

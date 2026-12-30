@@ -37,7 +37,7 @@ export function NoticeRow({ n, divider = true }: { n: PhoneNotice; divider?: boo
         <Text style={[styles.title, { color: c.text, fontWeight: n.seen ? '600' : '800' }]} numberOfLines={2}>
           {n.title}
         </Text>
-        {n.important ? <Chip label={S.noticeImportant} tone="danger" /> : !n.seen ? <Chip label={S.noticeNew} tone="primary" /> : null}
+        {n.mustRead && !n.acked ? <Chip label={S.noticeMustRead} tone="danger" /> : n.important ? <Chip label={S.noticeImportant} tone="danger" /> : !n.seen ? <Chip label={S.noticeNew} tone="primary" /> : null}
       </View>
       <Text style={[styles.body, { color: c.muted }]} numberOfLines={2}>
         {n.body}
@@ -54,7 +54,7 @@ export function NoticesCard() {
   const c = useColors();
   const [list] = useNotices();
   if (!list.length) return null;
-  const unseen = list.some((n) => !n.seen || n.important);
+  const unseen = list.some((n) => !n.seen || n.important || (n.mustRead && !n.acked));
   return (
     <Card style={[{ gap: 8 }, unseen && { borderWidth: 1.5, borderColor: c.primary }]}>
       <View style={styles.head}>

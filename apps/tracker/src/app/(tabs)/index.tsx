@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NeedsAttention, useChecks } from '@/components/ChecksCards';
 import { NoticesCard } from '@/components/NoticesCard';
+import { DaySummaryCard, WaitingBar } from '@/components/DayExtras';
 import { UpdatePrompt } from '@/components/UpdatePrompt';
 import { SafeCheckin } from '@/components/SafeCheckin';
 import { openVeetrax } from '@/components/HomeMenu';
@@ -14,7 +15,7 @@ import { Body, Button, Card, HeaderBand, toneColors } from '@/components/ui';
 import { beginTracking, isInactive, permissionsReady, recheckInactive, refreshSession, syncStopReason } from '@/lib/control';
 import { ago } from '@/lib/format';
 import { startPhotoNotes, usePhotoNoteQueue } from '@/lib/photo-notes';
-import { photoFeatures, store, useStoreVersion } from '@/lib/state';
+import { hasFeature, photoFeatures, store, useStoreVersion } from '@/lib/state';
 import { S } from '@/lib/strings';
 import { useColors } from '@/lib/theme';
 import { resumeIfWanted, stopTracking, useTrackerStatus } from '@/lib/tracking';
@@ -142,7 +143,9 @@ export default function HomeScreen() {
       <HeaderBand logo={<TrackerMark size={34} />} title={S.appName} subtitle={whoLine} />
       <ScrollView contentContainerStyle={styles.scroll}>
         <UpdatePrompt />
+        <WaitingBar photos={features.photoNotes ? photoWaiting : 0} />
         <NoticesCard />
+        {!personal ? <DaySummaryCard a={today} jobsOn={hasFeature('fieldJobs')} /> : null}
         <Card style={[styles.statusCard, { borderColor: on || blocked ? tone.dot : c.border }]}>
           <View style={styles.statusHead}>
             <StatusPulse state={live} size={48} />

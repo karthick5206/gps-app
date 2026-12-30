@@ -44,6 +44,7 @@ function NoticeDialog({ notice, onClose }: { notice: StaffNoticeDto | null; onCl
   const [title, setTitle] = useState(notice?.title ?? '');
   const [body, setBody] = useState(notice?.body ?? '');
   const [important, setImportant] = useState(notice?.important ?? false);
+  const [mustRead, setMustRead] = useState(notice?.mustRead ?? false);
   const [audience, setAudience] = useState<NoticeAudience>(notice?.audience ?? 'ALL');
   const [branchIds, setBranchIds] = useState<string[]>(notice?.branchIds ?? []);
   const [objectIds, setObjectIds] = useState<string[]>(notice?.objectIds ?? []);
@@ -55,6 +56,7 @@ function NoticeDialog({ notice, onClose }: { notice: StaffNoticeDto | null; onCl
     title,
     body,
     important,
+    mustRead,
     audience,
     branchIds: audience === 'BRANCHES' ? branchIds : [],
     objectIds: audience === 'PEOPLE' ? objectIds : [],
@@ -90,6 +92,13 @@ function NoticeDialog({ notice, onClose }: { notice: StaffNoticeDto | null; onCl
               <span className="block text-xs text-muted-foreground">{t('Stays pinned at the top of the Tracker Home screen until it ends.')}</span>
             </span>
             <Switch checked={important} onCheckedChange={setImportant} aria-label={t('Important')} />
+          </label>
+          <label className="flex items-center justify-between gap-3">
+            <span>
+              <span className="block text-sm font-medium">{t('Must read')}</span>
+              <span className="block text-xs text-muted-foreground">{t('Staff tap “I have read this”. You see who has and who hasn’t, and can remind the rest.')}</span>
+            </span>
+            <Switch checked={mustRead} onCheckedChange={setMustRead} aria-label={t('Must read')} />
           </label>
           <Field label={t('Who gets it')} htmlFor="nt-aud">
             <Select value={audience} onValueChange={(v) => setAudience(v as NoticeAudience)}>
@@ -154,6 +163,10 @@ function NoticeDialog({ notice, onClose }: { notice: StaffNoticeDto | null; onCl
 function SeenDialog({ notice, onClose }: { notice: StaffNoticeDto; onClose: () => void }) {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['staff-notices', 'seen', notice.id], queryFn: ({ signal }) => api.get<StaffNoticeSeenDto>(`/attendance/notices/${notice.id}/seen`, undefined, signal) });
+  const remind = useMutation({ mutationFn: () => api.post<{ reminded: number }>(`/attendance/notices/${notice.id}/remind`, {}) });
+  const must = !!notice.mustRead;
+  const done = must ? (q.data?.seen ?? []).filter((p) => p.ackAt) : (q.data?.seen ?? []);
+  const notDone = must ? [...(q.data?.seen ?? []).filter((p) => !p.ackAt).map((p) => ({ objectId: p.objectId, name: p.name })), ...(q.data?.notSeen ?? [])] : (q.data?.notSeen ?? []);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-lg">
@@ -167,31 +180,41 @@ function SeenDialog({ notice, onClose }: { notice: StaffNoticeDto; onClose: () =
             <>
               <div>
                 <h4 className="mb-1 text-sm font-medium">
-                  {t('Seen')} ({q.data?.seen.length ?? 0})
+                  {must ? t('Read ✓') : t('Seen')} ({done.length})
                 </h4>
                 <ul className="space-y-1 text-sm">
-                  {q.data?.seen.map((p) => (
+                  {done.map((p) => (
                     <li key={p.objectId} className="flex justify-between gap-2">
                       <span>{p.name}</span>
-                      <span className="text-xs text-muted-foreground">{when.format(Date.parse(p.seenAt))}</span>
+                      <span className="text-xs text-muted-foreground">{when.format(Date.parse(must && p.ackAt ? p.ackAt : p.seenAt))}</span>
                     </li>
                   ))}
-                  {!q.data?.seen.length && <li className="text-muted-foreground">—</li>}
+                  {!done.length && <li className="text-muted-foreground">—</li>}
                 </ul>
               </div>
               <div>
                 <h4 className="mb-1 text-sm font-medium">
-                  {t('Not seen yet')} ({q.data?.notSeen.length ?? 0})
+                  {must ? t('Not read yet') : t('Not seen yet')} ({notDone.length})
                 </h4>
                 <ul className="space-y-1 text-sm">
-                  {q.data?.notSeen.map((p) => <li key={p.objectId}>{p.name}</li>)}
-                  {!q.data?.notSeen.length && <li className="text-muted-foreground">—</li>}
+                  {notDone.map((p) => <li key={p.objectId}>{p.name}</li>)}
+                  {!notDone.length && <li className="text-muted-foreground">—</li>}
                 </ul>
               </div>
             </>
           )}
         </DialogBody>
         <DialogFooter>
+          {notDone.length > 0 && (
+            <Button
+              variant="secondary"
+              disabled={remind.isPending}
+              onClick={() => remind.mutate(undefined, { onSuccess: (r) => toast.success(t('Reminded {{n}} people', { n: r.reminded })), onError: (e) => toast.error(errorMessage(e)) })}
+            >
+              {remind.isPending && <Spinner />}
+              {t('Remind the {{n}} who haven’t', { n: notDone.length })}
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose}>
             {t('Close')}
           </Button>
@@ -253,6 +276,7 @@ export function NoticesTab({ canEdit }: { canEdit: boolean }) {
                     <TableCell className="max-w-md">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium">{n.title}</span>
+                        {n.mustRead && <span className="rounded-full bg-destructive-soft px-2 py-0.5 text-xs font-medium text-destructive-fg">{t('Must read')}</span>}
                         {n.important && <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-medium text-warning-fg">{t('Important')}</span>}
                         {ended && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{t('Ended')}</span>}
                         {upcoming && <span className="rounded-full bg-info-soft px-2 py-0.5 text-xs text-info-fg">{t('Scheduled')}</span>}
@@ -266,7 +290,7 @@ export function NoticesTab({ canEdit }: { canEdit: boolean }) {
                     <TableCell className="text-sm">{audienceText(n)}</TableCell>
                     <TableCell>
                       <Button size="sm" variant="ghost" onClick={() => setSeen(n)}>
-                        <EyeIcon /> {t('Seen by {{seen}} of {{total}}', { seen: n.seen, total: n.recipients })}
+                        <EyeIcon /> {n.mustRead ? t('Read by {{seen}} of {{total}}', { seen: n.acked ?? 0, total: n.recipients }) : t('Seen by {{seen}} of {{total}}', { seen: n.seen, total: n.recipients })}
                       </Button>
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">

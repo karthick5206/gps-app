@@ -131,6 +131,11 @@ export class MobileTrackerController {
     return this.service.staffNoticeSeen(authorization, id);
   }
 
+  @Public() @Post('notices/:id/ack') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  noticeAck(@Headers('authorization') authorization: string | undefined, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.staffNoticeAck(authorization, id);
+  }
+
   @Public() @Put('attendance/outing') @Throttle({ default: { ttl: 60_000, limit: 20 } })
   attendanceOuting(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerOutingBody) {
     return this.service.attendanceAnswer(authorization, body);
