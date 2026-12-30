@@ -709,7 +709,8 @@ class Evaluator {
     else if (alarm === 'illegalDoorOpen') raise('TOWING', 'Door opened without authorisation');
     else if (alarm === 'theft') raise('TOWING', 'Tracker raised its car theft alarm');
     else if (alarm === 'tilt') raise('TOWING', 'Vehicle tilted (being lifted or towed?)');
-    else if (alarm === 'simChange') raise('DEVICE_TAMPER', 'SIM card in the tracker was changed');
+    // Concox 0x10 SIM change notice: same alert as an ICCID change (connection()), so one SIM swap reads the same everywhere.
+    else if (alarm === 'simChange') raise('SIM_CHANGED', 'Tracker reported a new SIM card');
     else if (alarm === 'airplaneMode') raise('DEVICE_TAMPER', 'Tracker switched to airplane mode (stops reporting)');
     else if (alarm === 'vibration') raise('VIBRATION', 'Tracker detected vibration / a shock');
     else if (alarm === 'powerLow') raise('POWER_LOW', 'Tracker reported low vehicle battery voltage');
