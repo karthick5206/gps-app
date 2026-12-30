@@ -796,6 +796,7 @@ class Evaluator {
       this.emit(type, { message, data: { event: alarm, source: 'alarm', level: null, speedKph: speed }, deviceReported: true });
     if (alarm === 'fatigue') raise('DRIVER_FATIGUE', 'Fatigue driving reported by the tracker');
     else if (alarm === 'crash') raise('CRASH', `Collision detected at ${speed} km/h`);
+    else if (alarm === 'impact') raise('CRASH', `Sudden slow-down (possible impact) at ${speed} km/h`);
     else if (alarm === 'rollover') raise('CRASH', `Vehicle rollover detected at ${speed} km/h`);
     else if (alarm === 'cameraFault') raise('CAMERA_FAULT', 'Tracker reported a camera fault');
   }

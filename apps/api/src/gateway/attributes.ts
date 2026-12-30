@@ -14,6 +14,9 @@ export const NORMALIZED_ALARMS = [
   'harshBraking',
   'harshCornering',
   'crash',
+  // Concox GT06 alarm 0x30: a sudden jolt / slow-down from the motion sensor. Not confirmed as a crash for every model
+  // (GT800 buses sent it on normal sharp slow-downs, Dec 2026), so it is worded softer than 'crash'.
+  'impact',
   'towing',
   'jamming',
   'geofenceEnter',

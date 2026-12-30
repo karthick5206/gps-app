@@ -183,6 +183,13 @@ describe('device alarms', () => {
     expect(types('crash', {}, [])[0][0]).toBe('CRASH');
   });
 
+  it('Concox 0x30 impact: CRASH alert worded as a sudden slow-down, not a collision', () => {
+    const [[type, message]] = types('impact', {}, []);
+    expect(type).toBe('CRASH');
+    expect(message).toMatch(/^Sudden slow-down \(possible impact\) at \d+ km\/h$/);
+    expect(types('crash')[0][1]).toMatch(/^Collision detected/);
+  });
+
   it('late points (alarmsOnly): the alarm alerts, dated by the server clock; other rules do not run', () => {
     const c = ctx(settings(CAPS));
     const late = (alarm: string) =>
