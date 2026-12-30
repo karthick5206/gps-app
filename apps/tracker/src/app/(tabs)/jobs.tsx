@@ -76,7 +76,7 @@ export default function JobsScreen() {
       {waiting ? <Chip label={JS.waitingToSend(waiting)} tone="idle" /> : null}
       {nextStop && data.route ? (
         <Card style={{ gap: 8 }}>
-          <Body muted>{JS.bestOrder(order.length, data.route.km)}</Body>
+          <Body muted>{data.route.fixed ? JS.officeOrder(order.length, data.route.km) : JS.bestOrder(order.length, data.route.km)}</Body>
           <Button title={JS.navigateNext(nextStop.customerName || nextStop.title)} icon={<Navigation color={c.primaryText} size={18} />} onPress={() => navigate(nextStop)} />
         </Card>
       ) : null}

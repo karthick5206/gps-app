@@ -141,6 +141,16 @@ class SettingsBody {
   @IsString() @MaxLength(6) numberPrefix!: string;
   @IsOptional() @IsArray() @IsString({ each: true }) @MaxLength(60, { each: true }) failReasons?: string[];
   @IsOptional() @IsBoolean() assignMany?: boolean;
+  @IsOptional() @IsString() @MaxLength(320) upiId?: string | null;
+  @IsOptional() @IsString() @MaxLength(50) upiName?: string | null;
+  @IsOptional() @IsBoolean() cashHandover?: boolean;
+}
+
+class CashBody {
+  @IsUUID() objectId!: string;
+  @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) day!: string;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(10_000_000) amount?: number;
+  @IsOptional() @IsString() @MaxLength(200) note?: string | null;
 }
 
 class FollowUpBody {
@@ -152,6 +162,8 @@ class AssignManyBody {
   @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) ids!: string[];
   @IsUUID() assigneeId!: string;
   @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) day?: string | null;
+  /** Plan a route: keep the order of ids as the visiting order. */
+  @IsOptional() @IsBoolean() inOrder?: boolean;
 }
 
 class ListQuery {
@@ -268,6 +280,26 @@ export class FieldJobsController {
     return this.jobs.assignManyJobs(ctx, b);
   }
 
+  @Get('routes') @RequirePermission('jobs', 'view')
+  routes(@Auth() ctx: AuthContext, @Query('day') day?: string) {
+    return this.jobs.routesToday(ctx, day);
+  }
+
+  @Get('cash') @RequirePermission('jobs', 'view')
+  cash(@Auth() ctx: AuthContext, @Query('day') day?: string) {
+    return this.jobs.cashDay(ctx, day);
+  }
+
+  @Post('cash/receive') @HttpCode(200) @RequirePermission('jobs', 'approve')
+  cashReceive(@Auth() ctx: AuthContext, @Body() b: CashBody) {
+    return this.jobs.cashReceive(ctx, { objectId: b.objectId, day: b.day, amount: b.amount ?? 0, note: b.note });
+  }
+
+  @Post('cash/undo') @HttpCode(200) @RequirePermission('jobs', 'approve')
+  cashUndo(@Auth() ctx: AuthContext, @Body() b: CashBody) {
+    return this.jobs.cashUndo(ctx, b);
+  }
+
   @Post(':id/follow-up') @HttpCode(200) @RequirePermission('jobs', 'create')
   followUp(@Auth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() b: FollowUpBody) {
     return this.jobs.followUp(ctx, id, b);
@@ -350,6 +382,11 @@ export class FieldJobsTrackerController {
   @Public() @Get('history') @Throttle({ default: { ttl: 60_000, limit: 30 } })
   async history(@Headers('authorization') authorization: string | undefined, @Query('month') month?: string, @Query('customer') customer?: string) {
     return this.jobs.phoneHistory(await this.tracker.deviceOf(authorization), month, customer);
+  }
+
+  @Public() @Get(':id/upi-qr') @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async upiQr(@Headers('authorization') authorization: string | undefined, @Param('id', ParseUUIDPipe) id: string, @Query('amount') amount?: string) {
+    return this.jobs.phoneUpiQr(await this.tracker.deviceOf(authorization), id, Number(amount));
   }
 
   @Public() @Post() @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })

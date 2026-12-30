@@ -25,10 +25,11 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { jobsApi, useJobPlans, useJobCustomers, useJobs, useJobSettings, useJobsMutation, useJobStaff, useJobSummary, useJobTypes } from './api';
 import { AssignDialog, NeedsActionTab, useNeedsAction } from './AssignTools';
+import { CashTab, RoutesTab } from './RoutesCash';
 import { ExpensesTab } from './ExpensesTab';
 import { CustomerDialog, JobDetailSheet, JobFormDialog, JobStatusBadge, JobTypeDialog, windowText } from './JobDialogs';
 
-type Tab = 'jobs' | 'needs' | 'map' | 'customers' | 'types' | 'recurring' | 'expenses' | 'summary' | 'settings';
+type Tab = 'jobs' | 'needs' | 'routes' | 'cash' | 'map' | 'customers' | 'types' | 'recurring' | 'expenses' | 'summary' | 'settings';
 const addDays = (day: string, n: number) => {
   const d = new Date(`${day}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
@@ -82,6 +83,8 @@ export function JobsPage() {
               </Badge>
             )}
           </TabsTrigger>
+          <TabsTrigger value="routes">{t('Routes today')}</TabsTrigger>
+          {settings.data?.cashHandover && <TabsTrigger value="cash">{t('Cash handover')}</TabsTrigger>}
           <TabsTrigger value="map">{t('Map')}</TabsTrigger>
           <TabsTrigger value="customers">{t('Customers')}</TabsTrigger>
           <TabsTrigger value="types">{t('Job types')}</TabsTrigger>
@@ -94,6 +97,8 @@ export function JobsPage() {
       {(tab === 'jobs' || tab === 'map' || tab === 'summary') && <RangeBar from={from} to={to} today={today} onChange={(f, tt) => (setFrom(f), setTo(tt))} />}
       {tab === 'jobs' && <JobsTab from={from} to={to} onOpen={setOpenJob} assignMany={!!settings.data?.assignMany && can('jobs', 'edit')} onAssign={setAssign} />}
       {tab === 'needs' && <NeedsActionTab today={today} onOpen={setOpenJob} onAssign={(j) => setAssign([j])} />}
+      {tab === 'routes' && <RoutesTab today={today} onOpen={setOpenJob} />}
+      {tab === 'cash' && <CashTab today={today} />}
       {tab === 'map' && <JobsMap from={from} to={to} onOpen={setOpenJob} />}
       {tab === 'customers' && <CustomersTab />}
       {tab === 'types' && <TypesTab />}
@@ -908,9 +913,9 @@ function SettingsTab() {
     if (s.data) setV(s.data);
   }, [s.data]);
   if (!v) return <Skeleton className="h-40" />;
-  const row = (key: 'staffCanCreate' | 'staffCanReject' | 'autoArrive' | 'assignMany', title: string, hint: string) => (
+  const row = (key: 'staffCanCreate' | 'staffCanReject' | 'autoArrive' | 'assignMany' | 'cashHandover', title: string, hint: string) => (
     <label className="flex items-start gap-3">
-      <Switch checked={v[key]} onCheckedChange={(c) => setV({ ...v, [key]: c })} className="mt-0.5" />
+      <Switch checked={!!v[key]} onCheckedChange={(c) => setV({ ...v, [key]: c })} className="mt-0.5" />
       <span>
         <span className="block text-sm font-medium">{title}</span>
         <span className="block text-xs text-muted-foreground">{hint}</span>
@@ -922,7 +927,19 @@ function SettingsTab() {
       {row('staffCanCreate', t('Staff can add their own jobs'), t('For walk-in visits. They wait for your approval before counting.'))}
       {row('staffCanReject', t('Staff can hand back a job'), t('With a reason. The job goes back to “To assign”.'))}
       {row('autoArrive', t('Arrival by GPS'), t('The job turns “Arrived” when the phone reaches the job’s place.'))}
-      {row('assignMany', t('Assign many jobs at once'), t('Tick jobs in the list and give them to one person in one go, with the nearest staff shown first.'))}
+      {row('assignMany', t('Assign many jobs at once'), t('Tick jobs in the list and give them to one person in one go, with the nearest staff shown first. You can also set the visiting order (Plan a route); the phone keeps it.'))}
+      {row('cashHandover', t('Cash handover'), t('A page with the cash each person collected each day, and “Mark received” when they hand it in.'))}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">{t('Company UPI ID')}</span>
+          <Input value={v.upiId ?? ''} placeholder="shopname@okaxis" onChange={(e) => setV({ ...v, upiId: e.target.value.trim() })} />
+          <span className="block text-xs text-muted-foreground">{t('Staff can show a UPI QR with the exact amount; the money comes straight to this account. Leave empty for no QR.')}</span>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">{t('Name customers see')}</span>
+          <Input value={v.upiName ?? ''} maxLength={50} onChange={(e) => setV({ ...v, upiName: e.target.value })} />
+        </label>
+      </div>
       <label className="block space-y-1">
         <span className="text-sm font-medium">{t('Reasons for “Could not complete”')}</span>
         <span className="block text-xs text-muted-foreground">{t('Staff tap one of these on the phone. One reason per line, up to 12. Leave empty to use the standard list.')}</span>

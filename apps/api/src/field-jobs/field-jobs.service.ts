@@ -46,7 +46,12 @@ import {
   type JobTypeDto,
   type PhoneJobHistoryDto,
   type PhoneJobsDto,
+  type CashDayDto,
+  type RoutesTodayDto,
+  UPI_ID_RE,
+  upiLink,
 } from '@veetracer/shared';
+import QRCode from 'qrcode';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
@@ -212,14 +217,21 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
 
   async settings(companyId: string): Promise<JobSettingsDto> {
     const s = await this.prisma.fieldJobSettings.findUnique({ where: { companyId } });
-    return s ? { staffCanCreate: s.staffCanCreate, staffCanReject: s.staffCanReject, autoArrive: s.autoArrive, numberPrefix: s.numberPrefix, failReasons: s.failReasons ?? [], assignMany: s.assignMany } : { ...DEFAULT_JOB_SETTINGS };
+    return s
+      ? { staffCanCreate: s.staffCanCreate, staffCanReject: s.staffCanReject, autoArrive: s.autoArrive, numberPrefix: s.numberPrefix, failReasons: s.failReasons ?? [], assignMany: s.assignMany, upiId: s.upiId ?? null, upiName: s.upiName ?? null, cashHandover: s.cashHandover }
+      : { ...DEFAULT_JOB_SETTINGS };
   }
 
   async saveSettings(ctx: AuthContext, b: Omit<JobSettingsDto, 'failReasons' | 'assignMany'> & { failReasons?: string[]; assignMany?: boolean }): Promise<JobSettingsDto> {
+    const upiId = b.upiId === undefined ? undefined : (b.upiId ?? '').trim();
+    if (upiId && !UPI_ID_RE.test(upiId)) throw new BadRequestException('UPI ID looks wrong; it should be like shopname@okaxis');
     const cur = await this.settings(ctx.companyId);
     const prefix = (b.numberPrefix ?? 'JOB').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'JOB';
     const reasons = [...new Set((b.failReasons ?? cur.failReasons).map((r) => String(r ?? '').trim().slice(0, 60)).filter(Boolean))].slice(0, FAIL_REASONS_MAX);
-    const data = { staffCanCreate: !!b.staffCanCreate, staffCanReject: !!b.staffCanReject, autoArrive: !!b.autoArrive, numberPrefix: prefix, failReasons: reasons, assignMany: b.assignMany ?? cur.assignMany };
+    const data = { staffCanCreate: !!b.staffCanCreate, staffCanReject: !!b.staffCanReject, autoArrive: !!b.autoArrive, numberPrefix: prefix, failReasons: reasons, assignMany: b.assignMany ?? cur.assignMany,
+      upiId: upiId === undefined ? (cur.upiId ?? null) : upiId || null,
+      upiName: b.upiName === undefined ? (cur.upiName ?? null) : (b.upiName ?? '').trim().slice(0, 50) || null,
+      cashHandover: b.cashHandover ?? cur.cashHandover ?? false };
     await this.prisma.fieldJobSettings.upsert({ where: { companyId: ctx.companyId }, create: { companyId: ctx.companyId, ...data }, update: data });
     await this.audit.record(ctx, { action: 'UPDATE', entity: 'FieldJobSettings', entityId: ctx.companyId, after: data });
     return this.settings(ctx.companyId);
@@ -512,6 +524,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       completedAt: r.completedAt?.toISOString() ?? null,
       closeReason: r.closeReason,
       retryDay: r.retryDay,
+      routeSeq: r.routeSeq,
       followedUpAt: r.followedUpAt?.toISOString() ?? null,
       note: r.note,
       answers: (r.answers as Record<string, unknown>) ?? {},
@@ -750,6 +763,109 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** A not-done job given to someone again: a new job (same customer, place and details) for the chosen day; the old one is marked followed up. */
+  /** Web "Routes today": every staff member with jobs that day, stops in visiting order, progress and where the phone is. */
+  async routesToday(ctx: AuthContext, dayIn?: string): Promise<RoutesTodayDto> {
+    const tz = await this.tz(ctx.companyId);
+    const now = Date.now();
+    const today = localDayKey(now, tz);
+    const day = dayIn && isDayKey(dayIn) ? dayIn : today;
+    const nowMin = Math.round((now - localDayRange(today, tz).start) / 60_000);
+    const jobs = await this.prisma.fieldJob.findMany({
+      where: { AND: [this.scopeWhere(ctx), { day, assigneeId: { not: null }, status: { notIn: ['CANCELLED', 'PENDING_APPROVAL', 'REJECTED'] } }] },
+      select: { id: true, number: true, title: true, status: true, windowFrom: true, lat: true, lng: true, routeSeq: true, assigneeId: true, completedAt: true, customer: { select: { name: true } } },
+      take: 3000,
+    });
+    const prefix = (await this.settings(ctx.companyId)).numberPrefix;
+    const ids = [...new Set(jobs.map((j) => j.assigneeId!))];
+    const [people, live] = await Promise.all([
+      this.prisma.trackedObject.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.live ? this.live.read(ids) : Promise.resolve(new Map()),
+    ]);
+    const staff = people.map((p) => {
+      const mine = jobs.filter((j) => j.assigneeId === p.id);
+      // Visiting order: office order first, then finished ones by finish time, then by booked time.
+      mine.sort((a, b) => (a.routeSeq ?? 999) - (b.routeSeq ?? 999) || (a.completedAt?.getTime() ?? 9e15) - (b.completedAt?.getTime() ?? 9e15) || (a.windowFrom ?? 9999) - (b.windowFrom ?? 9999));
+      const placed = mine.filter((j) => j.lat !== null && j.lng !== null);
+      const km = placed.slice(1).reduce((n, x, i) => n + jobDistanceM({ lat: placed[i].lat!, lng: placed[i].lng! }, { lat: x.lat!, lng: x.lng! }) / 1000, 0);
+      const l = live.get(p.id);
+      return {
+        objectId: p.id,
+        name: p.name,
+        jobs: mine.map((j) => ({ id: j.id, number: jobNumber(prefix, j.number), title: j.title, customerName: j.customer?.name ?? null, status: j.status as JobStatus, windowFrom: j.windowFrom, lat: j.lat, lng: j.lng, routeSeq: j.routeSeq })),
+        done: mine.filter((j) => j.status === 'COMPLETED').length,
+        notDone: mine.filter((j) => j.status === 'FAILED').length,
+        open: mine.filter((j) => JOB_ACTIVE.includes(j.status as JobStatus)).length,
+        km: Math.round(km * 10) / 10,
+        late: day === today ? mine.filter((j) => ['ASSIGNED', 'ACCEPTED'].includes(j.status) && j.windowFrom !== null && nowMin > j.windowFrom + 15).length : 0,
+        at: l && l.lat != null && l.lng != null ? { lat: l.lat, lng: l.lng, at: l.fixTime ?? l.serverTime } : null,
+      };
+    });
+    return { day, staff: staff.sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+
+  /** Web "Cash handover": what each staff member collected on a day (cash / UPI / other) and whether the cash was received. */
+  async cashDay(ctx: AuthContext, dayIn?: string): Promise<CashDayDto> {
+    const tz = await this.tz(ctx.companyId);
+    const day = dayIn && isDayKey(dayIn) ? dayIn : localDayKey(Date.now(), tz);
+    const jobs = await this.prisma.fieldJob.findMany({
+      where: { AND: [this.scopeWhere(ctx), { day, assigneeId: { not: null }, collectedPaise: { gt: 0 } }] },
+      select: { assigneeId: true, collectedPaise: true, collectMethod: true },
+      take: 5000,
+    });
+    const ids = [...new Set(jobs.map((j) => j.assigneeId!))];
+    const [people, got] = await Promise.all([
+      this.prisma.trackedObject.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+      this.prisma.fieldCashHandover.findMany({ where: { companyId: ctx.companyId, day, objectId: { in: ids } } }),
+    ]);
+    const users = await this.prisma.user.findMany({ where: { id: { in: got.map((g) => g.receivedById).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
+    const staff = people.map((p) => {
+      const mine = jobs.filter((j) => j.assigneeId === p.id);
+      const sum = (m: (x: string | null) => boolean) => mine.filter((j) => m(j.collectMethod)).reduce((n, j) => n + (j.collectedPaise ?? 0), 0) / 100;
+      const g = got.find((x) => x.objectId === p.id);
+      return {
+        objectId: p.id,
+        name: p.name,
+        jobs: mine.length,
+        cash: sum((m) => m === 'CASH' || m === null),
+        upi: sum((m) => m === 'UPI'),
+        other: sum((m) => m !== null && m !== 'CASH' && m !== 'UPI'),
+        received: g ? { amount: g.amountPaise / 100, byName: users.find((u) => u.id === g.receivedById)?.name ?? null, at: g.receivedAt.toISOString(), note: g.note } : null,
+      };
+    });
+    return { day, staff: staff.sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+
+  /** Mark a day's cash as received from a staff member (amount may differ: short or extra shows on the page). */
+  async cashReceive(ctx: AuthContext, b: { objectId: string; day: string; amount: number; note?: string | null }): Promise<CashDayDto> {
+    if (!(await this.settings(ctx.companyId)).cashHandover) throw new ForbiddenException('Switch on "Cash handover" in Field jobs → Settings');
+    if (!isDayKey(b.day)) throw new BadRequestException('Choose a day');
+    if (!(b.amount >= 0 && b.amount <= 10_000_000)) throw new BadRequestException('Enter the amount received');
+    const who = await this.person(ctx.companyId, b.objectId);
+    const data = { amountPaise: Math.round(b.amount * 100), note: (b.note ?? '').trim().slice(0, 200) || null, receivedById: ctx.userId, receivedAt: new Date() };
+    await this.prisma.fieldCashHandover.upsert({ where: { companyId_objectId_day: { companyId: ctx.companyId, objectId: who.id, day: b.day } }, create: { companyId: ctx.companyId, objectId: who.id, day: b.day, ...data }, update: data });
+    await this.audit.record(ctx, { action: 'UPDATE', entity: 'FieldCashHandover', entityId: who.id, after: { day: b.day, amount: b.amount } });
+    return this.cashDay(ctx, b.day);
+  }
+
+  /** Undo "Mark received". */
+  async cashUndo(ctx: AuthContext, b: { objectId: string; day: string }): Promise<CashDayDto> {
+    await this.prisma.fieldCashHandover.deleteMany({ where: { companyId: ctx.companyId, objectId: b.objectId, day: b.day } });
+    await this.audit.record(ctx, { action: 'DELETE', entity: 'FieldCashHandover', entityId: b.objectId, details: { day: b.day } });
+    return this.cashDay(ctx, b.day);
+  }
+
+  /** Phone: UPI payment QR (SVG) for the amount on one of the staff member's own jobs. */
+  async phoneUpiQr(deviceId: string, id: string, amount: number): Promise<{ svg: string; link: string; upiId: string; name: string | null }> {
+    const p = await this.requirePhone(deviceId);
+    if (!p.settings.upiId) throw new BadRequestException('Your company has not added a UPI ID yet');
+    if (!(amount > 0 && amount <= 1_000_000)) throw new BadRequestException('Enter the amount first');
+    const job = await this.prisma.fieldJob.findFirst({ where: { id, assigneeId: p.objectId }, select: { number: true } });
+    if (!job) throw new NotFoundException('Job not found');
+    const link = upiLink(p.settings.upiId, p.settings.upiName ?? p.companyName, amount, jobNumber(p.settings.numberPrefix, job.number));
+    const svg = await QRCode.toString(link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+    return { svg, link, upiId: p.settings.upiId, name: p.settings.upiName ?? p.companyName };
+  }
+
   async followUp(ctx: AuthContext, id: string, b: { assigneeId?: string | null; day: string }): Promise<JobDetailDto> {
     const job = await this.prisma.fieldJob.findFirst({ where: { AND: [this.scopeWhere(ctx), { id }] } });
     if (!job) throw new NotFoundException('Job not found');
@@ -782,8 +898,10 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Assign many: ticked jobs that are not started go to one person (and optionally to one day). Needs the company switch. */
-  async assignManyJobs(ctx: AuthContext, b: { ids: string[]; assigneeId: string; day?: string | null }): Promise<{ assigned: number; skipped: number }> {
+  async assignManyJobs(ctx: AuthContext, b: { ids: string[]; assigneeId: string; day?: string | null; inOrder?: boolean }): Promise<{ assigned: number; skipped: number }> {
     const ids = [...new Set(b.ids)].slice(0, 200);
+    // Plan a route: the order of ids is the visiting order (1, 2, 3 …) the phone keeps.
+    const seqOf = (id: string) => (b.inOrder && ids.length > 1 ? ids.indexOf(id) + 1 : null);
     // One job (Needs action → Assign) is always allowed; several at once need the company switch.
     if (ids.length > 1 && !(await this.settings(ctx.companyId)).assignMany) throw new ForbiddenException('Switch on "Assign many jobs at once" in Field jobs → Settings');
     const assignee = await this.person(ctx.companyId, b.assigneeId);
@@ -792,11 +910,17 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     let assigned = 0;
     for (const j of jobs) {
       if (!['UNASSIGNED', 'ASSIGNED', 'ACCEPTED'].includes(j.status)) continue;
-      if (j.assigneeId === assignee.id && (!day || day === j.day)) continue;
+      if (j.assigneeId === assignee.id && (!day || day === j.day)) {
+        if (b.inOrder && ids.length > 1) {
+          await this.prisma.fieldJob.update({ where: { id: j.id }, data: { routeSeq: seqOf(j.id) } });
+          assigned++;
+        }
+        continue;
+      }
       const changed = j.assigneeId !== assignee.id;
       const ok = await this.prisma.fieldJob.updateMany({
         where: { id: j.id, status: j.status },
-        data: { assigneeId: assignee.id, ...(day ? { day } : {}), ...(changed ? { status: 'ASSIGNED', acceptedAt: null, startedAt: null, arrivedAt: null, workStartedAt: null } : {}) },
+        data: { assigneeId: assignee.id, routeSeq: seqOf(j.id), ...(day ? { day } : {}), ...(changed ? { status: 'ASSIGNED', acceptedAt: null, startedAt: null, arrivedAt: null, workStartedAt: null } : {}) },
       });
       if (!ok.count) continue;
       await this.prisma.fieldJobEvent.create({ data: { jobId: j.id, status: changed ? 'ASSIGNED' : j.status, byUserId: ctx.userId, note: changed ? `Assigned to ${assignee.name}` : `Moved to ${day}` } });
@@ -1043,9 +1167,19 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       this.types(p.companyId, true),
       p.settings.staffCanCreate ? this.prisma.fieldCustomer.findMany({ where: { companyId: p.companyId, isActive: true }, select: { id: true, name: true, address: true, lat: true, lng: true, mobile: true }, orderBy: { name: 'asc' }, take: 1000 }) : [],
     ]);
-    const open = jobs.filter((j) => JOB_ACTIVE.includes(j.status) && j.day <= p.day && j.lat !== null && j.lng !== null).map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng! }));
-    const route = at && open.length > 1 ? orderStops(at, open) : null;
-    return { enabled: true, staffCanCreate: p.settings.staffCanCreate, staffCanReject: p.settings.staffCanReject, failReasons: failReasonsOf(p.settings), day: p.day, jobs, types, customers, route };
+    const openJobs = jobs.filter((j) => JOB_ACTIVE.includes(j.status) && j.day <= p.day && j.lat !== null && j.lng !== null);
+    const open = openJobs.map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng! }));
+    // The office planned the route (every open stop has an order): keep it; otherwise best order from where the phone is.
+    const fixed = openJobs.length > 1 && openJobs.every((j) => j.routeSeq != null);
+    let route: PhoneJobsDto['route'] = null;
+    if (fixed) {
+      const seq = [...openJobs].sort((a, b) => (a.routeSeq ?? 0) - (b.routeSeq ?? 0));
+      const pts = [...(at ? [at] : []), ...seq.map((j) => ({ lat: j.lat!, lng: j.lng! }))];
+      const km = pts.slice(1).reduce((n, x, i) => n + jobDistanceM(pts[i], x) / 1000, 0);
+      route = { ids: seq.map((j) => j.id), km: Math.round(km * 10) / 10, fixed: true };
+    } else if (at && open.length > 1) route = orderStops(at, open);
+    const upi = p.settings.upiId ? { id: p.settings.upiId, name: p.settings.upiName ?? null } : null;
+    return { enabled: true, staffCanCreate: p.settings.staffCanCreate, staffCanReject: p.settings.staffCanReject, failReasons: failReasonsOf(p.settings), day: p.day, jobs, types, customers, route, upi };
   }
 
   /** Past jobs: one month (newest first), or one customer's last 12 months when `customer` is given. */

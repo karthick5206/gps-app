@@ -3,7 +3,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Camera, MapPin, Navigation, Phone, Plus, X } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { SvgXml } from 'react-native-svg';
 import { SignaturePad } from '@/components/SignaturePad';
 import { Body, Button, Card, Chip } from '@/components/ui';
 import { PICKER_JPEG } from '@/lib/photo-notes';
@@ -31,6 +32,7 @@ export default function JobScreen() {
   const [codeSentTo, setCodeSentTo] = useState<string | null | undefined>(undefined);
   const [signing, setSigning] = useState(false);
   const [waitingPhotos, setWaitingPhotos] = useState(0);
+  const [qr, setQr] = useState<{ svg: string; upiId: string; name: string | null; amount: number } | null>(null);
   const [money, setMoney] = useState<{ open: boolean; collected: string; method: CollectMethod | null; ref: string; items: { name: string; qty: string; rate: string }[] }>(() => moneyOf(job));
 
   useEffect(() => {
@@ -166,8 +168,30 @@ export default function JobScreen() {
 
   const openMaps = () => {
     if (job.lat === null || job.lng === null) return;
-    const url = Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${job.lat},${job.lng}` : `google.navigation:q=${job.lat},${job.lng}`;
-    Linking.openURL(url).catch(() => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${job.lat},${job.lng}`));
+    const { lat, lng } = job;
+    const google = () => {
+      const url = Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${lat},${lng}` : `google.navigation:q=${lat},${lng}`;
+      Linking.openURL(url).catch(() => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`));
+    };
+    if (Platform.OS !== 'android') return google();
+    // Android: geo: opens the phone's own chooser, so free OpenStreetMap apps (Organic Maps, OsmAnd) work too.
+    const label = encodeURIComponent(job.customerName ?? job.title);
+    Alert.alert(JS.navigateWith, undefined, [
+      { text: JS.navigateGoogle, onPress: google },
+      { text: JS.navigateOther, onPress: () => Linking.openURL(`geo:${lat},${lng}?q=${lat},${lng}(${label})`).catch(google) },
+      { text: JS.close, style: 'cancel' },
+    ]);
+  };
+
+  const showQr = async (amount: number) => {
+    const t = token ?? (await getToken());
+    if (!t) return;
+    try {
+      const r = await jobsApi.upiQr(t, job.id, amount);
+      setQr({ ...r, amount });
+    } catch (e) {
+      Alert.alert(JS.title, e instanceof Error ? serverText(e.message) : String(e));
+    }
   };
 
   return (
@@ -308,7 +332,7 @@ export default function JobScreen() {
         ) : null}
 
         {showProof ? (
-          <MoneyCard value={money} onChange={setMoney} disabled={CLOSED.includes(job.status)} />
+          <MoneyCard value={money} onChange={setMoney} disabled={CLOSED.includes(job.status)} onUpiQr={jobsCache.get()?.upi ? showQr : undefined} />
         ) : null}
 
         {working ? (
@@ -379,6 +403,17 @@ export default function JobScreen() {
         )}
         {CLOSED.includes(job.status) ? <Body muted>{JS.closed}</Body> : null}
       </ScrollView>
+      <Modal visible={!!qr} transparent animationType="fade" onRequestClose={() => setQr(null)}>
+        <View style={styles.qrBack}>
+          <View style={[styles.qrCard, { backgroundColor: c.card }]}>
+            <Text style={[styles.qrTitle, { color: c.text }]}>{qr ? JS.upiQrTitle(inr(qr.amount)) : ''}</Text>
+            <View style={styles.qrBox}>{qr ? <SvgXml xml={qr.svg} width={240} height={240} /> : null}</View>
+            {qr ? <Text style={{ color: c.text, textAlign: 'center' }}>{JS.upiPaidTo(qr.name ?? qr.upiId, qr.upiId)}</Text> : null}
+            <Body muted>{JS.upiQrHint}</Body>
+            <Button title={JS.close} onPress={() => setQr(null)} />
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -392,7 +427,7 @@ function moneyOf(j: Job | null): Money {
 }
 
 /** Money taken and items ordered on the visit (optional; folded until used). */
-function MoneyCard({ value: m, onChange, disabled }: { value: Money; onChange: (m: Money) => void; disabled: boolean }) {
+function MoneyCard({ value: m, onChange, disabled, onUpiQr }: { value: Money; onChange: (m: Money) => void; disabled: boolean; onUpiQr?: (amount: number) => void }) {
   const c = useColors();
   const input = [styles.input, { color: c.text, borderColor: c.border, backgroundColor: c.card }];
   if (!m.open) {
@@ -426,6 +461,7 @@ function MoneyCard({ value: m, onChange, disabled }: { value: Money; onChange: (
               );
             })}
           </View>
+          {m.method === 'UPI' && onUpiQr && !disabled ? <Button title={JS.showUpiQr} variant="outline" onPress={() => onUpiQr(Number(m.collected))} /> : null}
           {m.method && m.method !== 'CASH' ? <TextInput value={m.ref} editable={!disabled} onChangeText={(v) => onChange({ ...m, ref: v })} maxLength={60} placeholder={JS.ref} placeholderTextColor={c.muted} style={input} /> : null}
         </>
       ) : null}
@@ -504,6 +540,10 @@ function FieldInput({ field: f, value, onChange, disabled }: { field: JobField; 
 }
 
 const styles = StyleSheet.create({
+  qrBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 20 },
+  qrCard: { borderRadius: 16, padding: 18, gap: 12 },
+  qrTitle: { fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  qrBox: { alignSelf: 'center', backgroundColor: '#fff', padding: 10, borderRadius: 12 },
   reasonChip: { borderWidth: 1.5, borderRadius: 20, paddingHorizontal: 12, minHeight: 40, justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { padding: 16, gap: 12, paddingBottom: 60 },

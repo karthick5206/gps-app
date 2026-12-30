@@ -93,7 +93,10 @@ export interface PhoneJobs {
   types: JobType[];
   customers: { id: string; name: string; address: string | null; lat: number | null; lng: number | null; mobile: string | null }[];
   /** Today's open jobs with a pin, in the shortest driving order from where the phone is. */
-  route?: { ids: string[]; km: number } | null;
+  /** fixed = the office set the order (Plan a route). */
+  route?: { ids: string[]; km: number; fixed?: boolean } | null;
+  /** Company UPI ID for the payment QR (server v1.47). */
+  upi?: { id: string; name: string | null } | null;
 }
 
 export type ExpenseCategory = 'FOOD' | 'FUEL' | 'TRAVEL' | 'PARKING_TOLL' | 'STAY' | 'PHONE' | 'MATERIAL' | 'OTHER';
@@ -165,6 +168,7 @@ export const jobsApi = {
   list: (token: string, at?: { lat: number; lng: number } | null) => request<PhoneJobs>('GET', at ? `${P}?lat=${at.lat}&lng=${at.lng}` : P, undefined, token),
   create: (token: string, b: NewJob) => request<PhoneJobs>('POST', P, b, token),
   /** v1.45: past jobs for a month, or one customer's last 12 months. */
+  upiQr: (token: string, id: string, amount: number) => request<{ svg: string; link: string; upiId: string; name: string | null }>('GET', `${P}/${id}/upi-qr?amount=${amount}`, undefined, token),
   history: (token: string, month: string, customer?: string) => request<JobHistory>('GET', `${P}/history?month=${month}${customer ? `&customer=${encodeURIComponent(customer)}` : ''}`, undefined, token),
   status: (token: string, id: string, b: { status: JobStatus; note?: string | null; lat?: number | null; lng?: number | null; answers?: Record<string, unknown>; at?: string; retryDay?: string }) => request<Job>('POST', `${P}/${id}/status`, b, token),
   save: (token: string, id: string, b: { note?: string | null; answers?: Record<string, unknown>; collected?: number | null; collectMethod?: CollectMethod | null; collectRef?: string | null; orderItems?: OrderItem[] }) => request<Job>('POST', `${P}/${id}/save`, b, token),
@@ -328,6 +332,15 @@ export const windowText = (j: Pick<Job, 'windowFrom' | 'windowTo'>) => (j.window
  * fluent review, so these follow when that review happens.
  */
 export const JS = {
+  showUpiQr: 'Show UPI QR to the customer',
+  upiQrTitle: (amount: string) => `Scan to pay ${amount}`,
+  upiQrHint: 'The customer scans this with any UPI app (GPay, PhonePe, Paytm). Then type the UTR / reference number from their screen.',
+  upiPaidTo: (name: string, id: string) => `Paid to ${name} · ${id}`,
+  close: 'Close',
+  navigateWith: 'Navigate with',
+  navigateGoogle: 'Google Maps',
+  navigateOther: 'Other map app (Organic Maps, OsmAnd …)',
+  officeOrder: (n: number, km: number) => `Route set by the office: ${n} visit${n === 1 ? '' : 's'} · about ${km} km`,
   savedOffline: 'No signal. Saved on the phone; it will be sent when you are online.',
   waitingToSend: (n: number) => `${n} step${n === 1 ? '' : 's'} saved on the phone, waiting for signal`,
   tab: 'Jobs',

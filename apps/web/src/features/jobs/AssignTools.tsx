@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import type { JobDto, JobsNeedActionDto, JobStaffDto } from '@veetracer/shared';
-import { AlertTriangleIcon, ClockIcon, UserPlusIcon, XCircleIcon } from 'lucide-react';
+import { jobDistanceM, orderStops, type JobDto, type JobsNeedActionDto, type JobStaffDto } from '@veetracer/shared';
+import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, ClockIcon, RouteIcon, UserPlusIcon, XCircleIcon } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -202,14 +203,34 @@ export function AssignDialog({ jobs, onClose, allowDay }: { jobs: JobDto[]; onCl
   const { t } = useTranslation();
   const [who, setWho] = useState<string | null>(null);
   const [day, setDay] = useState('');
-  const many = useJobsMutation((b: { ids: string[]; assigneeId: string; day?: string | null }) => api.post<{ assigned: number; skipped: number }>('/jobs/assign-many', b));
+  const [order, setOrder] = useState<JobDto[]>([]);
+  const [inOrder, setInOrder] = useState(false);
+  const many = useJobsMutation((b: { ids: string[]; assigneeId: string; day?: string | null; inOrder?: boolean }) => api.post<{ assigned: number; skipped: number }>('/jobs/assign-many', b));
+  const staff = useJobStaff(null);
   useEffect(() => {
     setWho(null);
     setDay('');
+    setOrder(jobs);
+    setInOrder(false);
   }, [jobs]);
   if (!jobs.length) return null;
   const first = jobs.find((j) => j.lat !== null && j.lng !== null);
   const near = first ? { lat: first.lat!, lng: first.lng! } : null;
+  const placed = order.filter((j) => j.lat !== null && j.lng !== null);
+  const routeKm = Math.round(placed.slice(1).reduce((n, x, i) => n + jobDistanceM({ lat: placed[i].lat!, lng: placed[i].lng! }, { lat: x.lat!, lng: x.lng! }) / 1000, 0) * 10) / 10;
+  const move = (i: number, d: number) => {
+    const next = [...order];
+    [next[i], next[i + d]] = [next[i + d], next[i]];
+    setOrder(next);
+  };
+  /** Best order from where the chosen person is now (or the first stop); stops without a map pin go last. */
+  const best = () => {
+    const p = staff.data?.find((s) => s.objectId === who);
+    const start = p?.lat != null && p?.lng != null ? { lat: p.lat, lng: p.lng } : placed[0] ? { lat: placed[0].lat!, lng: placed[0].lng! } : null;
+    if (!start || placed.length < 2) return;
+    const ids = orderStops(start, placed.map((j) => ({ id: j.id, lat: j.lat!, lng: j.lng! }))).ids;
+    setOrder([...ids.map((id) => placed.find((j) => j.id === id)!), ...order.filter((j) => j.lat === null || j.lng === null)]);
+  };
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-lg">
@@ -225,6 +246,44 @@ export function AssignDialog({ jobs, onClose, allowDay }: { jobs: JobDto[]; onCl
               <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="w-48" />
             </label>
           )}
+          {jobs.length > 1 && (
+            <div className="space-y-2 rounded-md border p-3">
+              <label className="flex items-start gap-3">
+                <Switch checked={inOrder} onCheckedChange={setInOrder} className="mt-0.5" />
+                <span>
+                  <span className="block text-sm font-medium">{t('Plan a route (set the visiting order)')}</span>
+                  <span className="block text-xs text-muted-foreground">{t('The phone shows the stops in this order. Off: the phone picks the best order itself.')}</span>
+                </span>
+              </label>
+              {inOrder && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">{t('{{n}} stops · about {{km}} km in straight lines', { n: order.length, km: routeKm })}</span>
+                    <Button variant="outline" size="sm" onClick={best} disabled={placed.length < 2}>
+                      <RouteIcon /> {t('Best order')}
+                    </Button>
+                  </div>
+                  <ol className="max-h-64 space-y-1 overflow-y-auto">
+                    {order.map((j, i) => (
+                      <li key={j.id} className="flex items-center gap-2 rounded-md bg-muted/50 px-2 py-1 text-sm">
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">{i + 1}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {j.customerName ?? j.title}
+                          {j.lat === null && <span className="text-xs text-muted-foreground"> · {t('no map pin')}</span>}
+                        </span>
+                        <Button variant="ghost" size="icon" className="size-7" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t('Move up')}>
+                          <ArrowUpIcon />
+                        </Button>
+                        <Button variant="ghost" size="icon" className="size-7" disabled={i === order.length - 1} onClick={() => move(i, 1)} aria-label={t('Move down')}>
+                          <ArrowDownIcon />
+                        </Button>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </div>
+          )}
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -235,7 +294,7 @@ export function AssignDialog({ jobs, onClose, allowDay }: { jobs: JobDto[]; onCl
             onClick={() =>
               who &&
               many.mutate(
-                { ids: jobs.map((j) => j.id), assigneeId: who, day: day || null },
+                { ids: (inOrder ? order : jobs).map((j) => j.id), assigneeId: who, day: day || null, inOrder: inOrder && jobs.length > 1 },
                 {
                   onSuccess: (r) => {
                     toast.success(t('{{n}} assigned', { n: r.assigned }) + (r.skipped ? ` · ${t('{{n}} skipped (already started or closed)', { n: r.skipped })}` : ''));

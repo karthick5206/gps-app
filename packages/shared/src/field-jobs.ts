@@ -229,6 +229,8 @@ export interface JobDto {
   closeReason: string | null;
   /** Could not complete: the day the customer asked us to come back. */
   retryDay?: string | null;
+  /** Visiting order set by the office (Plan a route); null = phone picks the best order. */
+  routeSeq?: number | null;
   /** The office has handled this not-done job. */
   followedUpAt?: string | null;
   note: string | null;
@@ -369,6 +371,12 @@ export interface JobSettingsDto {
   failReasons: string[];
   /** Web: tick several jobs and assign them in one go (company switch, off by default). */
   assignMany: boolean;
+  /** Company UPI ID for the payment QR on the staff phone (e.g. shop@okaxis); empty = no QR. */
+  upiId?: string | null;
+  /** Name the customer sees in their UPI app. */
+  upiName?: string | null;
+  /** Web: cash each staff member collected per day, and "Mark received" when handed over. */
+  cashHandover?: boolean;
 }
 
 /** Shown on the phone when a company has not written its own list. Generic for any kind of field work. */
@@ -377,7 +385,42 @@ export const FAIL_REASONS_MAX = 12;
 /** The reason list the phone shows: the company's own, else the defaults. */
 export const failReasonsOf = (s: Pick<JobSettingsDto, 'failReasons'> | null | undefined): string[] => (s?.failReasons?.length ? s.failReasons : DEFAULT_FAIL_REASONS);
 
-export const DEFAULT_JOB_SETTINGS: JobSettingsDto = { staffCanCreate: true, staffCanReject: true, autoArrive: true, numberPrefix: 'JOB', failReasons: [], assignMany: false };
+export const DEFAULT_JOB_SETTINGS: JobSettingsDto = { staffCanCreate: true, staffCanReject: true, autoArrive: true, numberPrefix: 'JOB', failReasons: [], assignMany: false, upiId: null, upiName: null, cashHandover: false };
+
+/** UPI ID shape: name@bank. */
+export const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+
+/** UPI payment link for a QR (amount in rupees, note = job number). */
+export function upiLink(upiId: string, name: string | null | undefined, amount: number, note: string): string {
+  const q = [`pa=${encodeURIComponent(upiId)}`, `pn=${encodeURIComponent((name || upiId).slice(0, 50))}`, `am=${amount.toFixed(2)}`, 'cu=INR', `tn=${encodeURIComponent(note.slice(0, 50))}`];
+  return `upi://pay?${q.join('&')}`;
+}
+
+/** Web "Routes today": one row per staff member with their jobs in visiting order. */
+export interface RoutesTodayDto {
+  day: string;
+  staff: {
+    objectId: string;
+    name: string;
+    jobs: (Pick<JobDto, 'id' | 'number' | 'title' | 'customerName' | 'status' | 'windowFrom' | 'lat' | 'lng' | 'routeSeq'>)[];
+    done: number;
+    notDone: number;
+    open: number;
+    /** Straight-line km along the stops in order. */
+    km: number;
+    /** Jobs not started 15 min after their time. */
+    late: number;
+    /** Last known place of the phone. */
+    at: { lat: number; lng: number; at: string } | null;
+  }[];
+}
+
+/** Web "Cash handover": money each staff member collected on a day. */
+export interface CashDayDto {
+  day: string;
+  staff: { objectId: string; name: string; jobs: number; cash: number; upi: number; other: number; received: { amount: number; byName: string | null; at: string; note: string | null } | null }[];
+}
+
 
 /** Web "Needs action": jobs the office should look at now. */
 export interface JobsNeedActionDto {
@@ -476,7 +519,9 @@ export interface PhoneJobsDto {
   types: JobTypeDto[];
   customers: Pick<JobCustomerDto, 'id' | 'name' | 'address' | 'lat' | 'lng' | 'mobile'>[];
   /** Today's open jobs in the shortest order from where the phone is (when it sent lat / lng). */
-  route?: { ids: string[]; km: number } | null;
+  route?: { ids: string[]; km: number; fixed?: boolean } | null;
+  /** Company UPI ID for the payment QR (v1.47). */
+  upi?: { id: string; name: string | null } | null;
 }
 
 /**
