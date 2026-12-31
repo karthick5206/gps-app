@@ -1,6 +1,6 @@
 import { DEFAULT_FAIL_REASONS, JOB_PLAN_EVERY_LABELS, JOB_PRIORITY_LABELS, type JobPlanDto, JOB_STATUS_LABELS, JOB_STATUSES, type JobCustomerDto, type JobDto, type JobSettingsDto, type JobStatus, type JobTypeDto } from '@veetracer/shared';
 import maplibregl from 'maplibre-gl';
-import { BriefcaseIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
+import { BriefcaseIcon, LocateFixedIcon, MaximizeIcon, MinimizeIcon, RepeatIcon, ChevronLeftIcon, ChevronRightIcon, ColumnsIcon, ListIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon, UploadIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -406,54 +406,135 @@ function JobCard({ job: j, showDay, onOpen }: { job: JobDto; showDay: boolean; o
 
 function JobsMap({ from, to, onOpen }: { from: string; to: string; onOpen: (id: string) => void }) {
   const { t } = useTranslation();
+  const box = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
   const { map, unsupported } = useBasemap(ref);
   const jobs = useJobs({ from, to });
   const staff = useJobStaff();
   const [showStaff, setShowStaff] = useState(true);
+  const [names, setNames] = useState(true);
+  const [full, setFull] = useState(false);
+  const bounds = useRef<maplibregl.LngLatBounds | null>(null);
+  const fittedFor = useRef('');
 
+  // Zoom + / − buttons (and pinch / scroll as before).
+  useEffect(() => {
+    if (!map) return;
+    const nav = new maplibregl.NavigationControl({ showCompass: false });
+    map.addControl(nav, 'top-right');
+    return () => {
+      try {
+        map.removeControl(nav);
+      } catch {
+        /* map removed */
+      }
+    };
+  }, [map]);
+
+  // Full screen: the browser's own full screen for this map card; Esc leaves it.
+  useEffect(() => {
+    const on = () => setFull(!!document.fullscreenElement && document.fullscreenElement === box.current);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  useEffect(() => {
+    const id = setTimeout(() => map?.resize(), 120);
+    return () => clearTimeout(id);
+  }, [full, map]);
+  const toggleFull = () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    else void box.current?.requestFullscreen().catch(() => toast.error(t('Full screen is not available in this browser')));
+  };
+  const fitAll = (duration = 400) => {
+    if (!map || !bounds.current || bounds.current.isEmpty()) return;
+    try {
+      map.fitBounds(bounds.current, { padding: 70, maxZoom: 15, duration });
+    } catch {
+      /* map removed */
+    }
+  };
+
+  const list = jobs.data?.jobs ?? [];
+  const placed = list.filter((j) => j.lat !== null && j.lng !== null);
   useEffect(() => {
     if (!map) return;
     const markers: maplibregl.Marker[] = [];
-    const bounds = new maplibregl.LngLatBounds();
-    for (const j of jobs.data?.jobs ?? []) {
-      if (j.lat === null || j.lng === null) continue;
+    const b = new maplibregl.LngLatBounds();
+    for (const j of placed) {
+      const done = j.status === 'COMPLETED';
+      const closed = ['FAILED', 'CANCELLED', 'REJECTED'].includes(j.status);
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `${j.number} · ${j.title} · ${t(JOB_STATUS_LABELS[j.status])}`;
+      el.title = `${j.number} · ${j.customerName ?? j.title} · ${t(JOB_STATUS_LABELS[j.status])}${j.assigneeName ? ` · ${j.assigneeName}` : ''}`;
       el.setAttribute('aria-label', el.title);
-      el.className = 'size-5 rounded-full border-2 border-white shadow-md';
-      el.style.background = j.status === 'COMPLETED' ? '#16a34a' : ['FAILED', 'CANCELLED', 'REJECTED'].includes(j.status) ? '#9ca3af' : j.typeColor;
+      el.className = 'flex items-center gap-1 rounded-full border-2 border-white py-0.5 pr-2 pl-0.5 text-[11px] font-semibold text-white shadow-md hover:scale-105';
+      el.style.background = done ? '#16a34a' : closed ? '#9ca3af' : j.typeColor;
+      if (!names) el.className = 'size-5 rounded-full border-2 border-white shadow-md hover:scale-110';
+      else {
+        const dot = document.createElement('span');
+        dot.className = 'flex size-4 items-center justify-center rounded-full bg-white/30 text-[10px]';
+        dot.textContent = done ? '✓' : closed ? '×' : '';
+        const label = document.createElement('span');
+        label.className = 'max-w-36 truncate';
+        label.textContent = j.customerName ?? j.title;
+        el.append(dot, label);
+      }
       el.onclick = () => onOpen(j.id);
-      markers.push(new maplibregl.Marker({ element: el }).setLngLat([j.lng, j.lat]).addTo(map));
-      bounds.extend([j.lng, j.lat]);
+      markers.push(new maplibregl.Marker({ element: el, anchor: names ? 'left' : 'center' }).setLngLat([j.lng!, j.lat!]).addTo(map));
+      b.extend([j.lng!, j.lat!]);
     }
     if (showStaff)
       for (const s of staff.data ?? []) {
         if (s.lat === null || s.lng === null) continue;
         const el = document.createElement('div');
-        el.className = 'rounded-full border bg-card px-2 py-0.5 text-xs font-medium shadow';
-        el.textContent = `● ${s.name}`;
-        el.title = `${s.name} · ${t('{{n}} open today', { n: s.openToday })}`;
-        markers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map));
-        bounds.extend([s.lng, s.lat]);
+        el.className = `rounded-full border px-2 py-0.5 text-xs font-medium shadow ${s.stale ? 'bg-muted text-muted-foreground' : 'bg-card'}`;
+        el.textContent = `${s.stale ? '○' : '●'} ${s.name}`;
+        el.title = `${s.name} · ${t('{{n}} open today', { n: s.openToday })}${s.stale ? ` · ${t('no recent location')}` : ''}`;
+        markers.push(new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -6] }).setLngLat([s.lng, s.lat]).addTo(map));
+        b.extend([s.lng, s.lat]);
       }
-    if (!bounds.isEmpty()) {
-      try {
-        map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 300 });
-      } catch {
-        /* map removed */
-      }
+    bounds.current = b;
+    // Fit once per date range, not on every refresh, so a map you zoomed into stays where you put it.
+    const key = `${from}|${to}|${showStaff}`;
+    if (fittedFor.current !== key && !b.isEmpty()) {
+      fittedFor.current = key;
+      fitAll(300);
     }
     return () => markers.forEach((m) => m.remove());
-  }, [map, jobs.data, staff.data, showStaff, onOpen, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, jobs.data, staff.data, showStaff, names, onOpen, t, from, to]);
 
+  const btn = 'flex size-[29px] items-center justify-center bg-white text-[#333] hover:bg-[#f2f2f2] dark:bg-card dark:text-foreground dark:hover:bg-muted';
   return (
-    <Card className="relative h-[calc(100dvh-300px)] min-h-[420px] overflow-hidden p-0">
+    <Card ref={box} className={cn('relative overflow-hidden p-0', full ? 'h-dvh rounded-none' : 'h-[calc(100dvh-300px)] min-h-[480px]')}>
       <div ref={ref} className="h-full w-full" role="region" aria-label={t('Jobs map')} />
-      <label className="absolute top-2 left-2 flex items-center gap-2 rounded-md border bg-card/95 px-2 py-1 text-sm shadow-sm">
-        <Switch checked={showStaff} onCheckedChange={setShowStaff} /> {t('Show staff')}
-      </label>
+      <div className="absolute top-2 left-2 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 rounded-md border bg-card/95 px-2 py-1 text-sm shadow-sm">
+          <Switch checked={showStaff} onCheckedChange={setShowStaff} /> {t('Show staff')}
+        </label>
+        <label className="flex items-center gap-2 rounded-md border bg-card/95 px-2 py-1 text-sm shadow-sm">
+          <Switch checked={names} onCheckedChange={setNames} /> {t('Customer names')}
+        </label>
+        <span className="rounded-md border bg-card/95 px-2 py-1 text-xs text-muted-foreground shadow-sm">
+          {t('{{n}} jobs on the map', { n: placed.length })}
+          {list.length > placed.length ? ` · ${t('{{n}} without a map pin', { n: list.length - placed.length })}` : ''}
+        </span>
+      </div>
+      {/* Under MapLibre's zoom buttons: fit everything, full screen. */}
+      <div className="absolute top-[78px] right-[10px] flex flex-col overflow-hidden rounded-[4px] shadow-[0_0_0_2px_rgba(0,0,0,0.1)]">
+        <button type="button" className={btn} onClick={() => fitAll()} title={t('Show all jobs')} aria-label={t('Show all jobs')}>
+          <LocateFixedIcon className="size-4" />
+        </button>
+        <button type="button" className={cn(btn, 'border-t border-black/10')} onClick={toggleFull} title={full ? t('Exit full screen') : t('Full screen')} aria-label={full ? t('Exit full screen') : t('Full screen')}>
+          {full ? <MinimizeIcon className="size-4" /> : <MaximizeIcon className="size-4" />}
+        </button>
+      </div>
+      <div className="absolute bottom-6 left-2 flex flex-wrap gap-x-3 gap-y-1 rounded-md border bg-card/95 px-2 py-1 text-xs shadow-sm">
+        <span className="flex items-center gap-1"><span className="size-3 rounded-full bg-primary" /> {t('Open (job type colour)')}</span>
+        <span className="flex items-center gap-1"><span className="size-3 rounded-full bg-[#16a34a]" /> {t('Done')}</span>
+        <span className="flex items-center gap-1"><span className="size-3 rounded-full bg-[#9ca3af]" /> {t('Not done / cancelled')}</span>
+        {showStaff && <span>● {t('Staff now')} · ○ {t('no recent location')}</span>}
+      </div>
       {unsupported && <div className="absolute inset-0 flex items-center justify-center bg-muted p-6 text-center text-sm text-muted-foreground">{t("The map can't be shown because WebGL is turned off or not supported in this browser.")}</div>}
     </Card>
   );
