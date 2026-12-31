@@ -169,18 +169,16 @@ export default function JobScreen() {
   const openMaps = () => {
     if (job.lat === null || job.lng === null) return;
     const { lat, lng } = job;
-    const google = () => {
-      const url = Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${lat},${lng}` : `google.navigation:q=${lat},${lng}`;
-      Linking.openURL(url).catch(() => Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`));
-    };
-    if (Platform.OS !== 'android') return google();
-    // Android: geo: opens the phone's own chooser, so free OpenStreetMap apps (Organic Maps, OsmAnd) work too.
+    const web = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+    if (Platform.OS === 'ios') {
+      Linking.openURL(`comgooglemaps://?daddr=${lat},${lng}&directionsmode=driving`).catch(() => Linking.openURL(`http://maps.apple.com/?daddr=${lat},${lng}`)).catch(() => Linking.openURL(web));
+      return;
+    }
+    // Android: straight into Google Maps turn-by-turn directions; without Google Maps, any map app (geo:), then the web.
     const label = encodeURIComponent(job.customerName ?? job.title);
-    Alert.alert(JS.navigateWith, undefined, [
-      { text: JS.navigateGoogle, onPress: google },
-      { text: JS.navigateOther, onPress: () => Linking.openURL(`geo:${lat},${lng}?q=${lat},${lng}(${label})`).catch(google) },
-      { text: JS.close, style: 'cancel' },
-    ]);
+    Linking.openURL(`google.navigation:q=${lat},${lng}`)
+      .catch(() => Linking.openURL(`geo:${lat},${lng}?q=${lat},${lng}(${label})`))
+      .catch(() => Linking.openURL(web));
   };
 
   const showQr = async (amount: number) => {
