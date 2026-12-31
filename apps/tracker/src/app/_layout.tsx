@@ -14,6 +14,7 @@ import { useColors } from '@/lib/theme';
 import { applyConfig, resumeIfWanted, Tracker } from '@/lib/tracking';
 import { AppLockScreen } from '@/components/AppLock';
 import { appLock } from '@/lib/applock';
+import { listenPushTaps, registerPush } from '@/lib/push';
 
 installJsCrashHandler();
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -85,6 +86,13 @@ export default function RootLayout() {
         startup().catch(() => undefined);
       });
   }, []);
+
+  // Push: register after sign-in (asks permission once) and open what a tapped notification is about.
+  useEffect(() => {
+    if (!ready || !signedIn) return;
+    void registerPush();
+    return listenPushTaps();
+  }, [ready, signedIn]);
 
   // Signed out / deactivated: the lock goes with the session.
   useEffect(() => {

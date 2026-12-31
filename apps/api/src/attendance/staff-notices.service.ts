@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { TrackerPushService } from '../notifier/tracker-push.service';
 import type { StaffNotice } from '@prisma/client';
 import { noticeError, type NoticeAudience, type PhoneAttention, type PhoneNoticeDto, type StaffNoticeDto, type StaffNoticeSeenDto } from '@veetracer/shared';
 import { AuthContext } from '../access/auth-context';
@@ -36,6 +37,7 @@ export class StaffNoticesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly push?: TrackerPushService,
   ) {}
 
   /** People in the company with a Tracker phone (active), who a notice can reach. */
@@ -109,6 +111,11 @@ export class StaffNoticesService {
     const data = await this.clean(ctx, b);
     const r = await this.prisma.staffNotice.create({ data: { ...data, companyId: ctx.companyId, createdById: ctx.userId } });
     await this.audit.record(ctx, { action: 'CREATE', entity: 'StaffNotice', entityId: r.id, after: { title: r.title, audience: r.audience } });
+    // Push now when it is already showing (a notice set for later reaches phones on their next upload).
+    if (this.push && r.startsAt.getTime() <= Date.now() + 60_000) {
+      const to = (await this.phonePeople(ctx.companyId)).filter((p) => this.reaches(r, p)).map((p) => p.id);
+      void this.push.toPeople(to, `${r.mustRead ? 'Must read: ' : 'Notice: '}${r.title}`, r.body.replace(/\s+/g, ' ').slice(0, 200), { screen: 'notice', id: r.id });
+    }
     return (await this.dtos(ctx.companyId, [r]))[0];
   }
 

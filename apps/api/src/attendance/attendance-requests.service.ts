@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { TrackerPushService } from '../notifier/tracker-push.service';
 import type { AttendanceRequest } from '@prisma/client';
 import {
   daysOverlap,
@@ -61,6 +62,7 @@ export class AttendanceRequestsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly attendance: AttendanceService,
+    @Optional() private readonly push?: TrackerPushService,
   ) {}
 
   private policy(s: AttendanceSettingsDto): AttendanceRequestPolicy {
@@ -324,6 +326,11 @@ export class AttendanceRequestsService {
     const updated = await this.prisma.attendanceRequest.update({ where: { id }, data: { status: b.approve ? 'APPROVED' : 'REJECTED', decidedById: ctx.userId, decidedAt: new Date(now), decisionNote: note, phoneNotifiedAt: null } });
     await this.audit.record(ctx, { action: 'UPDATE', entity: 'AttendanceRequest', entityId: id, before: { status: row.status }, after: { status: updated.status, note } });
     if (b.approve) await this.attendance.reworkSavedDays(ctx.companyId, p.id, row.fromDay, row.toDay, now);
+    if (this.push) {
+      const what = this.label(row, this.policy(s));
+      const days = row.toDay && row.toDay !== row.fromDay ? `${row.fromDay} to ${row.toDay}` : row.fromDay;
+      void this.push.toPeople([p.id], `${what} ${b.approve ? 'approved' : 'not approved'}`, `${days}${note ? ` · ${note}` : ''}`, { screen: 'requests' });
+    }
     return (await this.toDtos([updated], this.policy(s), new Map([[p.id, p.name]])))[0];
   }
 

@@ -327,6 +327,9 @@ model Device {
   lastSeenAt       DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
+  /// Tracker phone: Expo push token (jobs, notices, request answers); null = no push.
+  pushToken        String?
+  pushTokenAt      DateTime? @db.Timestamptz(3)
 
   company         Company?               @relation(fields: [companyId], references: [id], onDelete: Restrict)
   model           DeviceModel            @relation(fields: [modelId], references: [id], onDelete: Restrict)
@@ -344,6 +347,7 @@ model Device {
   simEvents       SimEvent[]
 
   @@index([companyId])
+  @@index([pushToken])
 }
 
 model TrackedObject {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "VeeTrax Tracker",
     "slug": "veetrax-tracker",
-    "version": "1.14.0",
+    "version": "1.15.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "veetrax-tracker",
@@ -54,7 +54,7 @@
     },
     "android": {
       "package": "com.sasvata.veetrax.tracker",
-      "versionCode": 45,
+      "versionCode": 46,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#0E5E57",
@@ -140,6 +140,13 @@
         "../../tooling/expo/with-release-signing.js",
         {
           "keyAlias": "veetrax-tracker"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#0E5E57"
         }
       ]
     ],

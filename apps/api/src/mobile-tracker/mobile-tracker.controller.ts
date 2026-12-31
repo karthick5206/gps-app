@@ -7,6 +7,12 @@ import { AuthContext } from '../access/auth-context';
 import { Auth, Public, RequirePermission } from '../access/decorators';
 import { TrackerPunchBody, TrackerCheckinBody, TrackerVisitBody, TrackerOutingBody, TrackerActivationEmailBody, TrackerDiagnosticsBody, TrackerLookupBody, TrackerPositionsBody, TrackerRequestCodeBody, TrackerRequiredBody, TrackerRestoreBody, TrackerVerifyBody } from './mobile-tracker.dto';
 import { MobileTrackerService } from './mobile-tracker.service';
+import { TrackerPushService } from '../notifier/tracker-push.service';
+import { IsOptional as IsOptionalPush, IsString as IsStringPush, MaxLength as MaxLengthPush } from 'class-validator';
+
+class TrackerPushTokenBody {
+  @IsOptionalPush() @IsStringPush() @MaxLengthPush(300) token?: string | null;
+}
 import { RequestCreateBody } from '../attendance/attendance-requests.controller';
 
 /** VeeTrax Tracker app (docs/mobile-tracker/API.md): activation by OTP and position upload with the phone's token. */
@@ -15,7 +21,17 @@ import { RequestCreateBody } from '../attendance/attendance-requests.controller'
 export class MobileTrackerController {
   private readonly logger = new Logger('MobileTracker');
 
-  constructor(private readonly service: MobileTrackerService) {}
+  constructor(
+    private readonly service: MobileTrackerService,
+    private readonly push: TrackerPushService,
+  ) {}
+
+  /** The phone's Expo push token (null = turn push off for this phone). */
+  @Public() @Post('push-token') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  async pushToken(@Headers('authorization') authorization: string | undefined, @Body() body: TrackerPushTokenBody) {
+    await this.push.saveToken(await this.service.deviceOf(authorization), body.token ?? null);
+    return { ok: true };
+  }
 
   @Public() @Post('activate/request') @HttpCode(200) @Throttle({ default: { ttl: 60_000, limit: 5 } })
   request(@Body() body: TrackerRequestCodeBody) {

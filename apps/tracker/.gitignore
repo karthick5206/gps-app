@@ -46,3 +46,6 @@ example
 /android
 /ios
 
+
+# Firebase (push), kept out of git
+google-services.json

@@ -65,6 +65,7 @@ import { MailerService } from '../auth/mailer.service';
 import { companyFeatures } from '../common/company-features';
 import { APP_ROOT, loadEnv } from '../config/env';
 import { LiveStateService } from '../live/live-state.service';
+import { TrackerPushService } from '../notifier/tracker-push.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { addDays, isDayKey, localDayKey, localDayRange, zonedTimeToUtc } from '../summarizer/tz';
@@ -197,6 +198,7 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly redis?: RedisService,
     @Optional() private readonly messages?: SystemMessagesService,
     @Optional() private readonly mailer?: MailerService,
+    @Optional() private readonly push?: TrackerPushService,
   ) {}
 
   onModuleInit(): void {
@@ -975,6 +977,15 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
     const job = await this.prisma.fieldJob.findUnique({ where: { id: jobId }, include: { type: true } });
     if (!job) return;
     if (to === 'ARRIVED' && job.startedAt && job.assigneeId) await this.recordTravel(job).catch(() => undefined);
+    // Push to the staff phone: a new job for today / tomorrow (not the far-ahead recurring ones), or one called off.
+    if (this.push && job.assigneeId && (to === 'ASSIGNED' || to === 'CANCELLED')) {
+      const today = localDayKey(Date.now(), await this.tz(job.companyId));
+      if (job.day >= today && job.day <= addDays(today, 1)) {
+        const when = `${job.day === today ? 'Today' : 'Tomorrow'}${job.windowFrom !== null ? ` ${String(Math.floor(job.windowFrom / 60)).padStart(2, '0')}:${String(job.windowFrom % 60).padStart(2, '0')}` : ''}`;
+        const place = job.address ? ` · ${job.address}` : '';
+        void this.push.toPeople([job.assigneeId], to === 'ASSIGNED' ? `New job: ${job.title}` : `Job cancelled: ${job.title}`, `${when}${place}`, { screen: 'job', id: job.id });
+      }
+    }
     if ((to === 'FAILED' || to === 'REJECTED') && job.assigneeId) {
       const p = await this.person(job.companyId, job.assigneeId).catch(() => null);
       if (p) await this.attendance.raiseFor(job.companyId, p, 'FIELD_JOB', `${to === 'FAILED' ? 'Could not complete' : 'Handed back'} ${job.title}${job.closeReason ? `: ${job.closeReason}` : ''}`).catch(() => undefined);

@@ -1,3 +1,4 @@
+import { TrackerPushService } from '../notifier/tracker-push.service';
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AttendanceModule } from '../attendance/attendance.module';
@@ -12,7 +13,7 @@ import { FamilyService } from './family.service';
 @Module({
   imports: [AttendanceModule, ObjectPhotosModule, ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }])],
   controllers: [MobileTrackerController, MobileTrackerAdminController, FamilyController],
-  providers: [MobileTrackerService, TrackerSelfService, FamilyService, MailerService],
+  providers: [MobileTrackerService, TrackerSelfService, FamilyService, MailerService, TrackerPushService],
   exports: [MobileTrackerService],
 })
 export class MobileTrackerModule {}
