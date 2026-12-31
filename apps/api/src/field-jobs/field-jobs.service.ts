@@ -983,7 +983,11 @@ export class FieldJobsService implements OnModuleInit, OnModuleDestroy {
       if (job.day >= today && job.day <= addDays(today, 1)) {
         const when = `${job.day === today ? 'Today' : 'Tomorrow'}${job.windowFrom !== null ? ` ${String(Math.floor(job.windowFrom / 60)).padStart(2, '0')}:${String(job.windowFrom % 60).padStart(2, '0')}` : ''}`;
         const place = job.address ? ` · ${job.address}` : '';
-        void this.push.toPeople([job.assigneeId], to === 'ASSIGNED' ? `New job: ${job.title}` : `Job cancelled: ${job.title}`, `${when}${place}`, { screen: 'job', id: job.id });
+        // Reached by push: mark it told, so the upload-reply notification does not repeat it.
+        void this.push
+          .toPeople([job.assigneeId], to === 'ASSIGNED' ? `New job: ${job.title}` : `Job cancelled: ${job.title}`, `${when}${place}`, { screen: 'job', id: job.id })
+          .then((n) => (n > 0 ? this.prisma.fieldJob.update({ where: { id: job.id }, data: { phoneToldStatus: to } }) : null))
+          .catch(() => undefined);
       }
     }
     if ((to === 'FAILED' || to === 'REJECTED') && job.assigneeId) {

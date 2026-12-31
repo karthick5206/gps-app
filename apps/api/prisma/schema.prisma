@@ -327,7 +327,7 @@ model Device {
   lastSeenAt       DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
-  /// Tracker phone: Expo push token (jobs, notices, request answers); null = no push.
+  /// Tracker phone: Expo push token (Firebase push, when set up); null = no push, the upload reply still tells it.
   pushToken        String?
   pushTokenAt      DateTime? @db.Timestamptz(3)
 
@@ -5412,6 +5412,8 @@ model FieldJob {
   followedUpAt      DateTime? @db.Timestamptz(3)
   /// Visiting order set by the office (Plan a route), 1 = first; null = the phone picks the best order.
   routeSeq          Int?
+  /// Status last told to the staff phone through the upload reply (new / cancelled job notification).
+  phoneToldStatus   String?
   note              String?
   answers           Json      @default("{}")
   /// Customer code (sha256) and its expiry; otpVerifiedAt once typed correctly on the phone.

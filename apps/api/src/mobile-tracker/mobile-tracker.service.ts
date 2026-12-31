@@ -609,9 +609,46 @@ export class MobileTrackerService {
   private async noticeFor(deviceId: string, now: number): Promise<PhoneAttention | null> {
     const hit = this.notices.get(deviceId);
     if (hit && now - hit.at < NOTICE_CACHE_MS) return hit.value;
-    const value = (await this.attendance?.phoneNotice(deviceId).catch(() => null)) ?? (await this.staffNotices?.phoneAttention(deviceId).catch(() => null)) ?? null;
+    const value =
+      (await this.attendance?.phoneNotice(deviceId).catch(() => null)) ??
+      (await this.jobNotice(deviceId, now).catch(() => null)) ??
+      (await this.staffNotices?.phoneAttention(deviceId).catch(() => null)) ??
+      null;
     this.notices.set(deviceId, { at: now, value });
     return value;
+  }
+
+  /**
+   * New or cancelled jobs for today / tomorrow not yet told to this phone: one notification through the upload reply
+   * (the Tracker's own channel, no Firebase / Google push). Each job is told once per status.
+   */
+  async jobNotice(deviceId: string, now = Date.now()): Promise<PhoneAttention | null> {
+    const a = await this.prisma.deviceAssignment.findFirst({ where: { deviceId, toTime: null }, select: { objectId: true, object: { select: { companyId: true } } } });
+    if (!a) return null;
+    const today = localDayKey(now, this.attendance ? await this.attendance.timezone(a.object.companyId) : 'Asia/Kolkata');
+    const jobs = await this.prisma.fieldJob.findMany({
+      where: {
+        assigneeId: a.objectId,
+        status: { in: ['ASSIGNED', 'CANCELLED'] },
+        day: { gte: today, lte: addDays(today, 1) },
+        NOT: { createdByObjectId: a.objectId, status: 'ASSIGNED' },
+      },
+      select: { id: true, title: true, status: true, day: true, windowFrom: true, phoneToldStatus: true, customer: { select: { name: true } } },
+      orderBy: [{ day: 'asc' }, { windowFrom: 'asc' }],
+      take: 50,
+    });
+    const fresh = jobs.filter((j) => j.phoneToldStatus !== j.status);
+    if (!fresh.length) return null;
+    await this.prisma.$transaction(fresh.map((j) => this.prisma.fieldJob.update({ where: { id: j.id }, data: { phoneToldStatus: j.status } })));
+    const added = fresh.filter((j) => j.status === 'ASSIGNED');
+    const cancelled = fresh.filter((j) => j.status === 'CANCELLED');
+    const name = (j: (typeof fresh)[number]) => j.customer?.name ?? j.title;
+    const when = (j: (typeof fresh)[number]) => `${j.day === today ? 'today' : 'tomorrow'}${j.windowFrom !== null ? ` ${String(Math.floor(j.windowFrom / 60)).padStart(2, '0')}:${String(j.windowFrom % 60).padStart(2, '0')}` : ''}`;
+    const id = `job:${fresh.map((j) => `${j.id.slice(0, 8)}${j.status[0]}`).join('')}`.slice(0, 120);
+    if (added.length === 1 && !cancelled.length) return { id, title: `New job: ${name(added[0])}`, text: `${added[0].title}, ${when(added[0])}. Open VeeTrax Tracker → Jobs.` };
+    if (cancelled.length === 1 && !added.length) return { id, title: `Job cancelled: ${name(cancelled[0])}`, text: `${cancelled[0].title}, ${when(cancelled[0])} is cancelled.` };
+    const parts = [added.length ? `${added.length} new job${added.length === 1 ? '' : 's'}` : '', cancelled.length ? `${cancelled.length} cancelled` : ''].filter(Boolean).join(', ');
+    return { id, title: `Jobs changed: ${parts}`, text: 'Open VeeTrax Tracker → Jobs to see them.' };
   }
 
   // ───────────── profile photo of the phone's own person ─────────────
