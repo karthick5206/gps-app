@@ -226,6 +226,8 @@ function RecordingPlayer({
   const { t } = useTranslation();
   const c = useColors();
   const view = useRef<VideoView>(null);
+  // iPhone full screen is Apple's player: its own controls (with Done) are shown only there, ours stay inline.
+  const [fullscreen, setFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [startsAt, setStartsAt] = useState<number | null>(null);
@@ -279,7 +281,7 @@ function RecordingPlayer({
   return (
     <View style={{ gap: SPACE.sm }}>
       <View style={[styles.frame, { borderRadius: RADIUS.md }]}>
-        <VideoView ref={view} player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} fullscreenOptions={{ enable: true }} />
+        <VideoView ref={view} player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={fullscreen} fullscreenOptions={{ enable: true }} onFullscreenEnter={() => setFullscreen(true)} onFullscreenExit={() => setFullscreen(false)} />
         <View style={styles.top} pointerEvents="box-none">
           <Text size="xs" weight="600" style={{ color: '#fff', flex: 1 }} numberOfLines={1}>
             {vehicle} · {channelName(t, playing.channel)}
@@ -353,7 +355,11 @@ function RecordingPlayer({
             {rate}×
           </Text>
         </Pressable>
-        <IconButton label={t('Full screen')} onPress={() => void view.current?.enterFullscreen().catch(() => undefined)}>
+        <IconButton label={t('Full screen')} onPress={() => {
+          setFullscreen(true);
+          // Let the controls switch on first, so full screen opens with its close button.
+          setTimeout(() => void view.current?.enterFullscreen().catch(() => setFullscreen(false)), 50);
+        }}>
           <MaximizeIcon size={20} color={c.foreground} />
         </IconButton>
         {onDownload && (

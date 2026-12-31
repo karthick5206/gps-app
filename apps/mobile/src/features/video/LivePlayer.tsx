@@ -26,6 +26,8 @@ export function LivePlayer({ objectId, channel }: { objectId: string; channel: n
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState<'photo' | 'video' | 'extend' | null>(null);
   const view = useRef<VideoView>(null);
+  // iPhone full screen is Apple's player: its own controls (with Done) are shown only there, ours stay inline.
+  const [fullscreen, setFullscreen] = useState(false);
   const player = useVideoPlayer(null, (p) => {
     p.muted = true;
   });
@@ -93,7 +95,7 @@ export function LivePlayer({ objectId, channel }: { objectId: string; channel: n
   return (
     <View style={{ gap: SPACE.sm }}>
       <View style={[styles.frame, { borderRadius: RADIUS.md }]}>
-        <VideoView ref={view} player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} fullscreenOptions={{ enable: true }} />
+        <VideoView ref={view} player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={fullscreen} fullscreenOptions={{ enable: true }} onFullscreenEnter={() => setFullscreen(true)} onFullscreenExit={() => setFullscreen(false)} />
         <View style={styles.top} pointerEvents="none">
           <Text size="xs" weight="600" style={{ color: '#fff' }}>
             {channelName(t, channel)}
@@ -138,7 +140,11 @@ export function LivePlayer({ objectId, channel }: { objectId: string; channel: n
         >
           {muted ? <VolumeXIcon size={20} color={c.foreground} /> : <Volume2Icon size={20} color={c.foreground} />}
         </IconButton>
-        <IconButton label={t('Full screen')} onPress={() => void view.current?.enterFullscreen().catch(() => undefined)}>
+        <IconButton label={t('Full screen')} onPress={() => {
+          setFullscreen(true);
+          // Let the controls switch on first, so full screen opens with its close button.
+          setTimeout(() => void view.current?.enterFullscreen().catch(() => setFullscreen(false)), 50);
+        }}>
           <MaximizeIcon size={20} color={c.foreground} />
         </IconButton>
         <IconButton label={t('Snapshot')} onPress={() => void capture('photo')} busy={busy === 'photo'}>
